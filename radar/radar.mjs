@@ -193,7 +193,7 @@ function horariosSugeridos() {
 }
 
 // ---------- transcrição ----------
-const PY = path.join(HERE, '..', 'inbox', 'venv', 'bin', 'python');
+const PY = env.RADAR_PY || path.join(HERE, '..', 'inbox', 'venv', 'bin', 'python'); // RADAR_PY no .env para outro interpretador (VPS/Docker)
 const MIDIAS = path.join(HERE, 'midias'); fs.mkdirSync(MIDIAS, { recursive: true });
 async function transcrever(msgs) {
   const pend = msgs.filter(m => m.tipo === 'audio' && !estado.transcricoes[m.id]);

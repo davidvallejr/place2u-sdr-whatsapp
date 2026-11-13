@@ -1,0 +1,15 @@
+services:
+  radar:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    container_name: radar-sdr
+    restart: unless-stopped
+    env_file: ../radar/.env            # CRM_EMAIL, CRM_PASSWORD, SHEET_WEBHOOK_BF, ANTHROPIC_API_KEY…
+    volumes:
+      - ../radar:/app/radar            # estado.json, log/, recortes/, PAUSADO*
+      - claude-auth:/root/.claude      # login do claude (se usar assinatura em vez de API key)
+      - hf-cache:/root/.cache/huggingface
+    environment:
+      - TZ=America/Sao_Paulo
+volumes:
+  claude-auth: {}
+  hf-cache: {}

@@ -6,7 +6,9 @@ out, cliente, sub, numero, texto = sys.argv[1:6]
 W, H = 1080, 1080
 img = Image.new('RGB', (W, H), '#1A1613'); d = ImageDraw.Draw(img)
 def font(sz, bold=False):
-    for p in (['/System/Library/Fonts/Supplemental/Arial Bold.ttf'] if bold else []) + ['/System/Library/Fonts/Supplemental/Arial.ttf', '/System/Library/Fonts/Helvetica.ttc']:
+    mac = (['/System/Library/Fonts/Supplemental/Arial Bold.ttf'] if bold else []) + ['/System/Library/Fonts/Supplemental/Arial.ttf', '/System/Library/Fonts/Helvetica.ttc']
+    linux = (['/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'] if bold else []) + ['/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf']
+    for p in mac + linux:
         try: return ImageFont.truetype(p, sz)
         except Exception: pass
     return ImageFont.load_default()
