@@ -377,7 +377,7 @@ async function enviarAudio(conv, texto) {
 async function enviar(conv, textos) {
   estado.envios.push({ t: Date.now(), conversa_id: conv.id }); // ponytail: 1 entrada por resposta (não por mensagem)
   for (const t of textos) {
-    let res; try { res = await FN('whatsapp-send', { conversa_id: conv.id, texto: t }); } catch (e) { estado.erros_envio.push(Date.now()); salvar(); throw e; }
+    let res; try { res = await FN('whatsapp-send', { conversa_id: conv.id, texto: t }); } catch (e) { if (!conv.numero_id || numerosEstado[conv.numero_id] === 'open') { estado.erros_envio.push(Date.now()); salvar(); } throw e; }
     if (res?.wa_id) estado.meus_wa[res.wa_id] = 1;
     await new Promise(r => setTimeout(r, 2500 + Math.random() * 2500));
   }
@@ -516,6 +516,7 @@ async function tratar(conv, msgsPre) {
   const msgs = msgsPre || (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=60`)).reverse();
   const ult = msgs[msgs.length - 1];
   if (!ult || ult.direcao !== 'entrada') return;
+  if (conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open') { if (!estado.avisado_numero?.[conv.id]) { log({ ev: 'pulo_numero_fechado', conversa: conv.id, nome: conv.nome_contato, estado: numerosEstado[conv.numero_id] }); (estado.avisado_numero ||= {})[conv.id] = 1; salvar(); } return; }
   if (estado.respondidas[conv.id] === ult.id) return; // esta mensagem do lead já foi tratada (responder OU aguardar)
   if (estado.retentar?.[conv.id] && Date.now() - estado.retentar[conv.id] < 10 * 60_000) return; // envio falhou há pouco: espera antes de tentar de novo
   // humano ativo nos últimos N minutos → não entra
@@ -671,6 +672,7 @@ async function disparar(max) {
 }
 
 // ---------- gestão de risco de restrição (número, entrega, erros, aquecimento) ----------
+let numerosEstado = {}; // id do número → estado (open/connecting/…), atualizado a cada rodada
 const PAUSA_ABORD = path.join(HERE, 'PAUSADO-ABORDAGEM'); // arquivo com data ISO até quando a abordagem fica pausada (ou vazio = indefinido)
 function abordagemPausada() {
   if (!fs.existsSync(PAUSA_ABORD)) return false;
@@ -680,6 +682,7 @@ function abordagemPausada() {
 }
 async function sinaisDeRisco() {
   const ns = await GET('whatsapp_numeros?select=id,nome,estado,ativo,created_at,atualizado_em&ativo=eq.true');
+  numerosEstado = Object.fromEntries(ns.map(x => [x.id, x.estado]));
   const num = ns.find(x => norm(x.nome) === norm(CFG.numeroNome)) || ns[0];
   const desde = new Date(Date.now() - 2 * 3600_000).toISOString(), corte = Date.now() - CFG.riscoEntregaMin * 60_000;
   const msgs = await GET(`whatsapp_mensagens?select=wa_id,status,enviada_em&direcao=eq.saida&enviado_por=eq.${sessao.user_id}&enviada_em=gte.${desde}&order=enviada_em.desc&limit=200`);

@@ -1,2 +1,4 @@
 - 13/11/2026, 17:48:44 · PAUSA TOTAL · número Conexao 2 - sdr em estado "connecting" há 3 min
 - 13/11/2026, 20:22:29 · RETOMADA automática (1ª do dia)
+- 13/11/2026, 20:37:17 · PAUSA FRIO · 4 erros de envio em 30 min
+- 13/11/2026, 20:38:17 · PAUSA TOTAL · 0 falhas de status / 5 erros de envio em 30 min
