@@ -555,7 +555,13 @@ async function tratar(conv, msgsPre) {
   if (r.agendamento?.data && estado.agendados[conv.id] !== r.agendamento.data + ' ' + r.agendamento.hora) {
     estado.agendados[conv.id] = r.agendamento.data + ' ' + r.agendamento.hora; salvar();
     let info = '';
-    try { const a = await agendarNoCRM(conv, ctx, r.agendamento, r.resumo); info = `${a.closer.name}${a.atividade?.google_synced ? ', já na agenda do Google' : ' (sem Google Agenda — confira)'}`; }
+    try { const a = await agendarNoCRM(conv, ctx, r.agendamento, r.resumo); info = `${a.closer.name}${a.atividade?.google_synced ? ', já na agenda do Google' : ' (sem Google Agenda — confira)'}`;
+      // confirmação pelo sistema: agenda criada → avisa o lead que está confirmado
+      const primeiro = (ctx.nome || conv.nome_contato || '').split(' ')[0];
+      const quando = new Date(a.quando).toLocaleString('pt-BR', { timeZone: TZ, weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      await enviar(conv, [`Confirmado${primeiro ? ', ' + primeiro : ''}: ${quando}, com ${a.closer.name.split(' ')[0]}, nosso especialista. Você recebe o convite com o link da reunião; se surgir qualquer imprevisto, me avisa por aqui que a gente reorganiza.`]);
+      try { const dealId = ctx.negocio_id; if (dealId) await POST('custom_field_values?on_conflict=entity_id,field_id', [{ user_id: sessao.user_id, entity: 'deal', entity_id: dealId, field_id: CRM.campos.status_reuniao, value: 'Confirmada' }], 'resolution=merge-duplicates,return=minimal'); } catch {}
+    }
     catch (e) { log({ ev: 'erro_agendar_crm', conversa: conv.id, erro: String(e) }); info = '⚠️ não consegui criar a atividade no CRM: ' + String(e).slice(0, 120); }
     fs.appendFileSync(path.join(HERE, 'agendamentos.md'), `- ${new Date().toISOString().slice(0, 16)} · ${conv.nome_contato} (${conv.telefone}) · ${r.agendamento.texto} (${r.agendamento.data} ${r.agendamento.hora})${info} · ${r.classificacao}\n`);
     await alertar(alertaAgendamento(conv, ctx, r, info));
