@@ -44,6 +44,8 @@ const CFG = {
   boasVindas: (env.BOASVINDAS || 'sim') !== 'nao', bvAtrasoMin: +env.BOASVINDAS_ATRASO_MIN || 3, bvHoraIni: +env.BOASVINDAS_HORA_INI || 7, bvHoraFim: +env.BOASVINDAS_HORA_FIM || 23,
   followupH: +env.FOLLOWUP_H || 20, maxFollowups: +env.MAX_FOLLOWUPS || 2, followupHumanoH: +env.FOLLOWUP_HUMANO_H || 4, followupLote: +env.FOLLOWUP_LOTE || 3, tickMin: +env.VARREDURA_MIN || 15, bvLote: +env.BOASVINDAS_LOTE || 3,
   closers: (env.CLOSERS || '').split(',').map(x => x.trim()).filter(Boolean).map(x => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')),
+  closersComercial: (env.CLOSERS_COMERCIAL || 'Ricardo Gomes, David do valle').split(',').map(x => x.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')).filter(Boolean),
+  closersFora: (env.CLOSERS_FORA || 'Amanda Augusto, Luis Fernando').split(',').map(x => x.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')).filter(Boolean),
 };
 const TZ = 'America/Sao_Paulo';
 const agoraSP = () => new Date(new Date().toLocaleString('en-US', { timeZone: TZ }));
@@ -470,9 +472,15 @@ async function closersDisponiveis(quandoUTC) {
   const u = await FN('list-users', {});
   const arr = Array.isArray(u) ? u : (u.users || u.data || []);
   const ehCloser = x => x.active && (x.role === 'closer' || x.secondaryRole === 'closer' || /closer/i.test(x.roleName || '') || /closer/i.test(x.secondaryRoleName || ''));
-  let closers = arr.filter(ehCloser);
-  if (CFG.closers.length) closers = arr.filter(x => CFG.closers.includes(norm(x.name)));
-  if (!closers.length) throw new Error('nenhum closer ativo no CRM (ajuste CLOSERS no .env)');
+  // horário comercial (seg–sex 09:12–18:00) → Ricardo e David; fora disso / fim de semana → Amanda e Luís
+  const local = new Date(quandoUTC.toLocaleString('en-US', { timeZone: TZ })); const dow = local.getDay(), hm = local.getHours() * 60 + local.getMinutes();
+  const comercial = dow >= 1 && dow <= 5 && hm >= 9 * 60 + 12 && hm <= 18 * 60;
+  const pool = comercial ? CFG.closersComercial : CFG.closersFora, outro = comercial ? CFG.closersFora : CFG.closersComercial;
+  let closers = arr.filter(x => x.active && pool.includes(norm(x.name)));
+  if (!closers.length) closers = arr.filter(x => x.active && outro.includes(norm(x.name)));
+  if (!closers.length) closers = arr.filter(ehCloser);
+  if (!closers.length) throw new Error('nenhum closer ativo no CRM (ajuste CLOSERS_COMERCIAL/CLOSERS_FORA no .env)');
+  log({ ev: 'closer_pool', comercial, candidatos: closers.map(c => c.name) });
   const ini = new Date(quandoUTC.getTime() - 45 * 60_000).toISOString(), fim = new Date(quandoUTC.getTime() + 45 * 60_000).toISOString();
   const dia0 = new Date(quandoUTC); dia0.setUTCHours(0, 0, 0, 0); const dia1 = new Date(dia0.getTime() + 864e5);
   const ocupados = await GET(`activities?select=responsible&type=eq.meeting&status=eq.pending&date_time=gte.${ini}&date_time=lte.${fim}`);
