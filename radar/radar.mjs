@@ -64,7 +64,8 @@ estado.risco ||= { nivel: null, motivo: '', desde: 0, limpo_desde: 0, retomadas:
 estado.erros_envio ||= [];
 estado.boasvindas ||= {};    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo radar (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const salvar = () => fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1));
+const MODO_MANUAL = ['--saude', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--simular', '--teste', '--uma'].some(f => process.argv.includes(f));
+const salvar = () => { if (MODO_MANUAL) return; fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1)); }; // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
 const LOG = path.join(HERE, 'log');
 const log = (obj) => {
@@ -238,6 +239,7 @@ async function reenviarPendentes() { // chamado a cada rodada quando o webhook e
   for (const l of linhas) { try { await planilha(JSON.parse(l)); } catch {} }
 }
 
+const variantesTel = t => { const v = new Set([t]); const m = t.match(/^55(\d\d)9(\d{8})$/); if (m) v.add(`55${m[1]}${m[2]}`); const n = t.match(/^55(\d\d)(\d{8})$/); if (n) v.add(`55${n[1]}9${n[2]}`); return [...v]; };
 // ---------- contexto do lead ----------
 async function contextoLead(conv) {
   const ctx = { nome: conv.nome_contato, telefone: conv.telefone };
@@ -642,7 +644,7 @@ async function disparar(max) {
     if (cota <= 0) break;
     const tel = lead.Telefone.replace(/\D/g, ''); if (!tel || estado.disparos[tel]) continue;
     try {
-      const existe = await GET(`whatsapp_conversas?select=id,status,ultima_mensagem_em&telefone=eq.${tel}&limit=1`);
+      const existe = await GET(`whatsapp_conversas?select=id,status,ultima_mensagem_em&telefone=in.(${variantesTel(tel).join(',')})&order=ultima_mensagem_em.desc&limit=1`);
       if (existe.length && existe[0].status !== 'encerrada') { estado.disparos[tel] = { t: new Date().toISOString(), conversa_id: existe[0].id, nome: lead.Nome, pulado: 'conversa aberta' }; salvar(); continue; }
       let contact_id = null, ctx = { nome: lead.Nome, telefone: tel };
       if (lead['ID CRM']) { const [d] = await GET(`deals?select=contact_id&id=eq.${lead['ID CRM']}`).catch(() => []); if (d) { contact_id = d.contact_id; ctx = await contextoLead({ nome_contato: lead.Nome, telefone: tel, contact_id }); } }
@@ -738,7 +740,7 @@ async function boasVindas() {
       const tel = (ct?.phone || '').replace(/\D/g, '');
       if (!tel || tel.length < 10) { estado.boasvindas[lead.id] = { t: new Date().toISOString(), pulado: 'sem telefone' }; salvar(); continue; }
       const telFull = tel.startsWith('55') ? tel : '55' + tel;
-      const conv = await GET(`whatsapp_conversas?select=id,status,ultima_mensagem_em&telefone=eq.${telFull}&limit=1`);
+      const conv = await GET(`whatsapp_conversas?select=id,status,ultima_mensagem_em&telefone=in.(${variantesTel(telFull).join(',')})&order=ultima_mensagem_em.desc&limit=1`);
       if (conv.length) { // alguém do time já falou com ele depois que o lead entrou?
         const m = await GET(`whatsapp_mensagens?select=id&conversa_id=eq.${conv[0].id}&direcao=eq.saida&enviada_em=gte.${encodeURIComponent(lead.created_at)}&limit=1`);
         if (m.length) { estado.boasvindas[lead.id] = { t: new Date().toISOString(), pulado: 'time já falou', conversa_id: conv[0].id }; salvar(); continue; }
