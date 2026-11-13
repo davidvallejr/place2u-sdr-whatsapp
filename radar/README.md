@@ -1,0 +1,57 @@
+# Radar SDR — Place2u (responde o inbox do CRM com foco em agendar)
+
+Vigia `whatsapp_conversas` do CRM (crm.place2u.com.br). Quando a última mensagem é do lead e ninguém do time respondeu em `ESPERA_S` segundos, o radar:
+1. baixa e transcreve áudios (faster-whisper, local), lê imagem como "[imagem]";
+2. monta o contexto: contato, organização, negócio (etapa, closer, campos personalizados) + 4 cases do nicho/canal mais próximos (`conhecimento/cases.tsv`);
+3. gera a resposta com `claude -p` (persona em `persona.md` + base de conhecimento Place2u em `conhecimento/` — pilares de prova, P.O.N.T.E., banco de objeções, dores e desejos, metodologia sem preços, história dos sócios);
+4. envia pelo mesmo endpoint do inbox (`functions/v1/whatsapp-send`, `{conversa_id, texto}`), 1–3 mensagens curtas;
+5. registra em `log/AAAA-MM-DD.jsonl`; agendamentos em `agendamentos.md`; avisa `ALERTA_TELEFONE` quando agenda ou pede humano.
+
+Regras fixas da persona: **objetivo único = agendar 15 min**; nunca mostra preço (fixo mensal, 3/6/9/12 meses, sem comissão; âncora "nada que 50 mil reais não pague rsrs" uma vez por conversa); 1 case por resposta (situação → ação → número); máx. 1 emoji; não responde robô de atendimento; passa pra humano quando é cliente, reclamação, contrato ou "para de me mandar".
+
+## Ligar
+```
+cp .env.example .env   # preencha CRM_EMAIL / CRM_PASSWORD (usuário do CRM que assina as mensagens)
+claude auth login      # o radar usa o claude do terminal (assinatura), não precisa de API key
+./ativar.sh            # testa em simulação e instala o serviço (launchd, reinicia sozinho)
+```
+Kill switch: `touch PAUSADO` (para de responder na hora) · `rm PAUSADO` retoma · `launchctl unload ~/Library/LaunchAgents/br.place2u.radar.plist` desliga.
+
+## Testar sem enviar
+```
+node radar.mjs --simular                      # lê o CRM de verdade, mostra o que responderia
+node radar.mjs --simular --uma <conversa_id>  # uma conversa
+node radar.mjs --teste ../inbox/sem-resposta-teste.json   # offline, com o export de 13/11
+MOSTRAR_PROMPT=1 node radar.mjs --teste ...   # só mostra o prompt montado
+```
+
+## Guardas
+- Humano ativo (`HUMANO_MIN`): se alguém do CRM mandou mensagem nos últimos N min, o radar não entra.
+- Janela `HORA_INICIO`–`HORA_FIM`; limites `MAX_POR_HORA` e `MAX_POR_CONVERSA_DIA`.
+- Cada mensagem do lead é tratada uma vez (`estado.json: respondidas`).
+- Os preços da metodologia foram removidos da base (`conhecimento/metodologia.md` não tem a seção 7).
+
+## Arquivos
+`radar.mjs` motor · `persona.md` regras/voz · `conhecimento/` base · `transcrever.py` áudio · `ativar.sh` serviço · `br.place2u.radar.plist` launchd · `estado.json` memória · `log/` decisões · `agendamentos.md`.
+
+## Agendamento no CRM (13/11)
+Quando o lead confirma dia/hora, o radar: escolhe um closer de `CLOSERS` (.env; vazio = todos com papel closer) sem reunião pendente a ±45 min e com menos reuniões no dia → cria o evento no Google Agenda dele (`google-calendar-sync`) → insere `activities` (type meeting, responsible = closer, notes = resumo SPIN) → avisa `ALERTA_TELEFONE`. Manual: `node radar.mjs --agendar <conversa_id> 2026-11-17 15:00 "terça 17/11 às 15h" --resumo "..."`.
+
+## Retroalimentação, recortes e abordagem ativa (13/11)
+- `aprender()` (a cada hora; manual `--aprender`): cruza as decisões do log com o CRM (lead respondeu? reunião marcada?) e escreve `aprendizados.md` (cases/perfis/objeções com uso → resposta → reunião), injetado em todo prompt como viés.
+- Cards: quando a resposta cita um case com número, `card.py` gera um PNG (dark + laranja) e o radar envia logo após as mensagens (`whatsapp-send` com `midia {base64 data-URL, nome, tipo, mime}`); 1 por conversa; arquivos em `recortes/`.
+- Abordagem ativa: `fila.csv` (perdidos por preço da planilha BF, 238 com telefone). No loop, seg–sex 9–18h, `DISPARO_POR_HORA`/`DISPARO_MAX_DIA` openers pelo número `NUMERO_NOME` (Conexao 2 - sdr), gerados na hora (sem preço, 1 case, 2 horários), via `whatsapp-send {numero_id, telefone, contact_id, texto}`. Pula quem já tem conversa aberta. Manual: `node radar.mjs --disparar 3 [--simular]`. Registro em `estado.json: disparos`.
+- Vídeos dos cases (vitorias.json, pastas do Drive) NÃO são enviados: as pastas estão "qualquer pessoa com o link = editor" — arrumar permissão antes de compartilhar.
+
+## Planilha BF (13/11)
+Eventos do radar (toque 1/2/3, resposta do lead, envio, reunião, humano) vão para `SHEET_WEBHOOK_BF` (App da Web de `apps-script-bf.gs`: appendRow em REGISTRO DE AÇÕES + datas AK/AL/AM + Resultado AN por telefone/ID CRM). Sem a URL, ficam em `planilha-pendente.jsonl` e são reenviados quando ela existir. Registro manual das 10 abordagens de 13/11 feito via Chrome (REGISTRO A2:J11 + AK2:AK11).
+
+## CRM: negócio + campos via SPIN (13/11)
+A cada decisão o modelo devolve `crm` (DOR, Objetivos, Produto Ideal + justificativa, Nicho, Faturamento, Marketplace escolhido, Já vende, Link da loja, Funcionários, Objeção, Próximos passos). `atualizarCRM()`: cria contato (se a conversa não tem) e negócio no funil SDR (etapa Contato Estabelecido) quando não existe; faz upsert em `custom_field_values` (on_conflict entity_id,field_id; não encurta valor já preenchido); move para Qualificação quando DOR+Objetivos+Produto Ideal existem e para "Reunião Confirmada: Pronto para Repasse" ao agendar (+ Status Confirmação = Aguardando). Backfill: `node radar.mjs --qualificar <conversa_id|hoje>`.
+Conhecimento extra: `conhecimento/playbooks.md` (digest dos playbooks do Drive: SDR 7 jogadas, cadência, vendas, manual do analista, CSM) e entregáveis Assessoria (9) / Place Prime (7) na persona.
+
+## Gestão de risco de restrição (13/11)
+`gerirRisco()` roda a cada rodada: estado do número no CRM (≠ open por >5 min → pausa TOTAL), taxa de não-entrega das mensagens do radar nas últimas 2h (≥50% → pausa só da abordagem fria; ≥80% → total), falhas de status/erros do whatsapp-send (≥3 → frio; ≥5 → total), aquecimento (número com <7 dias envia lote pela metade). Pausa cria `PAUSADO-RISCO` e avisa `ALERTA_TELEFONE` por outro número aberto; retoma sozinho após `RISCO_COOLDOWN_MIN` com sinais limpos (máx. 2x/dia), senão fica até `rm PAUSADO-RISCO`. Pausa manual só da abordagem: `PAUSADO-ABORDAGEM` (vazio = indefinido, ou data ISO até quando). Histórico em `risco.md`; `node radar.mjs --saude` mostra os sinais.
+
+## Notas de voz na voz do David (13/11)
+`voz/referencia.ogg` (43 s, gravação do David) + `voz/falar.py` (Chatterbox Multilingual, pt, MIT, roda local em MPS; venv Python 3.11 via uv em `voz/venv`) → ogg/opus 48k mono. O modelo devolve `audio_texto` só quando vale áudio (lead mandou áudio, objeção, confirmação); `enviarAudio()` gera, transcreve de volta com whisper e só envia se ≥60% das palavras baterem; máx. `AUDIO_MAX_CONVERSA_DIA`. Liga com `AUDIO_VOZ=sim`. Teste: `node radar.mjs --audio-teste "texto"` (manda pro ALERTA_TELEFONE). Uso autorizado pelo David em 13/11/2026, só neste radar.

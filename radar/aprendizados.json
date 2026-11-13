@@ -1,0 +1,207 @@
+{
+ "atualizado": "2026-11-13T20:46:08.739Z",
+ "conversas": 8,
+ "cases": {
+  "Inovar Utilidades": {
+   "usos": 1,
+   "respostas": 1,
+   "reunioes": 1
+  },
+  "Nutriage": {
+   "usos": 1,
+   "respostas": 1,
+   "reunioes": 1
+  },
+  "Photok": {
+   "usos": 2,
+   "respostas": 1,
+   "reunioes": 0
+  },
+  "Yoyo": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Sprace print": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Resfriar Peças": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Fernanda Murray": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Thuler": {
+   "usos": 2,
+   "respostas": 1,
+   "reunioes": 1
+  },
+  "RRM Scaranelo": {
+   "usos": 2,
+   "respostas": 1,
+   "reunioes": 0
+  },
+  "Astro Store": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Rafael Abreu": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Lege Embalagens": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Higienita": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "DG da Silva": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "ND Tintas": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Parente Foodservice": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Ceras Mil": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Phtook": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "RRN PET": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Daedalus": {
+   "usos": 2,
+   "respostas": 1,
+   "reunioes": 1
+  },
+  "GG MOTO PEÇAS": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Brás Estampas": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Rainha Premium": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Corporelife": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Agropet": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Abdul": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Ceju": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Marlene Decor": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Juliana Boutique": {
+   "usos": 1,
+   "respostas": 1,
+   "reunioes": 0
+  }
+ },
+ "classif": {
+  "quente": {
+   "usos": 3,
+   "respostas": 3,
+   "reunioes": 2
+  },
+  "morno": {
+   "usos": 5,
+   "respostas": 4,
+   "reunioes": 2
+  }
+ },
+ "horas": {
+  "15h": {
+   "usos": 2,
+   "respostas": 2,
+   "reunioes": 2
+  },
+  "16h": {
+   "usos": 4,
+   "respostas": 3,
+   "reunioes": 2
+  },
+  "17h": {
+   "usos": 4,
+   "respostas": 2,
+   "reunioes": 0
+  }
+ },
+ "objecoes": {
+  "obj-necessidade": {
+   "usos": 2,
+   "respostas": 2,
+   "reunioes": 2
+  },
+  "obj-timing": {
+   "usos": 2,
+   "respostas": 2,
+   "reunioes": 1
+  },
+  "obj-dinheiro": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "obj-preco": {
+   "usos": 1,
+   "respostas": 1,
+   "reunioes": 0
+  },
+  "obj-decisao": {
+   "usos": 1,
+   "respostas": 1,
+   "reunioes": 0
+  }
+ }
+}

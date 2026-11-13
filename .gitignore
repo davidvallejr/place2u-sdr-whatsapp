@@ -1,0 +1,21 @@
+# segredos e sessões
+radar/.env
+.env
+radar/estado.json
+radar/.system-prompt.md
+# ambientes e binários
+node_modules/
+inbox/venv/
+radar/voz/venv/
+radar/voz/referencia.wav
+radar/voz/out/
+.wwebjs_auth/
+.wwebjs_cache/
+# mídias baixadas de leads (ficam só no CRM)
+inbox/midias/
+inbox/midias2/
+radar/midias/
+*.log
+.DS_Store
+inbox/midias.json
+inbox/midias2.json

@@ -1,0 +1,3 @@
+- 2026-11-13T18:52 · refhino suplementos atendimento (5547933833658) · terça (17/11) às 15h · quente · https://crm.place2u.com.br/inbox
+- 2026-11-13T18:59 · Guilherme Mendes (5511954497334) · segunda 16/11 às 16h com o especialista Luís Fernando (2026-11-16 16:00) · closer: Ricardo Gomes (Google Agenda ok) · quente
+- 2026-11-13T19:56 · Matheus (554792206448) · sábado 14/11 às 11h (2026-11-14 11:00)Amanda Augusto, já na agenda do Google · morno

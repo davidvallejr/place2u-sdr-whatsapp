@@ -1,0 +1,1 @@
+- 13/11/2026, 17:48:44 · PAUSA TOTAL · número Conexao 2 - sdr em estado "connecting" há 3 min

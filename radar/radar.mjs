@@ -1,0 +1,823 @@
+#!/usr/bin/env node
+// Radar SDR — vigia o inbox de WhatsApp do CRM Place2u e responde leads com foco em agendar.
+// Fluxo: GET conversas aguardando → transcreve áudios → monta contexto (lead, negócio, cases) →
+//        claude -p gera JSON → POST whatsapp-send → registra. Kill switch: arquivo PAUSADO nesta pasta.
+//
+//   node radar.mjs                 # loop contínuo (produção)
+//   node radar.mjs --simular       # gera as respostas e mostra, não envia
+//   node radar.mjs --uma <id>      # só uma conversa (com --simular para testar)
+//   node radar.mjs --teste arquivo.json  # offline: usa conversas exportadas (inbox/sem-resposta.json)
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const arg = (k, d) => { const i = process.argv.indexOf(k); return i > -1 ? process.argv[i + 1] : d; };
+const flag = k => process.argv.includes(k);
+const SIMULAR = flag('--simular') || flag('--teste');
+const SO_UMA = arg('--uma', '');
+const TESTE = arg('--teste', '');
+
+// ---------- config (.env simples, sem dependência) ----------
+const env = {};
+for (const f of ['.env.example', '.env']) {
+  const p = path.join(HERE, f);
+  if (!fs.existsSync(p)) continue;
+  for (const l of fs.readFileSync(p, 'utf8').split('\n')) {
+    const m = l.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/); if (m && !l.trim().startsWith('#')) env[m[1]] = m[2];
+  }
+}
+const CFG = {
+  url: env.CRM_URL || 'https://crm.place2u.com.br',
+  email: env.CRM_EMAIL, senha: env.CRM_PASSWORD,
+  remetente: env.REMETENTE || 'David, fundador da Place2u',
+  alerta: (env.ALERTA_TELEFONE || '').replace(/\D/g, ''),
+  esperaS: +env.ESPERA_S || 120, humanoMin: +env.HUMANO_MIN || 10,
+  hIni: +env.HORA_INICIO || 8, hFim: +env.HORA_FIM || 21,
+  maxHora: +env.MAX_POR_HORA || 40, maxConvDia: +env.MAX_POR_CONVERSA_DIA || 5,
+  webhookBF: env.SHEET_WEBHOOK_BF || '',
+  audio: (env.AUDIO_VOZ || 'nao') === 'sim', audioMaxDia: +env.AUDIO_MAX_CONVERSA_DIA || 2,
+  modelo: env.MODELO || 'opus', intervaloS: +env.INTERVALO_S || 30, loginExclusivo: (env.LOGIN_EXCLUSIVO || 'sim') !== 'nao',
+  disparoHora: +env.DISPARO_POR_HORA || 0, disparoDia: +env.DISPARO_MAX_DIA || 20, disparoLote: +env.DISPARO_LOTE || 2, disparoIntervaloMin: +env.DISPARO_INTERVALO_MIN || 5, numeroNome: env.NUMERO_NOME || 'Conexao 2 - sdr',
+  riscoEntregaMin: +env.RISCO_ENTREGA_MIN || 10, riscoFrio: +env.RISCO_LIMITE_FRIO || 0.5, riscoTotal: +env.RISCO_LIMITE_TOTAL || 0.8, riscoCooldownMin: +env.RISCO_COOLDOWN_MIN || 60, warmupDias: +env.WARMUP_DIAS || 7,
+  followupH: +env.FOLLOWUP_H || 20, maxFollowups: +env.MAX_FOLLOWUPS || 2,
+  closers: (env.CLOSERS || '').split(',').map(x => x.trim()).filter(Boolean).map(x => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')),
+};
+const TZ = 'America/Sao_Paulo';
+const agoraSP = () => new Date(new Date().toLocaleString('en-US', { timeZone: TZ }));
+
+// ---------- estado persistente ----------
+const ESTADO = path.join(HERE, 'estado.json');
+const estado = fs.existsSync(ESTADO) ? JSON.parse(fs.readFileSync(ESTADO, 'utf8')) : {};
+estado.respondidas ||= {};   // conversa_id -> ISO da última mensagem do lead já tratada
+estado.transcricoes ||= {};  // mensagem_id -> texto
+estado.envios ||= [];        // [{t, conversa_id}] para limites
+estado.ancora ||= {};        // conversa_id -> true (piada dos 50 mil já usada)
+estado.agendados ||= {};
+estado.followups ||= {};
+estado.cards ||= {};         // conversa_id -> case do card já enviado
+estado.disparos ||= {};
+estado.meus_wa ||= {};
+estado.risco ||= { nivel: null, motivo: '', desde: 0, limpo_desde: 0, retomadas: {} };
+estado.erros_envio ||= [];   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo radar (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
+const salvar = () => fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1));
+
+const LOG = path.join(HERE, 'log');
+const log = (obj) => {
+  const linha = JSON.stringify({ t: new Date().toISOString(), ...obj });
+  console.log(linha.slice(0, 400));
+  fs.appendFileSync(path.join(LOG, agoraSP().toISOString().slice(0, 10) + '.jsonl'), linha + '\n');
+};
+
+// ---------- CRM: auth + REST + functions ----------
+let anon = null, sessao = estado.sessao || null;
+async function chaveAnon() {
+  if (anon) return anon;
+  const html = await (await fetch(CFG.url + '/')).text();
+  const asset = html.match(/\/assets\/index-[^"]+\.js/)[0];
+  const js = await (await fetch(CFG.url + asset)).text();
+  anon = js.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/)[0];
+  return anon;
+}
+async function login() {
+  if (!CFG.email || !CFG.senha) throw new Error('Preencha CRM_EMAIL e CRM_PASSWORD em radar/.env');
+  const r = await fetch(`${CFG.url}/auth/v1/token?grant_type=password`, {
+    method: 'POST', headers: { apikey: await chaveAnon(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: CFG.email, password: CFG.senha }),
+  });
+  if (!r.ok) throw new Error('Login no CRM falhou: ' + r.status + ' ' + (await r.text()).slice(0, 200));
+  const j = await r.json();
+  sessao = { access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at, user_id: j.user?.id };
+  estado.sessao = sessao; salvar();
+  return sessao;
+}
+async function token() {
+  if (!sessao || sessao.expires_at * 1000 - Date.now() < 120_000) {
+    if (sessao?.refresh_token) {
+      const r = await fetch(`${CFG.url}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST', headers: { apikey: await chaveAnon(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: sessao.refresh_token }),
+      });
+      if (r.ok) { const j = await r.json(); sessao = { ...sessao, access_token: j.access_token, refresh_token: j.refresh_token, expires_at: j.expires_at }; estado.sessao = sessao; salvar(); return sessao.access_token; }
+    }
+    await login();
+  }
+  return sessao.access_token;
+}
+async function hdr() { return { apikey: await chaveAnon(), Authorization: 'Bearer ' + await token(), 'Content-Type': 'application/json' }; }
+async function GET(p) {
+  const r = await fetch(`${CFG.url}/rest/v1/${p}`, { headers: await hdr() });
+  if (r.status === 401) { sessao = null; return GET(p); }
+  if (!r.ok) throw new Error(`GET ${p.split('?')[0]} → ${r.status} ${(await r.text()).slice(0, 200)}`);
+  return r.json();
+}
+async function FN(nome, body) {
+  const r = await fetch(`${CFG.url}/functions/v1/${nome}`, { method: 'POST', headers: await hdr(), body: JSON.stringify(body) });
+  const t = await r.text();
+  if (!r.ok) throw new Error(`${nome} → ${r.status} ${t.slice(0, 200)}`);
+  try { return JSON.parse(t); } catch { return t; }
+}
+
+// ---------- CRM: ids fixos (funil SDR e campos personalizados) ----------
+const CRM = {
+  funilSDR: '5c258837', etapaContato: '693ae45f-c68b-4c2a-8049-80c6a634069c', etapaQualificacao: '23ca7679-c07a-4600-93a2-24560c5c6123', etapaReuniao: '100cc9b2-c7f5-420a-8a58-f84eff127da5',
+  campos: { dor: '9ed9bc64-1d7c-476c-a896-3f59a449131a', objetivos: 'fde8eb54-a351-4080-b8fa-688a6b1f1231', produto_ideal: '4652e234-690a-4fad-8125-1176a4de76e4', justificativa_produto: 'ff664890-b8c9-41d8-88a6-94de06118779', nicho: '1d96c140-3844-4390-91b9-d9f717a7ff18', faturamento: '4aa10b91-c431-4325-b435-fae35acaeb86', marketplace_escolhido: 'bb32c566-ac50-418f-afa0-e64616ff8ad2', ja_vende: '6c9f59e4-08fb-4463-90d9-d90d8392b2d3', link_loja: '8278cfb3-bce8-43b0-9d23-089e5e415449', funcionarios: '6c4866f7-d852-4c31-943e-d0cb1469c04e', objecao: '237cf728-9e1c-41c9-aa86-72574928d6d3', status_reuniao: '2a3b7f55-be4e-4aa2-bae2-8e3e4d2e0b16', proximos_passos: 'c2ebca6c-12cb-43cb-8efd-4749c9e8d0fd' },
+};
+const OPC = {
+  faturamento: ['Até R$ 7.000', 'R$ 7 Mil a R$40 Mil', 'R$ 40 Mil a R$ 100 Mil', 'R$100 Mil a R$300 Mil', 'R$300 Mil a R$1 Milhão', 'Acima de R$ 1 Milhão'],
+  funcionarios: ['1 à 5', '6 à 10', 'mais de 10'],
+  objecao: ['Preço', 'Dinheiro/caixa', 'Timing/prioridade', 'Necessidade/faço sozinho', 'Concorrência', 'Decisão/pensar', 'Experiência ruim anterior', 'Garantia em contrato'],
+  produto_ideal: ['Assessoria', 'Consultoria', 'Place Prime', 'Place Performance'],
+};
+
+// ---------- conhecimento ----------
+const CONH = path.join(HERE, 'conhecimento');
+const persona = fs.readFileSync(path.join(HERE, 'persona.md'), 'utf8').replace('{{REMETENTE}}', CFG.remetente);
+const baseConhecimento = ['pilares-de-prova.md', 'metodo-ponte.md', 'mapa-de-dores-e-desejos.md', 'banco-de-objecoes.md', 'historia-e-socios.md', 'metodologia.md', 'mensagens-prontas.md', 'playbooks.md']
+  .filter(f => fs.existsSync(path.join(CONH, f))).map(f => `\n\n<referencia arquivo="${f}">\n${fs.readFileSync(path.join(CONH, f), 'utf8')}\n</referencia>`).join('');
+const SYSTEM_FILE = path.join(HERE, '.system-prompt.md');
+fs.writeFileSync(SYSTEM_FILE, persona + '\n\n# Base de conhecimento Place2u (fonte da verdade — não invente fora dela)' + baseConhecimento);
+
+const cases = fs.readFileSync(path.join(CONH, 'cases.tsv'), 'utf8').split('\n').filter(Boolean).map(l => {
+  const [data, cliente, categoria, nicho, canal, tempo, conquista, produto] = l.split('\t');
+  return { data, cliente, categoria, nicho, canal, tempo, conquista, produto };
+});
+const norm = s => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const GENERICAS = new Set(['mercado', 'livre', 'shopee', 'amazon', 'tiktok', 'venda', 'vendas', 'vende', 'vendo', 'loja', 'conta', 'produto', 'produtos', 'marca', 'propria', 'cliente', 'empresa', 'assessoria', 'consultoria', 'place2u', 'julia', 'david', 'online', 'canal', 'canais', 'anuncio', 'anuncios', 'faturamento', 'resultado', 'crescimento', 'meses', 'muito', 'mais', 'tambem', 'ainda', 'agora', 'hoje', 'para', 'pela', 'pelo', 'esta', 'esse', 'essa', 'isso', 'aqui', 'entao', 'porque', 'como', 'quando', 'tenho', 'tudo', 'gente', 'estou', 'fazer', 'minha', 'meus', 'minhas', 'voce', 'voces']);
+// ponytail: mapa pequeno de sinônimos para casar o que o lead fala com a categoria do case
+const SINONIMOS = {
+  moda: ['roupa', 'roupas', 'calca', 'camisa', 'camiseta', 'vestido', 'bota', 'botas', 'bone', 'chapeu', 'tricot', 'calcado', 'calcados', 'sapato', 'tenis', 'camisaria', 'confeccao', 'country', 'fitness', 'intima', 'lingerie', 'moda', 'bolsa', 'biquini'],
+  beleza: ['cosmetico', 'cosmeticos', 'perfume', 'perfumes', 'creme', 'maquiagem', 'cabelo', 'capilar', 'beleza', 'skincare', 'esmalte'],
+  saude: ['suplemento', 'suplementos', 'whey', 'vitamina', 'encapsulado', 'encapsulados', 'farmacia', 'saude'],
+  casa: ['casa', 'decoracao', 'decor', 'utensilio', 'utensilios', 'cama', 'mesa', 'banho', 'cozinha', 'organizador', 'tecido', 'tecidos', 'cortina', 'vaso', 'cachepot'],
+  bebe: ['bebe', 'infantil', 'baby', 'kids', 'crianca', 'brinquedo', 'brinquedos', 'enxoval'],
+  pet: ['pet', 'cachorro', 'gato', 'racao', 'petshop'],
+  construcao: ['construcao', 'ferramenta', 'ferramentas', 'eletrica', 'material', 'marcenaria', 'madeira', 'moveis', 'planejados'],
+  alimentos: ['alimento', 'alimentos', 'doce', 'doces', 'aplique', 'comestivel', 'cafe', 'chocolate', 'bebida'],
+  eletronicos: ['eletronico', 'eletronicos', 'celular', 'informatica', 'cabo', 'fone'],
+  impressao: ['impressao', '3d', 'personalizado', 'personalizados', 'chaveiro', 'chaveiros', 'brinde', 'brindes', 'sublimacao'],
+  automotivo: ['automotivo', 'carro', 'moto', 'motos', 'caminhao', 'bike'],
+  papelaria: ['papelaria', 'caderno', 'adesivo', 'etiqueta', 'escolar'],
+};
+const palavras = s => new Set(norm(s).split(/[^a-z0-9]+/).filter(w => w.length > 2 && !GENERICAS.has(w)));
+function temas(pl) { const t = new Set(); for (const [k, ws] of Object.entries(SINONIMOS)) if (ws.some(w => pl.has(w))) t.add(k); return t; }
+function escolherCases(textoLead, dadosCRM, canalLead, n = 4) {
+  const pl = palavras(textoLead), pc = palavras(dadosCRM), tl = temas(new Set([...pl, ...pc]));
+  return cases.map(c => {
+    let s = 0;
+    const pcase = palavras(c.categoria + ' ' + c.nicho);
+    for (const w of pcase) { if (pc.has(w)) s += 4; else if (pl.has(w)) s += 2; }
+    for (const t of temas(pcase)) if (tl.has(t)) s += 3;
+    if (canalLead && norm(c.canal).includes(norm(canalLead))) s += 2;
+    if (/\d/.test(c.conquista)) s += 1; // case com número vale mais
+    return { c, s };
+  }).sort((a, b) => b.s - a.s || (b.c.data > a.c.data ? 1 : -1)).slice(0, n).map(x => x.c);
+}
+
+// ---------- horários sugeridos (próximos dias úteis, 10h e 15h) ----------
+function horariosSugeridos() {
+  const d = agoraSP(); const out = [];
+  const nomes = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  const SLOTS = [10, 14, 16]; // dentro da janela 09:12–18:00
+  let dia = new Date(d); let h = d.getHours() + d.getMinutes() / 60;
+  for (let i = 0; i < 10 && out.length < 2; i++) {
+    if (dia.getDay() >= 1 && dia.getDay() <= 5) {
+      const cand = SLOTS.filter(x => i > 0 || x > h + 1.5);
+      const x = cand[out.length % Math.max(cand.length, 1)];
+      if (x) out.push(`${i === 0 ? 'hoje' : i === 1 ? 'amanhã' : nomes[dia.getDay()]} (${dia.getDate()}/${dia.getMonth() + 1}) às ${x}h`);
+    }
+    dia = new Date(dia); dia.setDate(dia.getDate() + 1); h = -1;
+  }
+  return out;
+}
+
+// ---------- transcrição ----------
+const PY = path.join(HERE, '..', 'inbox', 'venv', 'bin', 'python');
+const MIDIAS = path.join(HERE, 'midias'); fs.mkdirSync(MIDIAS, { recursive: true });
+async function transcrever(msgs) {
+  const pend = msgs.filter(m => m.tipo === 'audio' && !estado.transcricoes[m.id]);
+  if (!pend.length) return;
+  const arquivos = [];
+  for (const m of pend) {
+    try {
+      const { url } = await FN('whatsapp-midia', { mensagem_id: m.id });
+      if (!url) continue;
+      const f = path.join(MIDIAS, m.id + '.ogg');
+      fs.writeFileSync(f, Buffer.from(await (await fetch(url)).arrayBuffer()));
+      arquivos.push([m.id, f]);
+    } catch (e) { log({ ev: 'erro_midia', id: m.id, erro: String(e) }); }
+  }
+  if (!arquivos.length) return;
+  const r = spawnSync(PY, ['-I', path.join(HERE, 'transcrever.py'), ...arquivos.map(a => a[1])], { encoding: 'utf8', timeout: 300_000 });
+  try {
+    const j = JSON.parse(r.stdout.trim().split('\n').pop());
+    for (const [id, f] of arquivos) { estado.transcricoes[id] = j[f] || ''; fs.rmSync(f, { force: true }); }
+    salvar();
+  } catch (e) { log({ ev: 'erro_transcricao', erro: String(e), stderr: (r.stderr || '').slice(-300) }); }
+}
+
+const ehMinha = m => m.direcao === 'saida' && (!!estado.meus_wa[m.wa_id] || (CFG.loginExclusivo && m.enviado_por === sessao?.user_id));
+// ---------- planilha BF (REGISTRO DE AÇÕES + datas dos toques) ----------
+const PEND_PLANILHA = path.join(HERE, 'planilha-pendente.jsonl'); // fila local enquanto o webhook não existe
+async function planilha(ev) {
+  const linha = JSON.stringify({ t: new Date().toISOString(), ...ev });
+  if (!CFG.webhookBF || SIMULAR) { fs.appendFileSync(PEND_PLANILHA, linha + '\n'); return; }
+  try {
+    const r = await fetch(CFG.webhookBF, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: linha, redirect: 'follow' });
+    if (!r.ok) throw new Error('webhook ' + r.status);
+  } catch (e) { log({ ev: 'erro_planilha', erro: String(e).slice(0, 150) }); fs.appendFileSync(PEND_PLANILHA, linha + '\n'); }
+}
+async function reenviarPendentes() { // chamado a cada rodada quando o webhook existe
+  if (!CFG.webhookBF || !fs.existsSync(PEND_PLANILHA)) return;
+  const linhas = fs.readFileSync(PEND_PLANILHA, 'utf8').split('\n').filter(Boolean); if (!linhas.length) return;
+  fs.writeFileSync(PEND_PLANILHA, '');
+  for (const l of linhas) { try { await planilha(JSON.parse(l)); } catch {} }
+}
+
+// ---------- contexto do lead ----------
+async function contextoLead(conv) {
+  const ctx = { nome: conv.nome_contato, telefone: conv.telefone };
+  if (!conv.contact_id) return ctx;
+  try {
+    const [c] = await GET(`contacts?select=name,email,organization_id,notes&id=eq.${conv.contact_id}`);
+    if (c) { ctx.nome = c.name || ctx.nome; ctx.email = c.email; ctx.notas_contato = c.notes; ctx.organization_id = c.organization_id; }
+    const deals = await GET(`deals?select=id,title,value,status,responsible,stage_id,notes,created_at&contact_id=eq.${conv.contact_id}&order=updated_at.desc&limit=3`);
+    if (c?.organization_id) { const [o] = await GET(`organizations?select=name,segment,website,instagram,estimated_revenue,employee_count&id=eq.${c.organization_id}`); if (o) ctx.empresa = o; }
+    if (deals.length) {
+      const d = deals[0]; ctx.negocio_id = d.id; ctx.negocio = { titulo: d.title, status: d.status, closer: d.responsible, criado: d.created_at?.slice(0, 10), notas: d.notes };
+      const [st] = await GET(`funnel_stages?select=name&id=eq.${d.stage_id}`); if (st) ctx.negocio.etapa = st.name;
+      const cfv = await GET(`custom_field_values?select=field_id,value,custom_fields(name)&entity_id=eq.${d.id}`).catch(() => []);
+      ctx.campos_raw = cfv; ctx.campos = {};
+      for (const v of cfv) if (v.value && v.custom_fields?.name) ctx.campos[v.custom_fields.name] = v.value;
+      if (!Object.keys(ctx.campos).length) delete ctx.campos;
+    }
+  } catch (e) { log({ ev: 'erro_contexto', conversa: conv.id, erro: String(e) }); }
+  return ctx;
+}
+
+// ---------- geração ----------
+const SCHEMA = JSON.stringify({
+  type: 'object', additionalProperties: false,
+  properties: {
+    acao: { type: 'string', enum: ['responder', 'aguardar', 'humano'] },
+    mensagens: { type: 'array', items: { type: 'string' }, maxItems: 3 },
+    classificacao: { type: 'string', enum: ['quente', 'morno', 'frio', 'desqualificado', 'indefinido'] },
+    motivo: { type: 'string' },
+    agendamento: { type: ['object', 'null'], additionalProperties: false, properties: { data: { type: 'string', description: 'YYYY-MM-DD' }, hora: { type: 'string', description: 'HH:MM (24h, horário de Brasília)' }, texto: { type: 'string', description: 'como ficou combinado, ex. terça 17/11 às 15h' } }, required: ['data', 'hora', 'texto'], description: 'preencher SOMENTE quando o lead confirmou dia e hora' },
+    crm: { type: 'object', additionalProperties: false, description: 'campos do negócio no CRM, preenchidos com o que a conversa já revelou (SPIN). null no que ainda não se sabe', properties: {
+      dor: { type: ['string', 'null'], description: 'a dor principal nas palavras do lead, 1-2 frases' },
+      objetivos: { type: ['string', 'null'], description: 'o que ele quer alcançar, 1-2 frases' },
+      produto_ideal: { type: ['string', 'null'], enum: ['Assessoria', 'Consultoria', 'Place Prime', 'Place Performance', null] },
+      justificativa_produto: { type: ['string', 'null'], description: 'por que esse produto encaixa no cenário dele' },
+      nicho: { type: ['string', 'null'] },
+      faturamento: { type: ['string', 'null'], enum: ['Até R$ 7.000', 'R$ 7 Mil a R$40 Mil', 'R$ 40 Mil a R$ 100 Mil', 'R$100 Mil a R$300 Mil', 'R$300 Mil a R$1 Milhão', 'Acima de R$ 1 Milhão', null] },
+      marketplace_escolhido: { type: ['string', 'null'], description: 'canal(is) onde ele quer crescer/entrar' },
+      ja_vende: { type: ['array', 'null'], items: { type: 'string' }, description: 'marketplaces onde já vende (Mercado Livre, Shopee, Amazon, TikTok Shop, Magazine Luiza, Outros)' },
+      link_loja: { type: ['string', 'null'] },
+      funcionarios: { type: ['string', 'null'], enum: ['1 à 5', '6 à 10', 'mais de 10', null] },
+      objecao: { type: ['string', 'null'], enum: ['Preço', 'Dinheiro/caixa', 'Timing/prioridade', 'Necessidade/faço sozinho', 'Concorrência', 'Decisão/pensar', 'Experiência ruim anterior', 'Garantia em contrato', null] },
+      proximos_passos: { type: ['string', 'null'], description: '1 frase: o que falta para agendar/qualificar' },
+    }, required: ['dor', 'objetivos', 'produto_ideal', 'justificativa_produto', 'nicho', 'faturamento', 'marketplace_escolhido', 'ja_vende', 'link_loja', 'funcionarios', 'objecao', 'proximos_passos'] },
+    resumo: { type: 'string', description: 'briefing para o closer, 4-6 frases em prosa corrida na voz do David (sem rótulos como SITUAÇÃO:/PROBLEMA:): quem é, o que vende e onde, números que deu, o que trava, o que ele quer, objeções ou alertas de escopo, e o que o closer deve levar pra reunião' },
+    objecao: { type: ['string', 'null'], description: 'tag obj-* se houve objeção' },
+    case_usado: { type: ['string', 'null'], description: 'nome do cliente do case citado, exatamente como na lista' },
+    audio_texto: { type: ['string', 'null'], description: 'SÓ quando valer um áudio (lead mandou áudio, quebra de objeção ou confirmação): o MESMO conteúdo da resposta reescrito como fala natural de 15 a 40 s — sem siglas, sem parênteses, números por extenso, frases curtas. Senão null' },
+    card_numero: { type: ['string', 'null'], description: 'se citou um case com número forte, o número em até 22 caracteres para virar imagem (ex.: "R$ 2 mil → R$ 38 mil", "+322% em 1 mês"); senão null' },
+  },
+  required: ['acao', 'mensagens', 'classificacao', 'motivo', 'agendamento', 'objecao', 'case_usado', 'card_numero', 'audio_texto', 'crm', 'resumo'],
+});
+function montarPrompt(conv, ctx, msgs, extra = '') {
+  const transcript = msgs.map(m => {
+    const quem = m.direcao === 'entrada' ? 'LEAD' : (ehMinha(m) ? 'VOCÊ' : 'PLACE2U (humano)');
+    let txt = m.conteudo || '';
+    if (m.tipo === 'audio') txt = m.direcao === 'entrada' ? `[áudio] ${estado.transcricoes[m.id] || '(sem transcrição)'}` : '[áudio enviado pelo time]';
+    if (m.tipo === 'imagem') txt = '[imagem]' + (txt ? ' ' + txt : '');
+    if (m.tipo === 'video') txt = '[vídeo]' + (txt ? ' ' + txt : '');
+    const quando = new Date(m.enviada_em).toLocaleString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    return `${quando} ${quem}: ${txt}`;
+  }).join('\n');
+  const textoLead = msgs.filter(m => m.direcao === 'entrada').map(m => m.conteudo || estado.transcricoes[m.id] || '').join(' ');
+  const textoTodos = msgs.map(m => m.conteudo || estado.transcricoes[m.id] || '').join(' '); // o opener do SDR costuma nomear o nicho
+  const dadosCRM = [ctx.empresa?.segment, ctx.campos?.['Nicho em que atua'], ctx.negocio?.titulo, ctx.empresa?.name].filter(Boolean).join(' ');
+  const conta = re => (textoLead.match(re) || []).length;
+  const canais = [['Shopee', conta(/shopee|shopi|chopi|chupita/gi)], ['Mercado Livre', conta(/mercado ?livre|mercado ?olivo|\bml\b/gi)], ['Amazon', conta(/amazon/gi)], ['TikTok', conta(/tiktok/gi)]].sort((a, b) => b[1] - a[1]);
+  const canal = canais[0][1] > 0 ? canais[0][0] : (ctx.campos?.['Marketplace escolhido'] || '');
+  const cs = escolherCases(textoTodos, dadosCRM, canal);
+  const bf = ofertaBF(leadDaFila(conv.telefone));
+  const ancoraUsada = !!estado.ancora[conv.id];
+  return `## Dados do lead (CRM)\n${JSON.stringify(ctx, null, 1)}\n\n## Conversa (mais antiga → mais recente; horário de Brasília)\n${transcript}\n\n## Cases disponíveis para esta conversa (use no máximo 1, no formato situação → ação → número)\n${cs.map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}, ${c.produto || ''}${c.tempo ? ', ' + c.tempo : ''}): ${c.conquista}`).join('\n')}\n\n## Horários para oferecer\n${horariosSugeridos().join(' ou ')}\n\n${bf ? bf + '\n\n' : ''}${aprendizadosTxt}\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')} (${['domingo','segunda','terça','quarta','quinta','sexta','sábado'][agoraSP().getDay()]}). Se o lead confirmou dia e hora, preencha agendamento com a data em YYYY-MM-DD (calcule a partir de hoje) e hora HH:MM. Preencha o bloco crm com tudo que a conversa já revelou; os campos que destravam o negócio no CRM são DOR, Objetivos e Produto Ideal (com justificativa) — se algum estiver vazio, a sua próxima pergunta deve buscá-lo de forma natural (SPIN), sem interrogatório. ${ancoraUsada ? 'A piada dos 50 mil JÁ foi usada nesta conversa — não repita.' : ''}\n${extra || 'A última mensagem é do LEAD e está sem resposta. Decida a ação e, se for responder, escreva de 1 a 3 mensagens curtas como ' + CFG.remetente + ', sem assinar.'} Responda só o JSON.`;
+}
+function gerar(prompt) {
+  if (process.env.MOSTRAR_PROMPT) { console.log(prompt); return { acao: 'aguardar', mensagens: [], classificacao: 'indefinido', motivo: 'MOSTRAR_PROMPT', agendamento: null, objecao: null, case_usado: null }; }
+  const r = spawnSync('claude', ['-p', '--model', CFG.modelo, '--output-format', 'json', '--no-session-persistence', '--tools', '', '--json-schema', SCHEMA, '--system-prompt-file', SYSTEM_FILE, prompt], { encoding: 'utf8', timeout: 240_000, maxBuffer: 20e6, cwd: HERE });
+  let out; try { out = JSON.parse(r.stdout); } catch { throw new Error('claude -p sem JSON: ' + (r.stderr || r.stdout).slice(0, 300)); }
+  if (out.is_error) throw new Error('claude -p: ' + out.result);
+  const j = out.structured_output || (typeof out.result === 'string' ? JSON.parse(out.result.replace(/^```json|```$/g, '')) : out.result);
+  if (j && typeof j.case_usado === 'string') j.case_usado = j.case_usado.split(' (')[0].trim() || null;
+  return { ...j, custo: out.total_cost_usd, ms: out.duration_ms };
+}
+
+// ---------- limites ----------
+function podeEnviar(convId) {
+  const h = Date.now() - 3600_000, d = Date.now() - 86400_000;
+  estado.envios = estado.envios.filter(e => e.t > d);
+  if (estado.envios.filter(e => e.t > h).length >= CFG.maxHora) return 'limite_hora';
+  if (estado.envios.filter(e => e.conversa_id === convId).length >= CFG.maxConvDia) return 'limite_conversa';
+  return null;
+}
+const ROBO = /agradece seu contato|em que (lhe )?atendemos|como podemos ajudar\?|assim que poss[ií]vel estarei|mensagem autom[aá]tica|hor[aá]rio de atendimento/i;
+
+// ---------- card de case (recorte estratégico em imagem) ----------
+const RECORTES = path.join(HERE, 'recortes'); fs.mkdirSync(RECORTES, { recursive: true });
+async function enviarCard(conv, r) {
+  if (!r.case_usado || !r.card_numero || estado.cards[conv.id]) return;
+  const c = cases.find(x => norm(x.cliente) === norm(r.case_usado)) || cases.find(x => norm(x.cliente).includes(norm(r.case_usado)));
+  if (!c) return;
+  const arq = path.join(RECORTES, norm(c.cliente).replace(/[^a-z0-9]+/g, '-') + '-' + Date.now() + '.png');
+  const sub = [c.categoria, c.canal, c.produto, c.tempo].map(x => (x || '').replace(/^'+/, '').trim()).filter(x => x && x !== "'").join(' · ');
+  const texto = (c.conquista || '').replace(/\[link\].*$/, '').replace(/\(editado\).*$/, '').slice(0, 220).trim();
+  const py = spawnSync(PY, ['-I', path.join(HERE, 'card.py'), arq, c.cliente, sub, r.card_numero, texto], { encoding: 'utf8', timeout: 60_000 });
+  if (py.status !== 0) { log({ ev: 'erro_card', erro: (py.stderr || '').slice(-200) }); return; }
+  await enviarMidia(conv.id, arq, 'Resultado real, com número — ' + c.cliente + ' (' + (c.canal || '').trim() + ').');
+  estado.cards[conv.id] = c.cliente; salvar();
+}
+
+// ---------- nota de voz na voz do David (local) ----------
+const VOZ = path.join(HERE, 'voz'); const PYVOZ = path.join(VOZ, 'venv', 'bin', 'python');
+estado.audios ||= {}; // conversa_id -> [timestamps]
+function similaridade(a, b) { const A = new Set(palavras(a)), B = new Set(palavras(b)); let i = 0; for (const w of A) if (B.has(w)) i++; return A.size ? i / A.size : 0; }
+async function enviarAudio(conv, texto) {
+  if (!CFG.audio || !texto || !fs.existsSync(PYVOZ) || !fs.existsSync(path.join(VOZ, 'referencia.ogg'))) return false;
+  const hoje = (estado.audios[conv.id] || []).filter(t => Date.now() - t < 864e5);
+  if (hoje.length >= CFG.audioMaxDia) return false;
+  const arq = path.join(VOZ, 'out', conv.id.slice(0, 8) + '-' + Date.now() + '.ogg'); fs.mkdirSync(path.join(VOZ, 'out'), { recursive: true });
+  const g = spawnSync(PYVOZ, ['-I', path.join(VOZ, 'falar.py'), texto, arq], { encoding: 'utf8', timeout: 240_000 });
+  let j; try { j = JSON.parse(g.stdout.trim().split('\n').pop()); } catch { log({ ev: 'erro_audio', erro: (g.stderr || g.stdout).slice(-300) }); return false; }
+  if (!j.ok || j.segundos < 5 || j.segundos > 60) { log({ ev: 'erro_audio', erro: j.erro || ('duração ' + j.segundos) }); return false; }
+  // QA: transcreve de volta e compara com o texto
+  const t = spawnSync(PY, ['-I', path.join(HERE, 'transcrever.py'), arq], { encoding: 'utf8', timeout: 180_000 });
+  let ouvido = ''; try { ouvido = Object.values(JSON.parse(t.stdout.trim().split('\n').pop()))[0] || ''; } catch {}
+  const sim = similaridade(texto, ouvido);
+  if (sim < 0.6) { log({ ev: 'audio_reprovado', conversa: conv.id, similaridade: Math.round(sim * 100) / 100, ouvido: ouvido.slice(0, 200) }); return false; }
+  const b64 = fs.readFileSync(arq).toString('base64');
+  const r = await FN('whatsapp-send', { conversa_id: conv.id, texto: '', midia: { base64: `data:audio/ogg;base64,${b64}`, nome: path.basename(arq), tipo: 'audio', mime: 'audio/ogg' } });
+  if (r?.wa_id) estado.meus_wa[r.wa_id] = 1;
+  (estado.audios[conv.id] ||= []).push(Date.now()); salvar();
+  log({ ev: 'audio_enviado', conversa: conv.id, segundos: j.segundos, similaridade: Math.round(sim * 100) / 100, device: j.device });
+  return true;
+}
+
+// ---------- enviar ----------
+async function enviar(conv, textos) {
+  estado.envios.push({ t: Date.now(), conversa_id: conv.id }); // ponytail: 1 entrada por resposta (não por mensagem)
+  for (const t of textos) {
+    let res; try { res = await FN('whatsapp-send', { conversa_id: conv.id, texto: t }); } catch (e) { estado.erros_envio.push(Date.now()); salvar(); throw e; }
+    if (res?.wa_id) estado.meus_wa[res.wa_id] = 1;
+    await new Promise(r => setTimeout(r, 2500 + Math.random() * 2500));
+  }
+}
+async function enviarMidia(conversaId, arquivo, legenda = '') {
+  const b64 = fs.readFileSync(arquivo).toString('base64');
+  const nome = path.basename(arquivo), mime = nome.endsWith('.png') ? 'image/png' : nome.endsWith('.jpg') || nome.endsWith('.jpeg') ? 'image/jpeg' : 'application/octet-stream';
+  const variantes = [
+    { conversa_id: conversaId, texto: legenda, midia: { base64: b64, nome, mime } },
+    { conversa_id: conversaId, texto: legenda, midia: { base64: `data:${mime};base64,${b64}`, nome, tipo: 'imagem', mime } },
+    { conversa_id: conversaId, texto: legenda, midia: { dados: b64, nome, mime, tipo: 'imagem' } },
+  ];
+  let ultimoErro;
+  for (const body of variantes) {
+    try { const r = await FN('whatsapp-send', body); if (r?.wa_id) estado.meus_wa[r.wa_id] = 1; log({ ev: 'midia_ok', conversa: conversaId, arquivo: nome, formato: Object.keys(body.midia).join(',') }); return r; }
+    catch (e) { ultimoErro = e; log({ ev: 'midia_tentativa', formato: Object.keys(body.midia).join(','), erro: String(e).slice(0, 200) }); }
+  }
+  throw ultimoErro;
+}
+async function alertar(texto) {
+  if (!CFG.alerta || SIMULAR) return;
+  try {
+    const ns = await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true');
+    const n = ns.find(x => x.estado === 'open' && norm(x.nome) !== norm(CFG.numeroNome)) || ns.find(x => x.estado === 'open') || ns[0];
+    if (n) await FN('whatsapp-send', { numero_id: n.id, telefone: CFG.alerta, contact_id: null, texto });
+  } catch (e) { log({ ev: 'erro_alerta', erro: String(e) }); }
+}
+
+// ---------- negócio + campos no CRM ----------
+let meuNome = null;
+async function nomeDoUsuario() {
+  if (meuNome) return meuNome;
+  try { const u = await FN('list-users', {}); const arr = Array.isArray(u) ? u : (u.users || u.data || []); meuNome = arr.find(x => x.id === sessao.user_id)?.name || CFG.remetente.split(',')[0]; } catch { meuNome = CFG.remetente.split(',')[0]; }
+  return meuNome;
+}
+async function POST(p, body, prefer = 'return=representation') {
+  const r = await fetch(`${CFG.url}/rest/v1/${p}`, { method: 'POST', headers: { ...(await hdr()), Prefer: prefer }, body: JSON.stringify(body) });
+  const t = await r.text(); if (!r.ok) throw new Error(`POST ${p.split('?')[0]} → ${r.status} ${t.slice(0, 200)}`);
+  try { return JSON.parse(t); } catch { return t; }
+}
+async function PATCH(p, body) {
+  const r = await fetch(`${CFG.url}/rest/v1/${p}`, { method: 'PATCH', headers: await hdr(), body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(`PATCH ${p.split('?')[0]} → ${r.status} ${(await r.text()).slice(0, 200)}`);
+}
+async function garantirNegocio(conv, ctx) {
+  if (ctx.negocio_id) return ctx.negocio_id;
+  if (!conv.contact_id) { // contato novo (conversa "sem contato vinculado")
+    const [c] = await POST('contacts', { user_id: sessao.user_id, name: ctx.nome || conv.nome_contato || conv.telefone, phone: conv.telefone });
+    conv.contact_id = c.id; await PATCH(`whatsapp_conversas?id=eq.${conv.id}`, { contact_id: c.id });
+    log({ ev: 'contato_criado', conversa: conv.id, contact_id: c.id });
+  }
+  const [d] = await POST('deals', { user_id: sessao.user_id, title: ctx.empresa?.name || ctx.nome || conv.nome_contato || conv.telefone, contact_id: conv.contact_id, organization_id: ctx.organization_id || null, stage_id: CRM.etapaContato, status: 'open', responsible: await nomeDoUsuario() });
+  ctx.negocio_id = d.id; ctx.negocio = { titulo: d.title, etapa: 'Contato Estabelecido', status: 'open' };
+  log({ ev: 'negocio_criado', conversa: conv.id, deal: d.id, titulo: d.title });
+  return d.id;
+}
+const normOpc = (v, lista) => { if (!v) return null; const n = norm(v); return lista.find(o => norm(o) === n) || lista.find(o => norm(o).includes(n) || n.includes(norm(o))) || null; };
+async function atualizarCRM(conv, ctx, r) {
+  const c = r.crm || {}; const valores = [];
+  const add = (k, v) => { if (v !== null && v !== undefined && String(v).trim() !== '' && CRM.campos[k]) valores.push({ user_id: sessao.user_id, entity: 'deal', field_id: CRM.campos[k], value: String(v).trim() }); };
+  add('dor', c.dor); add('objetivos', c.objetivos); add('produto_ideal', normOpc(c.produto_ideal, OPC.produto_ideal) || c.produto_ideal); add('justificativa_produto', c.justificativa_produto);
+  add('nicho', c.nicho); add('faturamento', normOpc(c.faturamento, OPC.faturamento)); add('marketplace_escolhido', c.marketplace_escolhido);
+  if (Array.isArray(c.ja_vende) && c.ja_vende.length) add('ja_vende', JSON.stringify(c.ja_vende)); add('link_loja', c.link_loja);
+  add('funcionarios', normOpc(c.funcionarios, OPC.funcionarios)); add('objecao', normOpc(c.objecao, OPC.objecao)); add('proximos_passos', c.proximos_passos);
+  if (r.agendamento?.data) add('status_reuniao', 'Aguardando confirmação');
+  if (!valores.length && !r.agendamento?.data) return;
+  const dealId = await garantirNegocio(conv, ctx);
+  // não apaga o que já está preenchido com algo mais completo
+  const atuais = {}; for (const v of (ctx.campos_raw || [])) atuais[v.field_id] = v.value;
+  const upsert = valores.filter(v => !(atuais[v.field_id] && String(atuais[v.field_id]).length > v.value.length && !['status_reuniao'].includes(v.field_id))).map(v => ({ ...v, entity_id: dealId }));
+  if (upsert.length) await POST('custom_field_values?on_conflict=entity_id,field_id', upsert, 'resolution=merge-duplicates,return=minimal');
+  const temObrig = ['dor', 'objetivos', 'produto_ideal'].every(k => (c[k] && String(c[k]).trim()) || atuais[CRM.campos[k]]);
+  let etapa = null;
+  if (r.agendamento?.data) etapa = CRM.etapaReuniao; else if (temObrig && ctx.negocio?.etapa === 'Contato Estabelecido') etapa = CRM.etapaQualificacao;
+  if (etapa) { const body = { stage_id: etapa }; if (ctx.negocio?.status === 'lost') body.status = 'open'; await PATCH(`deals?id=eq.${dealId}`, body); }
+  log({ ev: 'crm_atualizado', conversa: conv.id, deal: dealId, campos: upsert.map(v => Object.entries(CRM.campos).find(([, id]) => id === v.field_id)?.[0]), etapa: etapa ? (etapa === CRM.etapaReuniao ? 'Reunião Confirmada' : 'Qualificação') : null });
+}
+
+// ---------- agendamento no CRM ----------
+async function closersDisponiveis(quandoUTC) {
+  const u = await FN('list-users', {});
+  const arr = Array.isArray(u) ? u : (u.users || u.data || []);
+  const ehCloser = x => x.active && (x.role === 'closer' || x.secondaryRole === 'closer' || /closer/i.test(x.roleName || '') || /closer/i.test(x.secondaryRoleName || ''));
+  let closers = arr.filter(ehCloser);
+  if (CFG.closers.length) closers = arr.filter(x => CFG.closers.includes(norm(x.name)));
+  if (!closers.length) throw new Error('nenhum closer ativo no CRM (ajuste CLOSERS no .env)');
+  const ini = new Date(quandoUTC.getTime() - 45 * 60_000).toISOString(), fim = new Date(quandoUTC.getTime() + 45 * 60_000).toISOString();
+  const dia0 = new Date(quandoUTC); dia0.setUTCHours(0, 0, 0, 0); const dia1 = new Date(dia0.getTime() + 864e5);
+  const ocupados = await GET(`activities?select=responsible&type=eq.meeting&status=eq.pending&date_time=gte.${ini}&date_time=lte.${fim}`);
+  const noDia = await GET(`activities?select=responsible&type=eq.meeting&date_time=gte.${dia0.toISOString()}&date_time=lt.${dia1.toISOString()}`);
+  const carga = n => noDia.filter(a => a.responsible === n).length;
+  const livres = closers.filter(c => !ocupados.some(a => a.responsible === c.name));
+  return (livres.length ? livres : closers).sort((a, b) => carga(a.name) - carga(b.name)); // ponytail: menos reuniões no dia primeiro
+}
+async function agendarNoCRM(conv, ctx, ag, resumo) {
+  const quando = new Date(`${ag.data}T${ag.hora}:00-03:00`);
+  if (isNaN(quando)) throw new Error('data/hora inválida: ' + JSON.stringify(ag));
+  const [closer] = await closersDisponiveis(quando);
+  const nome = ctx.nome || conv.nome_contato || conv.telefone;
+  const title = `Reunião Place2u & ${nome}`;
+  const notes = `Agendado pelo Radar SDR via WhatsApp (${conv.telefone}).\n\n${resumo || ''}\n\nCombinado com o lead: ${ag.texto}.`;
+  let googleEventId = null;
+  try {
+    const g = await FN('google-calendar-sync', { action: 'create', responsibleEmail: closer.email, activity: { title, type: 'meeting', dateTime: quando.toISOString(), notes, attendeeEmail: ctx.email || null } });
+    googleEventId = g?.eventId || g?.id || g?.event?.id || null;
+  } catch (e) { log({ ev: 'erro_google', erro: String(e) }); }
+  const deal = ctx.negocio_id || null;
+  const r = await fetch(`${CFG.url}/rest/v1/activities`, { method: 'POST', headers: { ...(await hdr()), Prefer: 'return=representation' }, body: JSON.stringify({
+    user_id: sessao.user_id, type: 'meeting', title, date_time: quando.toISOString(), responsible: closer.name, status: 'pending',
+    deal_id: deal, contact_id: conv.contact_id || null, organization_id: ctx.organization_id || null, notes, google_event_id: googleEventId, google_synced: !!googleEventId,
+  }) });
+  if (!r.ok) throw new Error('insert activities → ' + r.status + ' ' + (await r.text()).slice(0, 200));
+  const [atv] = await r.json();
+  log({ ev: 'agendado_crm', conversa: conv.id, nome, closer: closer.name, quando: quando.toISOString(), atividade: atv?.id, google: !!googleEventId });
+  return { closer, atividade: atv, quando };
+}
+
+const fmtFone = t => (t || '').replace(/^55(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3');
+function alertaAgendamento(conv, ctx, r, closerInfo) {
+  const nome = ctx.nome || conv.nome_contato || conv.telefone;
+  const empresa = ctx.empresa?.name ? ` — ${ctx.empresa.name}` : '';
+  const perfil = { quente: 'quente', morno: 'morno', frio: 'frio', desqualificado: 'sem fit' }[r.classificacao] || r.classificacao;
+  let resumo = (r.resumo || '').trim();
+  if (resumo.length > 900) { const c = resumo.slice(0, 900); resumo = c.slice(0, Math.max(c.lastIndexOf('. '), 600) + 1); }
+  return `🗓️ Reunião marcada pelo radar\n\n*${nome}*${empresa} · ${fmtFone(conv.telefone)}\nQuando: ${r.agendamento.texto}\nCloser: ${closerInfo}\nPerfil: ${perfil}\n\n${resumo}\n\n${CFG.url}/inbox`;
+}
+
+// ---------- uma conversa ----------
+async function tratar(conv, msgsPre) {
+  const idade = (Date.now() - new Date(conv.aguardando_resposta_desde)) / 1000;
+  if (!TESTE && idade < CFG.esperaS) return; // lead ainda pode estar digitando
+  const msgs = msgsPre || (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=60`)).reverse();
+  const ult = msgs[msgs.length - 1];
+  if (!ult || ult.direcao !== 'entrada') return;
+  if (estado.respondidas[conv.id] === ult.id) return; // esta mensagem do lead já foi tratada (responder OU aguardar)
+  if (estado.retentar?.[conv.id] && Date.now() - estado.retentar[conv.id] < 10 * 60_000) return; // envio falhou há pouco: espera antes de tentar de novo
+  // humano ativo nos últimos N minutos → não entra
+  const humanoRecente = msgs.some(m => m.direcao === 'saida' && !ehMinha(m) && Date.now() - new Date(m.enviada_em) < CFG.humanoMin * 60_000);
+  if (humanoRecente && !TESTE) { log({ ev: 'pulo_humano_ativo', conversa: conv.id, nome: conv.nome_contato }); return; }
+  if (ROBO.test(ult.conteudo || '')) { estado.respondidas[conv.id] = ult.id; salvar(); log({ ev: 'pulo_robo', conversa: conv.id, nome: conv.nome_contato }); return; }
+  const h = agoraSP().getHours();
+  if (!TESTE && (h < CFG.hIni || h >= CFG.hFim)) return; // fora da janela: só observa, trata depois
+  const lim = podeEnviar(conv.id); if (lim) { log({ ev: 'pulo_' + lim, conversa: conv.id }); return; }
+
+  if (!TESTE) await transcrever(msgs);
+  const ctx = TESTE ? { nome: conv.nome_contato, telefone: conv.telefone } : await contextoLead(conv);
+  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const prompt = montarPrompt(conv, ctxPrompt, msgs);
+  const daFila = leadDaFila(conv.telefone);
+  if (daFila) await planilha({ tipo: 'resposta', telefone: conv.telefone, id_crm: daFila['ID CRM'], nome: daFila.Nome, empresa: daFila.Empresa, mensagem: (ult.conteudo || estado.transcricoes[ult.id] || '[' + ult.tipo + ']').slice(0, 500), quem: 'lead', status: 'recebido' });
+  let r;
+  try { r = gerar(prompt); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e) }); return; }
+  log({ ev: 'decisao', conversa: conv.id, nome: conv.nome_contato, acao: r.acao, classificacao: r.classificacao, motivo: r.motivo, agendamento: r.agendamento, resumo: r.resumo, objecao: r.objecao, case: r.case_usado, custo: r.custo, ms: r.ms, mensagens: r.mensagens, simulado: SIMULAR });
+  if (SIMULAR) { console.log(`\n=== ${conv.nome_contato} (${conv.telefone}) → ${r.acao} [${r.classificacao}] ${r.motivo}\n` + r.mensagens.map(m => '  » ' + m).join('\n') + '\n'); return r; }
+  if (r.acao === 'aguardar') { estado.respondidas[conv.id] = ult.id; salvar(); try { await atualizarCRM(conv, ctx, r); } catch (e) { log({ ev: 'erro_crm', conversa: conv.id, erro: String(e).slice(0, 200) }); } return r; }
+  if (r.mensagens?.length) {
+    const txts = r.mensagens.map(s => s.trim()).filter(Boolean);
+    if (txts.some(t => /50 mil/i.test(t))) estado.ancora[conv.id] = true;
+    try { await enviar(conv, txts); } catch (e) { (estado.retentar ||= {})[conv.id] = Date.now(); salvar(); throw e; }
+    try { await enviarCard(conv, r); } catch (e) { log({ ev: 'erro_card', conversa: conv.id, erro: String(e).slice(0, 200) }); }
+    if (r.audio_texto) { try { await enviarAudio(conv, r.audio_texto); } catch (e) { log({ ev: 'erro_audio', conversa: conv.id, erro: String(e).slice(0, 200) }); } }
+  }
+  estado.respondidas[conv.id] = ult.id; salvar();
+  try { await atualizarCRM(conv, ctx, r); } catch (e) { log({ ev: 'erro_crm', conversa: conv.id, erro: String(e).slice(0, 200) }); }
+  if (r.acao === 'humano') { await alertar(`🙋 Radar pede humano — ${conv.nome_contato} (${conv.telefone}): ${r.motivo}`); if (daFila) await planilha({ tipo: 'humano', telefone: conv.telefone, id_crm: daFila['ID CRM'], mensagem: r.motivo, quem: 'Radar', status: 'humano' }); }
+  { const novas = msgs.filter(m => m.direcao === 'entrada' && new Date(m.enviada_em) > new Date(estado.conv_sync?.[conv.id] || 0));
+    const linhas = novas.map(m => ({ quando: m.enviada_em, quem: 'lead', texto: m.conteudo || estado.transcricoes[m.id] || '[' + m.tipo + ']' }));
+    if (r.acao === 'responder') for (const t of r.mensagens || []) linhas.push({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t });
+    if (linhas.length) { await planilha({ tipo: 'conversa', nome: ctx.nome || conv.nome_contato, telefone: conv.telefone, conversa_id: conv.id, classificacao: r.classificacao, acao: r.acao, case: r.case_usado, reuniao: r.agendamento?.texto || '', linhas }); (estado.conv_sync ||= {})[conv.id] = ult.enviada_em; salvar(); } }
+  if (daFila && r.mensagens?.length) await planilha({ tipo: 'envio', telefone: conv.telefone, id_crm: daFila['ID CRM'], mensagem: r.mensagens.join('\n'), quem: CFG.remetente.split(',')[0] });
+  if (r.agendamento?.data && estado.agendados[conv.id] !== r.agendamento.data + ' ' + r.agendamento.hora) {
+    estado.agendados[conv.id] = r.agendamento.data + ' ' + r.agendamento.hora; salvar();
+    let info = '';
+    try { const a = await agendarNoCRM(conv, ctx, r.agendamento, r.resumo); info = `${a.closer.name}${a.atividade?.google_synced ? ', já na agenda do Google' : ' (sem Google Agenda — confira)'}`; }
+    catch (e) { log({ ev: 'erro_agendar_crm', conversa: conv.id, erro: String(e) }); info = '⚠️ não consegui criar a atividade no CRM: ' + String(e).slice(0, 120); }
+    fs.appendFileSync(path.join(HERE, 'agendamentos.md'), `- ${new Date().toISOString().slice(0, 16)} · ${conv.nome_contato} (${conv.telefone}) · ${r.agendamento.texto} (${r.agendamento.data} ${r.agendamento.hora})${info} · ${r.classificacao}\n`);
+    await alertar(alertaAgendamento(conv, ctx, r, info));
+    if (daFila) await planilha({ tipo: 'reuniao', telefone: conv.telefone, id_crm: daFila['ID CRM'], mensagem: r.agendamento.texto + ' · ' + info, obs: 'reunião ' + r.agendamento.data + ' ' + r.agendamento.hora, quem: 'Radar', status: 'reunião' });
+  }
+  return r;
+}
+
+// ---------- retroalimentação: o que está gerando resposta e reunião ----------
+const APRENDIZADOS = path.join(HERE, 'aprendizados.md');
+let aprendizadosTxt = fs.existsSync(APRENDIZADOS) ? fs.readFileSync(APRENDIZADOS, 'utf8') : '';
+async function aprender() {
+  const desde = Date.now() - 30 * 864e5; const dec = [];
+  for (const f of fs.readdirSync(LOG).filter(f => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f))) {
+    for (const l of fs.readFileSync(path.join(LOG, f), 'utf8').split('\n')) { if (!l) continue; let d; try { d = JSON.parse(l); } catch { continue; }
+      if ((d.ev === 'decisao' || d.ev === 'followup' || d.ev === 'abordagem') && d.acao === 'responder' && !d.simulado && new Date(d.t) > desde) dec.push(d); }
+  }
+  const porConv = {}; for (const d of dec) (porConv[d.conversa] ||= []).push(d);
+  const stat = { cases: {}, classif: {}, horas: {}, objecoes: {} }, bump = (o, k, campo) => { if (!k) return; o[k] ||= { usos: 0, respostas: 0, reunioes: 0 }; o[k][campo]++; };
+  for (const [cid, ds] of Object.entries(porConv)) {
+    const primeira = ds.map(d => d.t).sort()[0];
+    let respondeu = false; try { const m = await GET(`whatsapp_mensagens?select=id&conversa_id=eq.${cid}&direcao=eq.entrada&enviada_em=gt.${primeira}&limit=1`); respondeu = m.length > 0; } catch {}
+    const reuniao = !!estado.agendados[cid];
+    const vistos = new Set();
+    for (const d of ds) {
+      const h = new Date(d.t).toLocaleString('en-US', { timeZone: TZ, hour: 'numeric', hour12: false }) + 'h';
+      const caseNome = typeof d.case === 'string' ? d.case.split(' (')[0].trim() : d.case;
+      for (const [o, k] of [[stat.cases, caseNome], [stat.classif, d.classificacao], [stat.horas, h], [stat.objecoes, d.objecao]]) {
+        if (!k || vistos.has(o === stat.cases ? 'c' + k : o === stat.classif ? 'k' + k : o === stat.horas ? 'h' + k : 'o' + k)) continue;
+        vistos.add(o === stat.cases ? 'c' + k : o === stat.classif ? 'k' + k : o === stat.horas ? 'h' + k : 'o' + k);
+        bump(o, k, 'usos'); if (respondeu) bump(o, k, 'respostas'); if (reuniao) bump(o, k, 'reunioes');
+      }
+    }
+  }
+  const nConv = Object.keys(porConv).length;
+  const linha = ([k, v]) => `- ${k}: ${v.usos} uso(s), ${v.respostas} resposta(s), ${v.reunioes} reunião(ões)`;
+  const top = o => Object.entries(o).sort((a, b) => (b[1].reunioes * 3 + b[1].respostas) - (a[1].reunioes * 3 + a[1].respostas));
+  const mortos = Object.entries(stat.cases).filter(([, v]) => v.usos >= 3 && v.respostas === 0).map(([k]) => k);
+  const md = `## Aprendizados do radar (últimos 30 dias, ${nConv} conversas conduzidas, atualizado ${agoraSP().toLocaleString('pt-BR')})
+Use isto como viés, não como regra: prefira os cases que estão gerando resposta e reunião; evite os que não geram.
+### Cases que mais geram reunião/resposta
+${top(stat.cases).slice(0, 8).map(linha).join('\n') || '- (ainda sem dados)'}
+${mortos.length ? '### Cases que não geraram resposta (evite): ' + mortos.join(', ') : ''}
+### Por perfil
+${top(stat.classif).map(linha).join('\n') || '- (ainda sem dados)'}
+### Objeções que apareceram
+${top(stat.objecoes).slice(0, 6).map(linha).join('\n') || '- (nenhuma registrada)'}
+`;
+  fs.writeFileSync(APRENDIZADOS, md); fs.writeFileSync(path.join(HERE, 'aprendizados.json'), JSON.stringify({ atualizado: new Date().toISOString(), conversas: nConv, ...stat }, null, 1));
+  aprendizadosTxt = md; log({ ev: 'aprendizado', conversas: nConv, cases: Object.keys(stat.cases).length });
+  const linhas = []; for (const [tipo, o] of [['case', stat.cases], ['perfil', stat.classif], ['objeção', stat.objecoes], ['hora', stat.horas]]) for (const [item, v] of top(o)) linhas.push({ tipo, item, ...v });
+  const exemplos = [];
+  for (const [cid, ds] of Object.entries(porConv)) if (estado.agendados[cid]) for (const d of ds) if (d.mensagens?.length) exemplos.push({ lead: d.nome || cid, quando: d.t.slice(0, 16).replace('T', ' '), mensagem: d.mensagens.join('\n'), resultado: 'reunião ' + estado.agendados[cid] });
+  await planilha({ tipo: 'aprendizado', linhas, exemplos: exemplos.slice(-40) });
+}
+
+// ---------- abordagem ativa: perdidos da planilha (fila.csv) ----------
+const FILA = path.join(HERE, 'fila.csv');
+function lerFila() {
+  if (!fs.existsSync(FILA)) return [];
+  const [h, ...ls] = fs.readFileSync(FILA, 'utf8').split('\n').filter(Boolean);
+  const cols = h.split(',').map(x => x.replace(/^"|"$/g, ''));
+  return ls.map(l => { const vals = []; let cur = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === ',' && !q) { vals.push(cur); cur = ''; } else cur += ch; } vals.push(cur); const o = {}; cols.forEach((c, i) => o[c] = (vals[i] || '').trim()); return o; });
+}
+const OFERTA_PROIBIDA = /vari[aá]vel sobre o crescimento|skin in the game/i; // a Place2u não trabalha com % sobre venda
+function ofertaBF(lead) {
+  if (!lead) return '';
+  let o = (lead['Oferta BF'] || '').trim();
+  if (!o || OFERTA_PROIBIDA.test(o)) o = 'Condição de Black Friday: 1º mês com 50% + auditoria do que a concorrência fez';
+  return `## Oferta Black Friday para este lead (válida até 27/11)\n${o}${lead.Parcelas ? ` · parcelamento em até ${lead.Parcelas}×` : ''}\nRegra: pode oferecer a condição pelo NOME e pelo formato (o que inclui, parcelas, garantia, % que já está no texto), nunca em reais. O valor sai na conversa com o especialista.`;
+}
+const leadDaFila = tel => lerFila().find(l => l.Telefone.replace(/\D/g, '') === (tel || '').replace(/\D/g, ''));
+async function numeroEnvio() {
+  const ns = await GET('whatsapp_numeros?select=id,nome,telefone,ativo,estado&ativo=eq.true');
+  return ns.find(n => norm(n.nome) === norm(CFG.numeroNome)) || ns.find(n => n.estado === 'open') || ns[0];
+}
+async function disparar(max) {
+  const h = agoraSP().getHours(), dow = agoraSP().getDay();
+  if (!TESTE && !flag('--disparar') && (dow === 0 || dow === 6 || h < 9 || h >= 18)) return;
+  const hoje = agoraSP().toISOString().slice(0, 10);
+  const feitosHoje = Object.values(estado.disparos).filter(d => d.t.slice(0, 10) === hoje).length;
+  const feitosHora = Object.values(estado.disparos).filter(d => Date.now() - new Date(d.t) < 3600_000).length;
+  let cota = Math.min(max, CFG.disparoDia - feitosHoje, CFG.disparoHora - feitosHora);
+  if (cota <= 0) return;
+  const numero = await numeroEnvio(); if (!numero) throw new Error('nenhum número de WhatsApp ativo no CRM');
+  for (const lead of lerFila()) {
+    if (cota <= 0) break;
+    const tel = lead.Telefone.replace(/\D/g, ''); if (!tel || estado.disparos[tel]) continue;
+    try {
+      const existe = await GET(`whatsapp_conversas?select=id,status,ultima_mensagem_em&telefone=eq.${tel}&limit=1`);
+      if (existe.length && existe[0].status !== 'encerrada') { estado.disparos[tel] = { t: new Date().toISOString(), conversa_id: existe[0].id, nome: lead.Nome, pulado: 'conversa aberta' }; salvar(); continue; }
+      let contact_id = null, ctx = { nome: lead.Nome, telefone: tel };
+      if (lead['ID CRM']) { const [d] = await GET(`deals?select=contact_id&id=eq.${lead['ID CRM']}`).catch(() => []); if (d) { contact_id = d.contact_id; ctx = await contextoLead({ nome_contato: lead.Nome, telefone: tel, contact_id }); } }
+      const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx;
+      const dados = `## Lead perdido (planilha)\n${JSON.stringify({ nome: lead.Nome, empresa: lead.Empresa, nicho: lead.Nicho, faturamento: lead.Faturamento, ja_vende_em: lead['Já vende em'], produto_proposto: lead['Produto proposto'], motivo_da_perda: lead['Motivo da perda'], observacao_do_closer: lead['Observação da perda'], objecao: lead['Objeção'], ultima_conversa: lead['Última atualização'], closer_na_epoca: lead.Closer }, null, 1)}\n\n## Dados do CRM\n${JSON.stringify(ctxPrompt, null, 1)}`;
+      const cs = escolherCases(`${lead.Nicho} ${lead.Empresa} ${lead['Já vende em']} ${lead['Produto proposto']}`, lead.Nicho, (lead['Já vende em'].match(/shopee/i) ? 'Shopee' : lead['Já vende em'].match(/amazon/i) ? 'Amazon' : 'Mercado Livre'));
+      const prompt = `${dados}\n\n## Cases disponíveis (use no máximo 1, situação → ação → número)\n${cs.map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}, ${c.produto || ''}${c.tempo ? ', ' + c.tempo : ''}): ${c.conquista}`).join('\n')}\n\n## Horários para oferecer\n${horariosSugeridos().join(' ou ')}\n\n${ofertaBF(lead)}\n\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')}. MODO ABORDAGEM: este lead conversou com a Place2u e NÃO fechou (motivo acima). Você está puxando o assunto de novo pelo WhatsApp, como ${CFG.remetente}, do zero — ele não escreveu nada agora. Escreva 1 ou 2 mensagens curtas: cumprimente pelo nome, mostre que lembra dele (empresa/nicho/canal, sem citar que foi "perdido" nem o motivo literal, nem preço), traga UMA prova (case do nicho dele com número) e a condição de Black Friday pelo nome/formato (nunca em reais, válida até 27/11) como motivo pra conversar agora, e feche com os dois horários pra uma conversa de 15 min com nosso especialista. Use acao "responder". Não preencha agendamento.`;
+      let r; try { r = gerar(prompt); } catch (e) { log({ ev: 'erro_geracao', abordagem: tel, erro: String(e) }); continue; }
+      log({ ev: 'abordagem', nome: lead.Nome, telefone: tel, acao: r.acao, case: r.case_usado, mensagens: r.mensagens, simulado: SIMULAR });
+      if (SIMULAR) { console.log(`\n=== ABORDAGEM ${lead.Nome} (${lead.Empresa}, ${tel})\n` + r.mensagens.map(m => '  » ' + m).join('\n')); cota--; continue; }
+      if (r.acao !== 'responder' || !r.mensagens?.length) continue;
+      let conversaId = null;
+      for (const t of r.mensagens.slice(0, 2)) {
+        let res; try { res = await FN('whatsapp-send', conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: tel, contact_id, texto: t }); } catch (e) { estado.erros_envio.push(Date.now()); salvar(); throw e; }
+        conversaId = res?.conversa_id || conversaId; if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; await new Promise(x => setTimeout(x, 3000 + Math.random() * 3000));
+      }
+      estado.disparos[tel] = { t: new Date().toISOString(), conversa_id: conversaId, nome: lead.Nome }; estado.envios.push({ t: Date.now(), conversa_id: conversaId }); salvar();
+      await planilha({ tipo: 'toque', toque: 1, telefone: tel, id_crm: lead['ID CRM'], nome: lead.Nome, empresa: lead.Empresa, mensagem: r.mensagens.slice(0, 2).join('\n'), quem: CFG.remetente.split(',')[0] });
+      await planilha({ tipo: 'conversa', nome: lead.Nome, telefone: tel, conversa_id: conversaId, acao: 'abordagem', case: r.case_usado, linhas: r.mensagens.slice(0, 2).map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
+      if (conversaId) estado.respondidas[conversaId] = null;
+      cota--;
+    } catch (e) { log({ ev: 'erro_abordagem', telefone: tel, erro: String(e).slice(0, 200) }); }
+  }
+}
+
+// ---------- gestão de risco de restrição (número, entrega, erros, aquecimento) ----------
+const PAUSA_ABORD = path.join(HERE, 'PAUSADO-ABORDAGEM'); // arquivo com data ISO até quando a abordagem fica pausada (ou vazio = indefinido)
+function abordagemPausada() {
+  if (!fs.existsSync(PAUSA_ABORD)) return false;
+  const ate = fs.readFileSync(PAUSA_ABORD, 'utf8').trim();
+  if (ate && new Date(ate) < new Date()) { fs.rmSync(PAUSA_ABORD); log({ ev: 'pausa_abordagem_fim' }); return false; }
+  return true;
+}
+async function sinaisDeRisco() {
+  const ns = await GET('whatsapp_numeros?select=id,nome,estado,ativo,created_at,atualizado_em&ativo=eq.true');
+  const num = ns.find(x => norm(x.nome) === norm(CFG.numeroNome)) || ns[0];
+  const desde = new Date(Date.now() - 2 * 3600_000).toISOString(), corte = Date.now() - CFG.riscoEntregaMin * 60_000;
+  const msgs = await GET(`whatsapp_mensagens?select=wa_id,status,enviada_em&direcao=eq.saida&enviado_por=eq.${sessao.user_id}&enviada_em=gte.${desde}&order=enviada_em.desc&limit=200`);
+  const minhas = msgs.filter(m => estado.meus_wa[m.wa_id] || CFG.loginExclusivo).filter(m => new Date(m.enviada_em) < corte);
+  const naoEntregues = minhas.filter(m => !['entregue', 'lida', 'delivered', 'read'].includes(m.status));
+  const falhas = minhas.filter(m => /erro|falha|fail/i.test(m.status || ''));
+  estado.erros_envio = estado.erros_envio.filter(t => Date.now() - t < 30 * 60_000);
+  const idadeDias = num ? (Date.now() - new Date(num.created_at)) / 864e5 : 99;
+  return { numero: num?.nome, estadoNumero: num?.estado, numeroAberto: num?.estado === 'open', numeroAtualizado: num?.atualizado_em, amostra: minhas.length, naoEntregues: naoEntregues.length, taxaNaoEntrega: minhas.length ? naoEntregues.length / minhas.length : 0, falhas: falhas.length, errosEnvio30min: estado.erros_envio.length, idadeDias: Math.round(idadeDias * 10) / 10, aquecendo: idadeDias < CFG.warmupDias };
+}
+async function gerirRisco() {
+  let sn; try { sn = await sinaisDeRisco(); } catch (e) { log({ ev: 'erro_risco', erro: String(e).slice(0, 150) }); return estado.risco.nivel; }
+  const r = estado.risco; let nivel = null, motivo = '';
+  if (!sn.numeroAberto) { r.naoAbertoDesde ||= Date.now(); salvar(); const paradoHa = (Date.now() - r.naoAbertoDesde) / 60_000; if (paradoHa >= 3 || r.nivel) { nivel = 'total'; motivo = `número ${sn.numero} em estado "${sn.estadoNumero}" há ${Math.round(paradoHa)} min`; } }
+  else if (r.naoAbertoDesde) { r.naoAbertoDesde = 0; salvar(); }
+  if (!nivel && sn.amostra >= 5 && sn.taxaNaoEntrega >= CFG.riscoTotal) { nivel = 'total'; motivo = `${sn.naoEntregues}/${sn.amostra} mensagens sem entrega em ${CFG.riscoEntregaMin} min`; }
+  if (!nivel && (sn.falhas >= 3 || sn.errosEnvio30min >= 5)) { nivel = 'total'; motivo = `${sn.falhas} falhas de status / ${sn.errosEnvio30min} erros de envio em 30 min`; }
+  if (!nivel && sn.amostra >= 5 && sn.taxaNaoEntrega >= CFG.riscoFrio) { nivel = 'frio'; motivo = `${sn.naoEntregues}/${sn.amostra} mensagens sem entrega`; }
+  if (!nivel && sn.errosEnvio30min >= 3) { nivel = 'frio'; motivo = `${sn.errosEnvio30min} erros de envio em 30 min`; }
+  const hoje = agoraSP().toISOString().slice(0, 10);
+  if (nivel && nivel !== r.nivel) { // entrou ou agravou
+    if (!(r.nivel === 'total' && nivel === 'frio')) { r.nivel = nivel; r.motivo = motivo; r.desde = Date.now(); r.limpo_desde = 0; salvar();
+      log({ ev: 'risco_pausa', nivel, motivo, sinais: sn }); fs.appendFileSync(path.join(HERE, 'risco.md'), `- ${agoraSP().toLocaleString('pt-BR')} · PAUSA ${nivel.toUpperCase()} · ${motivo}\n`);
+      await alertar(`⛔ Radar em pausa (${nivel === 'total' ? 'TODOS os envios' : 'só abordagem fria'}) — ${motivo}. Sinais: entrega ${Math.round((1 - sn.taxaNaoEntrega) * 100)}% em ${sn.amostra} msgs, número ${sn.estadoNumero}. Retomo sozinho se normalizar por ${CFG.riscoCooldownMin} min (máx. 2x/dia); senão, rm ${path.join(HERE, 'PAUSADO-RISCO')}.`);
+      fs.writeFileSync(path.join(HERE, 'PAUSADO-RISCO'), `${nivel} · ${motivo} · ${new Date().toISOString()}`); }
+  } else if (!nivel && r.nivel) { // sinais limpos: cooldown e retomada limitada
+    if (!r.limpo_desde) { r.limpo_desde = Date.now(); salvar(); }
+    const retomadas = r.retomadas[hoje] || 0;
+    if (Date.now() - r.limpo_desde >= CFG.riscoCooldownMin * 60_000 && retomadas < 2) {
+      r.retomadas[hoje] = retomadas + 1; log({ ev: 'risco_retomada', de: r.nivel, retomadas: r.retomadas[hoje] }); fs.appendFileSync(path.join(HERE, 'risco.md'), `- ${agoraSP().toLocaleString('pt-BR')} · RETOMADA automática (${r.retomadas[hoje]}ª do dia)\n`);
+      r.nivel = null; r.motivo = ''; r.limpo_desde = 0; salvar(); fs.rmSync(path.join(HERE, 'PAUSADO-RISCO'), { force: true });
+      await alertar(`✅ Radar retomado: número aberto e entregas normais por ${CFG.riscoCooldownMin} min.`);
+    }
+  } else if (nivel && r.nivel) { r.limpo_desde = 0; }
+  if (!r.nivel && fs.existsSync(path.join(HERE, 'PAUSADO-RISCO'))) { r.nivel = 'total'; r.motivo = 'pausa manual (arquivo PAUSADO-RISCO)'; } // ponytail: criar o arquivo à mão também pausa
+  return r.nivel;
+}
+function loteAquecido(lote, sn) { return sn?.aquecendo ? Math.max(1, Math.floor(lote / 2)) : lote; }
+
+// ---------- gatilho: follow-up de quem não respondeu (só conversas que o radar conduz) ----------
+async function followups() {
+  if (estado.risco.nivel) return;
+  const h = agoraSP().getHours(), dow = agoraSP().getDay();
+  if (dow === 0 || dow === 6 || h < 9 || h >= 20) return; // follow-up só em horário razoável
+  const corte = new Date(Date.now() - CFG.followupH * 3600_000).toISOString();
+  const convs = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem_em,aguardando_resposta_desde&status=eq.aberta&aguardando_resposta_desde=is.null&ultima_mensagem_em=lte.${corte}&order=ultima_mensagem_em.desc&limit=100`);
+  for (const conv of convs) {
+    try {
+      if (SO_UMA && conv.id !== SO_UMA) continue;
+      if (estado.agendados[conv.id]) continue; // já tem reunião marcada
+      const f = estado.followups[conv.id] || { n: 0, t: 0 };
+      if (f.n >= CFG.maxFollowups || Date.now() - f.t < CFG.followupH * 3600_000) continue;
+      const msgs = (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=40`)).reverse();
+      const ult = msgs[msgs.length - 1];
+      if (!ult || !ehMinha(ult)) continue; // última não é do radar → conversa de humano, não mexe
+      if (!msgs.some(m => m.direcao === 'entrada' && m.tipo === 'texto' || m.tipo === 'audio')) continue; // lead nunca falou nada
+      const lim = podeEnviar(conv.id); if (lim) { log({ ev: 'pulo_' + lim, conversa: conv.id }); continue; }
+      const horas = Math.round((Date.now() - new Date(ult.enviada_em)) / 3600_000);
+      const ctx = await contextoLead(conv);
+      const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx;
+      const extra = `MODO FOLLOW-UP (${f.n + 1}º de ${CFG.maxFollowups}): a última mensagem é SUA e o lead está em silêncio há ${horas}h, sem reunião marcada. Escreva 1 mensagem curta (no máximo 2) retomando o ponto onde a conversa parou — sem repetir o que você já disse, sem cobrar — e ofereça os dois horários acima para ele escolher. ${f.n + 1 >= CFG.maxFollowups ? 'Este é o último follow-up: deixe a porta aberta com leveza ("se não for o momento, sem problema; fico por aqui") e ainda assim dê os horários.' : ''} Use acao "responder". Não preencha agendamento.`;
+      let r; try { r = gerar(montarPrompt(conv, ctxPrompt, msgs, extra)); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e) }); continue; }
+      log({ ev: 'followup', n: f.n + 1, conversa: conv.id, nome: conv.nome_contato, horas, acao: r.acao, mensagens: r.mensagens, simulado: SIMULAR });
+      if (SIMULAR) { console.log(`\n=== FOLLOW-UP ${f.n + 1} ${conv.nome_contato} (${conv.telefone}, ${horas}h em silêncio)\n` + r.mensagens.map(m => '  » ' + m).join('\n')); continue; }
+      if (r.acao !== 'responder' || !r.mensagens?.length) continue;
+      await enviar(conv, r.mensagens.map(x => x.trim()).filter(Boolean).slice(0, 2));
+      estado.followups[conv.id] = { n: f.n + 1, t: Date.now() }; salvar();
+      await planilha({ tipo: 'conversa', nome: conv.nome_contato, telefone: conv.telefone, conversa_id: conv.id, acao: 'follow-up ' + (f.n + 1), case: r.case_usado, linhas: r.mensagens.slice(0, 2).map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
+      const lf = leadDaFila(conv.telefone); if (lf) await planilha({ tipo: 'toque', toque: f.n + 2, telefone: conv.telefone, id_crm: lf['ID CRM'], nome: lf.Nome, empresa: lf.Empresa, mensagem: r.mensagens.slice(0, 2).join('\n'), quem: CFG.remetente.split(',')[0] });
+    } catch (e) { log({ ev: 'erro_followup', conversa: conv.id, erro: String(e) }); }
+  }
+}
+
+// ---------- loop ----------
+async function rodada() {
+  if (fs.existsSync(path.join(HERE, 'PAUSADO'))) return;
+  const nivelRisco = await gerirRisco();
+  if (nivelRisco === 'total') { log({ ev: 'pulo_risco_total', motivo: estado.risco.motivo }); return; } // observa, não envia nada
+  let convs = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem,ultima_mensagem_em,aguardando_resposta_desde&status=eq.aberta&aguardando_resposta_desde=not.is.null&order=aguardando_resposta_desde.asc&limit=100`);
+  if (SO_UMA) convs = convs.filter(c => c.id === SO_UMA);
+  for (const c of convs) { try { await tratar(c); } catch (e) { log({ ev: 'erro_conversa', conversa: c.id, erro: String(e) }); } }
+  await followups();
+  await reenviarPendentes();
+  if (!nivelRisco && !abordagemPausada() && CFG.disparoHora > 0 && CFG.disparoLote > 0 && Date.now() - (estado.ultimo_lote || 0) >= CFG.disparoIntervaloMin * 60_000) { const antes = Object.keys(estado.disparos).length; const sn = await sinaisDeRisco().catch(() => null); await disparar(loteAquecido(CFG.disparoLote, sn)); if (Object.keys(estado.disparos).length > antes) { estado.ultimo_lote = Date.now(); salvar(); } }
+  if (Date.now() - (estado.aprendeu_em || 0) > 3600_000) { try { await aprender(); } catch (e) { log({ ev: 'erro_aprender', erro: String(e) }); } estado.aprendeu_em = Date.now(); salvar(); }
+}
+
+(async () => {
+  if (TESTE) { // offline, a partir do export do inbox
+    const dados = JSON.parse(fs.readFileSync(TESTE, 'utf8'));
+    const tr = fs.existsSync(path.join(HERE, '..', 'inbox', 'transcricoes.json')) ? JSON.parse(fs.readFileSync(path.join(HERE, '..', 'inbox', 'transcricoes.json'), 'utf8')) : {};
+    Object.assign(estado.transcricoes, tr);
+    for (const c of dados.filter(c => !SO_UMA || c.id === SO_UMA)) {
+      const msgs = c.msgs.map((m, i) => ({ id: c.audios?.[i] || `t${i}`, direcao: m[1], tipo: m[2], conteudo: m[3], enviada_em: '2026-' + m[0] + ':00' }));
+      await tratar({ ...c, status: 'aberta' }, msgs);
+    }
+    return;
+  }
+  await token();
+  if (flag('--audio-teste')) { // node radar.mjs --audio-teste "texto"  → gera na sua voz e manda pro ALERTA_TELEFONE
+    const texto = arg('--audio-teste', 'Oi, aqui é o David. Esse é um teste da minha voz gerada pelo radar, pra você ver se ficou natural.');
+    const [c] = await GET(`whatsapp_conversas?select=id,telefone&telefone=eq.${CFG.alerta}&order=ultima_mensagem_em.desc&limit=1`);
+    if (!c) throw new Error('não achei conversa com o número de alerta');
+    CFG.audio = true; const ok = await enviarAudio({ id: c.id, telefone: c.telefone }, texto); console.log(ok ? '✓ áudio enviado' : '✗ não enviado (veja o log)'); return;
+  }
+  if (flag('--saude')) { const sn = await sinaisDeRisco(); console.log(JSON.stringify({ risco: estado.risco, abordagemPausada: abordagemPausada(), ...sn }, null, 1)); return; }
+  if (flag('--qualificar')) { // node radar.mjs --qualificar <conversa_id> | hoje  → preenche negócio/campos no CRM a partir da conversa, sem enviar nada
+    const alvo = arg('--qualificar', '');
+    let convs = alvo === 'hoje' ? await GET(`whatsapp_conversas?select=id,telefone,nome_contato,contact_id,status,aguardando_resposta_desde&id=in.(${Object.keys(estado.respondidas).join(',')})`) : await GET(`whatsapp_conversas?select=id,telefone,nome_contato,contact_id,status,aguardando_resposta_desde&id=eq.${alvo}`);
+    for (const conv of convs) {
+      const msgs = (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=60`)).reverse();
+      if (!msgs.some(m => m.direcao === 'entrada')) continue;
+      await transcrever(msgs); const ctx = await contextoLead(conv);
+      const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx;
+      const r = gerar(montarPrompt(conv, ctxPrompt, msgs, 'MODO QUALIFICAÇÃO: NÃO escreva mensagem (mensagens = []). Apenas preencha classificacao, crm (todos os campos que a conversa revela) e resumo. Se já houve reunião confirmada na conversa, preencha agendamento com a data/hora.'));
+      if (estado.agendados[conv.id] && r.agendamento) r.agendamento = { ...r.agendamento, data: estado.agendados[conv.id].split(' ')[0], hora: estado.agendados[conv.id].split(' ')[1] };
+      await atualizarCRM(conv, ctx, r);
+      console.log(`✓ ${conv.nome_contato}: ${r.classificacao} · produto ${r.crm?.produto_ideal} · dor: ${(r.crm?.dor || '').slice(0, 80)}`);
+    }
+    return;
+  }
+  if (flag('--disparar')) { await disparar(+arg('--disparar', 1)); return; } // node radar.mjs --disparar 3 [--simular]
+  if (flag('--aprender')) { await aprender(); console.log(aprendizadosTxt); return; }
+  if (flag('--enviar-midia')) { // node radar.mjs --enviar-midia <conversa_id> arquivo.png "legenda"
+    const i = process.argv.indexOf('--enviar-midia'); const [cid, arq, legenda] = process.argv.slice(i + 1, i + 4);
+    console.log(JSON.stringify(await enviarMidia(cid, arq, legenda || '')).slice(0, 400)); return;
+  }
+  if (flag('--reatribuir')) { // node radar.mjs --reatribuir <atividade_id> "Luis Fernando"
+    const i = process.argv.indexOf('--reatribuir'); const [atvId, nomeNovo] = process.argv.slice(i + 1, i + 3);
+    const [atv] = await GET(`activities?select=*&id=eq.${atvId}`); if (!atv) throw new Error('atividade não encontrada');
+    const u = await FN('list-users', {}); const arr = Array.isArray(u) ? u : (u.users || u.data || []);
+    const de = arr.find(x => x.name === atv.responsible), para = arr.find(x => norm(x.name) === norm(nomeNovo));
+    if (!para) throw new Error('closer não encontrado: ' + nomeNovo);
+    let gid = null;
+    try { if (atv.google_event_id && de?.email) await FN('google-calendar-sync', { action: 'delete', responsibleEmail: de.email, externalEventId: atv.google_event_id }); } catch (e) { log({ ev: 'erro_google', erro: String(e) }); }
+    try { const g = await FN('google-calendar-sync', { action: 'create', responsibleEmail: para.email, activity: { title: atv.title, type: atv.type, dateTime: atv.date_time, notes: atv.notes, attendeeEmail: null } }); gid = g?.eventId || g?.id || null; } catch (e) { log({ ev: 'erro_google', erro: String(e) }); }
+    const r = await fetch(`${CFG.url}/rest/v1/activities?id=eq.${atvId}`, { method: 'PATCH', headers: await hdr(), body: JSON.stringify({ responsible: para.name, google_event_id: gid, google_synced: !!gid }) });
+    console.log(r.ok ? `✓ ${atv.title} → ${para.name}${gid ? ' (Google ok)' : ' (sem Google)'}` : 'falhou ' + r.status + ' ' + await r.text()); return;
+  }
+  if (flag('--agendar')) { // uso manual: node radar.mjs --agendar <conversa_id> 2026-11-17 15:00 "terça 17/11 às 15h"
+    const i = process.argv.indexOf('--agendar'); const [id, data, hora, texto] = process.argv.slice(i + 1, i + 5);
+    const [conv] = await GET(`whatsapp_conversas?select=id,telefone,nome_contato,contact_id&id=eq.${id}`);
+    const ctx = await contextoLead(conv);
+    const a = await agendarNoCRM(conv, ctx, { data, hora, texto: texto || `${data} ${hora}` }, arg('--resumo', ''));
+    console.log('✓ atividade criada:', a.atividade?.id, '→', a.closer.name, a.quando.toISOString()); return;
+  }
+  log({ ev: 'radar_iniciado', remetente: CFG.remetente, simular: SIMULAR, user: sessao?.user_id });
+  if (SIMULAR || SO_UMA) { await rodada(); return; }
+  for (;;) { try { await rodada(); } catch (e) { log({ ev: 'erro_rodada', erro: String(e) }); } await new Promise(r => setTimeout(r, CFG.intervaloS * 1000)); }
+})().catch(e => { console.error(e); process.exit(1); });
