@@ -55,3 +55,6 @@ Conhecimento extra: `conhecimento/playbooks.md` (digest dos playbooks do Drive: 
 
 ## Notas de voz na voz do David (13/11)
 `voz/referencia.ogg` (43 s, gravação do David) + `voz/falar.py` (Chatterbox Multilingual, pt, MIT, roda local em MPS; venv Python 3.11 via uv em `voz/venv`) → ogg/opus 48k mono. O modelo devolve `audio_texto` só quando vale áudio (lead mandou áudio, objeção, confirmação); `enviarAudio()` gera, transcreve de volta com whisper e só envia se ≥60% das palavras baterem; máx. `AUDIO_MAX_CONVERSA_DIA`. Liga com `AUDIO_VOZ=sim`. Teste: `node radar.mjs --audio-teste "texto"` (manda pro ALERTA_TELEFONE). Uso autorizado pelo David em 13/11/2026, só neste radar.
+
+## Frente: boas-vindas a lead novo (13/11)
+`boasVindas()` a cada rodada: lê `lead_inbox` (status new, criado depois de `estado.boasvindas_desde`), espera `BOASVINDAS_ATRASO_MIN` (3 min) para o SDR humano, pula quem não tem telefone ou já recebeu mensagem do time depois de entrar, e manda 1–2 mensagens diretas (lê nicho/faturamento/marketplaces/equipe das notas do lead, 1 pergunta SPIN ou 2 horários, sem preço) pelo número do CRM. Janela 7–23h; respeita risco total. A conversa segue no fluxo normal do radar. Quando o radar precisa do negócio, converte o lead pela função `convert-lead-to-deal`. Simular: `node radar.mjs --boasvindas-teste 6` (leads das últimas 6 h, nada enviado).

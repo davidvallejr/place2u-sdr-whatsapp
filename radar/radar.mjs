@@ -41,6 +41,7 @@ const CFG = {
   modelo: env.MODELO || 'opus', intervaloS: +env.INTERVALO_S || 30, loginExclusivo: (env.LOGIN_EXCLUSIVO || 'sim') !== 'nao',
   disparoHora: +env.DISPARO_POR_HORA || 0, disparoDia: +env.DISPARO_MAX_DIA || 20, disparoLote: +env.DISPARO_LOTE || 2, disparoIntervaloMin: +env.DISPARO_INTERVALO_MIN || 5, numeroNome: env.NUMERO_NOME || 'Conexao 2 - sdr',
   riscoEntregaMin: +env.RISCO_ENTREGA_MIN || 10, riscoFrio: +env.RISCO_LIMITE_FRIO || 0.5, riscoTotal: +env.RISCO_LIMITE_TOTAL || 0.8, riscoCooldownMin: +env.RISCO_COOLDOWN_MIN || 60, warmupDias: +env.WARMUP_DIAS || 7,
+  boasVindas: (env.BOASVINDAS || 'sim') !== 'nao', bvAtrasoMin: +env.BOASVINDAS_ATRASO_MIN || 3, bvHoraIni: +env.BOASVINDAS_HORA_INI || 7, bvHoraFim: +env.BOASVINDAS_HORA_FIM || 23,
   followupH: +env.FOLLOWUP_H || 20, maxFollowups: +env.MAX_FOLLOWUPS || 2,
   closers: (env.CLOSERS || '').split(',').map(x => x.trim()).filter(Boolean).map(x => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')),
 };
@@ -60,7 +61,9 @@ estado.cards ||= {};         // conversa_id -> case do card já enviado
 estado.disparos ||= {};
 estado.meus_wa ||= {};
 estado.risco ||= { nivel: null, motivo: '', desde: 0, limpo_desde: 0, retomadas: {} };
-estado.erros_envio ||= [];   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo radar (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
+estado.erros_envio ||= [];
+estado.boasvindas ||= {};    // lead_inbox.id -> {t, conversa_id|pulado}
+estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo radar (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
 const salvar = () => fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1));
 
 const LOG = path.join(HERE, 'log');
@@ -419,6 +422,10 @@ async function PATCH(p, body) {
 }
 async function garantirNegocio(conv, ctx) {
   if (ctx.negocio_id) return ctx.negocio_id;
+  if (conv.contact_id) { // lead da Caixa ainda não convertido? converte pelo próprio CRM (mantém origem e campos)
+    const [li] = await GET(`lead_inbox?select=id&contact_id=eq.${conv.contact_id}&status=eq.new&order=created_at.desc&limit=1`).catch(() => []);
+    if (li) { for (const body of [{ lead_id: li.id }, { leadId: li.id }, { id: li.id }]) { try { const r = await FN('convert-lead-to-deal', body); const id = r?.deal_id || r?.dealId || r?.deal?.id || r?.id; if (id) { ctx.negocio_id = id; log({ ev: 'lead_convertido', lead: li.id, deal: id }); return id; } } catch {} } }
+  }
   if (!conv.contact_id) { // contato novo (conversa "sem contato vinculado")
     const [c] = await POST('contacts', { user_id: sessao.user_id, name: ctx.nome || conv.nome_contato || conv.telefone, phone: conv.telefone });
     conv.contact_id = c.id; await PATCH(`whatsapp_conversas?id=eq.${conv.id}`, { contact_id: c.id });
@@ -710,6 +717,53 @@ async function gerirRisco() {
 }
 function loteAquecido(lote, sn) { return sn?.aquecendo ? Math.max(1, Math.floor(lote / 2)) : lote; }
 
+// ---------- frente: boas-vindas a lead novo da Caixa de Leads (direto ao ponto, em minutos) ----------
+function dadosDasNotas(notas) { // "Nicho: X | Faturamento: Y | Marketplaces: Z | Equipe: W"
+  const o = {}; for (const m of (notas || '').matchAll(/(Nicho|Faturamento|Marketplaces|Equipe|Origem|Mensagem)\s*:\s*([^|]+)/gi)) o[m[1].toLowerCase()] = m[2].trim(); return o;
+}
+async function boasVindas() {
+  const teste = flag('--boasvindas-teste');
+  if (!CFG.boasVindas || (estado.risco.nivel === 'total' && !teste)) return;
+  const h = agoraSP().getHours(); if (!teste && (h < CFG.bvHoraIni || h >= CFG.bvHoraFim)) return;
+  const leads = await GET(`lead_inbox?select=id,title,notes,responsible,contact_id,organization_id,created_at,origin_id&status=eq.new&created_at=gte.${estado.boasvindas_desde}&order=created_at.asc&limit=50`);
+  const numero = leads.length ? await numeroEnvio() : null;
+  for (const lead of leads) {
+    if (estado.boasvindas[lead.id]) continue;
+    const idadeMin = (Date.now() - new Date(lead.created_at)) / 60_000;
+    if (idadeMin < CFG.bvAtrasoMin) continue; // dá uns minutos pro SDR humano chegar primeiro
+    try {
+      const lim = podeEnviar('bv-' + lead.id); if (lim) { log({ ev: 'pulo_' + lim, lead: lead.id }); continue; }
+      const [ct] = lead.contact_id ? await GET(`contacts?select=id,name,phone&id=eq.${lead.contact_id}`) : [];
+      const tel = (ct?.phone || '').replace(/\D/g, '');
+      if (!tel || tel.length < 10) { estado.boasvindas[lead.id] = { t: new Date().toISOString(), pulado: 'sem telefone' }; salvar(); continue; }
+      const telFull = tel.startsWith('55') ? tel : '55' + tel;
+      const conv = await GET(`whatsapp_conversas?select=id,status,ultima_mensagem_em&telefone=eq.${telFull}&limit=1`);
+      if (conv.length) { // alguém do time já falou com ele depois que o lead entrou?
+        const m = await GET(`whatsapp_mensagens?select=id&conversa_id=eq.${conv[0].id}&direcao=eq.saida&enviada_em=gte.${lead.created_at}&limit=1`);
+        if (m.length) { estado.boasvindas[lead.id] = { t: new Date().toISOString(), pulado: 'time já falou', conversa_id: conv[0].id }; salvar(); continue; }
+      }
+      const org = lead.organization_id ? (await GET(`organizations?select=name,segment,instagram&id=eq.${lead.organization_id}`))[0] : null;
+      const nd = dadosDasNotas(lead.notes);
+      const origem = lead.origin_id ? (await GET(`deal_origins?select=name&id=eq.${lead.origin_id}`).catch(() => []))[0]?.name : '';
+      const ctx = { nome: ct?.name || lead.title.split(' - ')[0], empresa: org?.name || lead.title.split(' - ')[1] || '', nicho: nd.nicho || org?.segment || '', faturamento: nd.faturamento || '', ja_vende_em: nd.marketplaces || '', equipe: nd.equipe || '', origem, mensagem_do_formulario: nd.mensagem || '', chegou_ha_min: Math.round(idadeMin) };
+      const cs = escolherCases(`${ctx.nicho} ${ctx.empresa} ${ctx.ja_vende_em}`, ctx.nicho, /shopee/i.test(ctx.ja_vende_em) ? 'Shopee' : /amazon/i.test(ctx.ja_vende_em) ? 'Amazon' : 'Mercado Livre');
+      const prompt = `## Lead NOVO que acabou de entrar pela Caixa de Leads (formulário/landing)\n${JSON.stringify(ctx, null, 1)}\n\n## Cases disponíveis (use no máximo 1, só se encaixar; pode não usar)\n${cs.slice(0, 3).map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}): ${c.conquista}`).join('\n')}\n\n## Horários para oferecer\n${horariosSugeridos().join(' ou ')}\n\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')}. MODO BOAS-VINDAS: ele pediu contato há ${Math.round(idadeMin)} min e ainda ninguém falou com ele. Escreva 1 ou 2 mensagens curtas, como ${CFG.remetente}: cumprimente pelo nome, mostre que leu o que ele preencheu (empresa, nicho, faturamento, onde vende), sem "bem-vindo" nem enrolação — direto ao ponto: diga em uma frase o que a Place2u faz por alguém nesse cenário e feche com UMA pergunta de diagnóstico (SPIN: situação ou problema) OU com os dois horários para os 15 min com o especialista, o que for mais natural. Nada de preço. Use acao "responder". Não preencha agendamento.`;
+      let r; try { r = gerar(prompt); } catch (e) { log({ ev: 'erro_geracao', lead: lead.id, erro: String(e) }); continue; }
+      const simBV = SIMULAR || flag('--boasvindas-teste');
+      log({ ev: 'boasvindas', lead: lead.id, nome: ctx.nome, empresa: ctx.empresa, telefone: telFull, responsavel: lead.responsible, mensagens: r.mensagens, simulado: simBV });
+      if (simBV) { console.log(`\n=== BOAS-VINDAS ${ctx.nome} (${ctx.empresa}, ${telFull}, há ${Math.round(idadeMin)} min)\n` + r.mensagens.map(m => '  » ' + m).join('\n')); continue; }
+      if (r.acao !== 'responder' || !r.mensagens?.length) continue;
+      let conversaId = conv[0]?.id || null;
+      for (const t of r.mensagens.slice(0, 2)) {
+        let res; try { res = await FN('whatsapp-send', conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: telFull, contact_id: ct.id, texto: t }); } catch (e) { estado.erros_envio.push(Date.now()); salvar(); throw e; }
+        conversaId = res?.conversa_id || conversaId; if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; await new Promise(x => setTimeout(x, 2500 + Math.random() * 2500));
+      }
+      estado.boasvindas[lead.id] = { t: new Date().toISOString(), conversa_id: conversaId }; estado.envios.push({ t: Date.now(), conversa_id: conversaId }); salvar();
+      await planilha({ tipo: 'conversa', nome: ctx.nome, telefone: telFull, conversa_id: conversaId, acao: 'boas-vindas', case: r.case_usado, linhas: r.mensagens.slice(0, 2).map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
+    } catch (e) { log({ ev: 'erro_boasvindas', lead: lead.id, erro: String(e).slice(0, 200) }); }
+  }
+}
+
 // ---------- gatilho: follow-up de quem não respondeu (só conversas que o radar conduz) ----------
 async function followups() {
   if (estado.risco.nivel) return;
@@ -752,6 +806,7 @@ async function rodada() {
   let convs = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem,ultima_mensagem_em,aguardando_resposta_desde&status=eq.aberta&aguardando_resposta_desde=not.is.null&order=aguardando_resposta_desde.asc&limit=100`);
   if (SO_UMA) convs = convs.filter(c => c.id === SO_UMA);
   for (const c of convs) { try { await tratar(c); } catch (e) { log({ ev: 'erro_conversa', conversa: c.id, erro: String(e) }); } }
+  await boasVindas();
   await followups();
   await reenviarPendentes();
   if (!nivelRisco && !abordagemPausada() && CFG.disparoHora > 0 && CFG.disparoLote > 0 && Date.now() - (estado.ultimo_lote || 0) >= CFG.disparoIntervaloMin * 60_000) { const antes = Object.keys(estado.disparos).length; const sn = await sinaisDeRisco().catch(() => null); await disparar(loteAquecido(CFG.disparoLote, sn)); if (Object.keys(estado.disparos).length > antes) { estado.ultimo_lote = Date.now(); salvar(); } }
@@ -775,6 +830,10 @@ async function rodada() {
     const [c] = await GET(`whatsapp_conversas?select=id,telefone&telefone=eq.${CFG.alerta}&order=ultima_mensagem_em.desc&limit=1`);
     if (!c) throw new Error('não achei conversa com o número de alerta');
     CFG.audio = true; const ok = await enviarAudio({ id: c.id, telefone: c.telefone }, texto); console.log(ok ? '✓ áudio enviado' : '✗ não enviado (veja o log)'); return;
+  }
+  if (flag('--boasvindas-teste')) { // simula a frente de boas-vindas com os leads novos das últimas N horas
+    const horas = +arg('--boasvindas-teste', 6); estado.boasvindas_desde = new Date(Date.now() - horas * 3600_000).toISOString(); // só simula: não grava estado nem envia
+    await boasVindas(); return;
   }
   if (flag('--saude')) { const sn = await sinaisDeRisco(); console.log(JSON.stringify({ risco: estado.risco, abordagemPausada: abordagemPausada(), ...sn }, null, 1)); return; }
   if (flag('--qualificar')) { // node radar.mjs --qualificar <conversa_id> | hoje  → preenche negócio/campos no CRM a partir da conversa, sem enviar nada
