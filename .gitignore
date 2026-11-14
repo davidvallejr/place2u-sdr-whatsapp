@@ -19,3 +19,7 @@ radar/midias/
 .DS_Store
 inbox/midias.json
 inbox/midias2.json
+base-crm/crm-dump.json
+base-crm/tsv/
+base-crm/*.xlsx
+base-crm/*.b64

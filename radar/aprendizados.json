@@ -1,6 +1,6 @@
 {
- "atualizado": "2026-11-14T02:49:27.032Z",
- "conversas": 14,
+ "atualizado": "2026-11-14T03:49:30.642Z",
+ "conversas": 15,
  "cases": {
   "Inovar Utilidades": {
    "usos": 2,
@@ -159,20 +159,25 @@
   },
   "Space print": {
    "usos": 2,
-   "respostas": 1,
+   "respostas": 2,
+   "reunioes": 1
+  },
+  "GG Moto Peças": {
+   "usos": 1,
+   "respostas": 0,
    "reunioes": 0
   }
  },
  "classif": {
   "quente": {
-   "usos": 6,
+   "usos": 7,
    "respostas": 6,
    "reunioes": 4
   },
   "morno": {
    "usos": 9,
-   "respostas": 6,
-   "reunioes": 3
+   "respostas": 7,
+   "reunioes": 4
   }
  },
  "horas": {
@@ -203,8 +208,13 @@
   },
   "23h": {
    "usos": 4,
-   "respostas": 3,
-   "reunioes": 2
+   "respostas": 4,
+   "reunioes": 3
+  },
+  "00h": {
+   "usos": 2,
+   "respostas": 1,
+   "reunioes": 1
   }
  },
  "objecoes": {
