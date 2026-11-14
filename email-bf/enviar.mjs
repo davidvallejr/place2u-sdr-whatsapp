@@ -55,7 +55,8 @@ async function montar() {
   let antigos = []; try { antigos = fs.existsSync(P_LEADS) ? JSON.parse(fs.readFileSync(P_LEADS, 'utf8')) : []; } catch { antigos = []; }
   const temRecorte = antigos.length && antigos[0].recorte; const conhecidos = new Set(temRecorte ? antigos.map(l => l.email) : []);
   const novos = out.filter(l => !conhecidos.has(l.email)); const final = temRecorte ? antigos.concat(novos) : out;
-  if (!temRecorte || novos.length) { fs.writeFileSync(P_LEADS + '.tmp', JSON.stringify(final, null, 0)); fs.renameSync(P_LEADS + '.tmp', P_LEADS); }
+  for (const l of final) { if (flag('--montar')) l.recorte = recorteDe(l.motivo, l.valor); Object.assign(l, { oferta: REC[l.recorte].oferta, parcelas: REC[l.recorte].parcelas, validade: REC[l.recorte].validade }); } // texto da oferta sempre do recortes.json
+  if (!temRecorte || novos.length || flag('--montar')) { fs.writeFileSync(P_LEADS + '.tmp', JSON.stringify(final, null, 0)); fs.renameSync(P_LEADS + '.tmp', P_LEADS); }
   const porRec = {}; final.forEach(l => porRec[l.recorte] = (porRec[l.recorte] || 0) + 1);
   log({ ev: 'base_montada', total: final.length, novos: temRecorte ? novos.length : final.length, por_recorte: porRec, excluidos_ativos: ativos.size, sem_nome: final.filter(l => !(l.nome || '').trim()).length });
   return { leads: final, ativosEmail };
@@ -127,7 +128,7 @@ async function sincronizar(l, listaId) {
   estado.sincronizados[l.email] = { ac: cid, lista: listaId, t: new Date().toISOString() }; salvar();
 }
 function proximoHorario() { // lotes espaçados dentro da janela comercial (seg–sex); fora dela, próximo dia útil 09:30. SP = UTC-3 fixo
-  const H = 3600e3, OFF = 3 * H; const agendadas = Object.values(estado.campanhas).map(c => Date.parse((c.sdate || '').replace(' ', 'T') + '-03:00') - OFF).filter(Number.isFinite);
+  const H = 3600e3, OFF = 3 * H; const agendadas = Object.values(estado.campanhas).map(c => { const sd = c.sdate || ''; return Date.parse(/[T].*[+-]\d\d:?\d\d$|Z$/.test(sd) ? sd : sd.replace(' ', 'T') + '-03:00') - OFF; }).filter(Number.isFinite);
   let t = Math.max(Date.now() - OFF + 20 * 60e3, agendadas.length ? Math.max(...agendadas) + CFG.intervalo * 60e3 : 0); // "epoch SP"; sempre INTERVALO depois da última campanha já agendada
   const ok = x => { const d = new Date(x); return d.getUTCDay() > 0 && d.getUTCDay() < 6 && d.getUTCHours() >= CFG.hIni && d.getUTCHours() < CFG.hFim; };
   const avancar = x => { const d = new Date(x); d.setUTCHours(CFG.hIni, 30, 0, 0); if (x >= d.getTime()) d.setUTCDate(d.getUTCDate() + 1); while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1); return d.getTime(); };
@@ -153,6 +154,7 @@ async function campanha(nome, listaId, exemplo) {
   if (flag('--montar') || !leads.length || !leads[0].recorte || (CFG.acUrl && CFG.acKey)) ({ leads, ativosEmail } = await montar()); // com chave, remonta a cada rodada: quem reabriu negócio sai antes do lote dele disparar
   if (flag('--previa')) { for (const r of Object.keys(REC).filter(k => REC[k].oferta)) { const l = leads.find(x => x.recorte === r && x.empresa); if (!l) continue; fs.writeFileSync(path.join(HERE, `previa-${r.slice(0, 2)}.html`), html(l).html); console.log(`${r} (${leads.filter(x => x.recorte === r).length} leads) → ${assunto(l)}`); } return; }
   if (!CFG.acUrl || !CFG.acKey) { log({ ev: 'aguardando_chave_ac', leads: leads.length, dica: 'preencha AC_URL e AC_API_KEY em email-bf/.env' }); return; }
+  leads = leads.filter(l => !ativosEmail.has(l.email)); // ativo hoje (negócio aberto/ganho) não recebe, mesmo estando no snapshot
   // quem já foi inscrito e virou ativo antes do lote sair: descadastra da lista do lote
   for (const [email, sc] of Object.entries(estado.sincronizados)) if (ativosEmail.has(email) && sc.lista && !sc.removido) { try { await v3('contactLists', { contactList: { list: sc.lista, contact: sc.ac, status: 2 } }); sc.removido = true; salvar(); log({ ev: 'removido_virou_ativo', email }); } catch (e) { log({ ev: 'erro_remocao', email, erro: String(e).slice(0, 120) }); } }
   const grupos = {}; for (const l of leads) (grupos[l.recorte + (l.empresa ? '' : ' sem empresa')] ||= []).push(l); // template com %EMPRESA% só pra quem tem empresa
@@ -168,7 +170,7 @@ async function campanha(nome, listaId, exemplo) {
   salvar();
   for (const [nome, { leads: lote }] of Object.entries(porLote).sort()) {
     { const lid = await lista(nome); let falhas = 0;
-      for (const l of lote) { try { await sincronizar(l, lid); } catch (e) { const n = ((estado.falhas ||= {})[l.email] = (estado.falhas[l.email] || 0) + 1); if (n >= 3) { estado.sincronizados[l.email] = { pulado: 'erro', erro: String(e).slice(0, 120), t: new Date().toISOString() }; log({ ev: 'pulado_erro', email: l.email }); } else falhas++; salvar(); log({ ev: 'erro_sync', email: l.email, tentativa: n, erro: String(e).slice(0, 160) }); } }
+      for (const l of lote) { try { await sincronizar(l, lid); } catch (e) { const permanente = /^Error: sync:|→ 4\d\d/.test(String(e)); const n = permanente ? ((estado.falhas ||= {})[l.email] = (estado.falhas[l.email] || 0) + 1) : 0; if (n >= 2) { estado.sincronizados[l.email] = { pulado: 'erro', erro: String(e).slice(0, 120), t: new Date().toISOString() }; log({ ev: 'pulado_erro', email: l.email }); } else falhas++; salvar(); log({ ev: 'erro_sync', email: l.email, tentativa: n, erro: String(e).slice(0, 160) }); } }
       if (falhas) { log({ ev: 'lote_adiado', nome, falhas }); continue; } // campanha só quando o lote inteiro está na lista (senão quem entra depois do sdate nunca recebe)
       if (lote.every(l => estado.sincronizados[l.email]?.pulado)) { log({ ev: 'lote_vazio', nome }); continue; }
       await campanha(nome, lid, lote.find(l => !estado.sincronizados[l.email]?.pulado) || lote[0]);

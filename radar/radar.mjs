@@ -352,7 +352,7 @@ function montarPrompt(conv, ctx, msgs, extra = '') {
   const canais = [['Shopee', conta(/shopee|shopi|chopi|chupita/gi)], ['Mercado Livre', conta(/mercado ?livre|mercado ?olivo|\bml\b/gi)], ['Amazon', conta(/amazon/gi)], ['TikTok', conta(/tiktok/gi)]].sort((a, b) => b[1] - a[1]);
   const canal = canais[0][1] > 0 ? canais[0][0] : (ctx.campos?.['Marketplace escolhido'] || '');
   const cs = escolherCases(textoTodos, dadosCRM, canal);
-  const lbf = leadDaFila(conv.telefone) || leadDoEmailBF(conv.telefone);
+  const lbf = estado.vendas?.[conv.id]?.status === 'paid' ? null : (leadDaFila(conv.telefone) || leadDoEmailBF(conv.telefone));
   const bf = ofertaBF(lbf) + (lbf?.origem === 'email-bf' ? `\nEste lead recebeu o e-mail de Black Friday e foi ELE quem chamou no WhatsApp (negócio anterior perdido: ${lbf['Motivo da perda'] || 'sem motivo registrado'}). Reconheça a condição pelo nome, sem reexplicar tudo, faça 1 pergunta sobre como está a operação hoje e leve pra conversa de 15 min com o especialista.` : '');
   const ancoraUsada = !!estado.ancora[conv.id];
   const direta = blocoDireta(ctx, conv.id);
@@ -565,9 +565,10 @@ async function cobrancas() { // acompanha os links gerados: pago → negócio ga
       continue;
     }
     if (v.status !== 'pending') continue;
-    const [l] = await GET(`deal_payment_links?select=id,status,paid_amount,paid_at,payment_method,installments&deal_id=eq.${v.deal}&order=created_at.desc&limit=1`).catch(() => []);
-    if (!l) continue; // CRM fora do ar: tenta na próxima
-    const st = l.status === 'pending' && Date.now() - v.t > 8 * 86400e3 ? 'expired' : l.status; if (st === 'pending') continue;
+    let l; try { [l] = await GET(`deal_payment_links?select=id,status,paid_amount,paid_at,payment_method,installments,expires_at&deal_id=eq.${v.deal}&order=created_at.desc&limit=1`); } catch { continue; } // CRM fora do ar: tenta na próxima
+    const vencido = Date.now() - v.t > 8 * 86400e3 || (l?.expires_at && new Date(l.expires_at) < new Date());
+    const st = !l ? (vencido ? 'expired' : 'pending') : l.status === 'paid' ? 'paid' : ['cancelled', 'canceled', 'expired', 'refunded'].includes(l.status) ? l.status : vencido ? 'expired' : 'pending'; // status desconhecido = ainda aguardando
+    if (st === 'pending') continue;
     if (st === 'paid') {
       v.status = 'paid'; v.avisar = true; salvar();
       await PATCH(`deals?id=eq.${v.deal}`, { status: 'won', won_at: new Date().toISOString() }).catch(e => log({ ev: 'erro_venda_ganho', erro: String(e).slice(0, 150) }));
@@ -720,14 +721,15 @@ async function tratar(conv, msgsPre) {
   if (r.acao === 'aguardar') { estado.respondidas[conv.id] = ult.id; salvar(); try { await atualizarCRM(conv, ctx, r); } catch (e) { log({ ev: 'erro_crm', conversa: conv.id, erro: String(e).slice(0, 200) }); } return r; }
   let linkTxt = '', vendaAgora = false;
   if (r.venda?.meses && modoConsultoria(ctx) && !estado.vendas?.[conv.id] && MODO_MANUAL) { log({ ev: 'venda_so_pelo_servico', conversa: conv.id }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) fechou consultoria direta, mas o radar foi rodado à mão (--uma). Deixe o serviço responder ou gere o link no CRM: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); return r; }
-  if (r.venda?.meses && modoConsultoria(ctx) && !estado.vendas?.[conv.id]) { vendaAgora = true; try { linkTxt = await venderConsultoria(conv, ctx, r); } catch (e) { log({ ev: 'erro_venda', conversa: conv.id, erro: String(e).slice(0, 300) }); await alertar(`⚠️ Venda direta de ${conv.nome_contato} (${conv.telefone}) falhou ao gerar o link: ${String(e).slice(0, 120)}. Deal: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); } }
-  { const v = estado.vendas?.[conv.id]; if (!linkTxt && v && !v.enviado && v.status === 'pending' && CFG.mpProducao && Date.now() - v.t < 7 * 86400e3) linkTxt = textoLink(v); } // link gerado numa rodada em que o envio falhou: vai na resposta seguinte
+  if (r.venda?.meses && modoConsultoria(ctx) && !estado.vendas?.[conv.id]) { try { linkTxt = await venderConsultoria(conv, ctx, r); vendaAgora = !!estado.vendas?.[conv.id]; } catch (e) { log({ ev: 'erro_venda', conversa: conv.id, erro: String(e).slice(0, 300) }); await alertar(`⚠️ Venda direta de ${conv.nome_contato} (${conv.telefone}) falhou ao gerar o link: ${String(e).slice(0, 120)}. Deal: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); } }
+  { const v = estado.vendas?.[conv.id]; if (!linkTxt && v && !v.enviado && v.status === 'pending' && CFG.mpProducao && !MODO_MANUAL && Date.now() - v.t < 8 * 86400e3) linkTxt = textoLink(v); } // link gerado numa rodada em que o envio falhou: vai na resposta seguinte
   if (r.mensagens?.length) {
     const txts = r.mensagens.map(s => s.trim()).filter(Boolean);
     if (linkTxt) txts[0] = (txts[0] || '') + linkTxt;
     if (txts.some(t => /50 mil/i.test(t))) estado.ancora[conv.id] = true;
     try { await enviar(conv, txts); } catch (e) { (estado.retentar ||= {})[conv.id] = Date.now(); salvar(); throw e; }
     if (linkTxt && estado.vendas?.[conv.id]) { estado.vendas[conv.id].enviado = true; salvar(); log({ ev: 'venda_link_enviado', conversa: conv.id }); }
+    if (estado.vendas?.[conv.id]?.avisar) { estado.vendas[conv.id].avisar = false; salvar(); } // a resposta já conduziu o início; não repete o pedido
     if (r.case_usado && r.card_numero && !estado.cards[conv.id]) { estado.fila_midia.push({ tipo: 'card', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, r: { case_usado: r.case_usado, card_numero: r.card_numero }, t: Date.now() }); salvar(); }
     if (r.audio_texto) estado.fila_midia.push({ tipo: 'audio', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, texto: r.audio_texto, t: Date.now() });
   }
