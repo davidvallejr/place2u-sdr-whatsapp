@@ -7,3 +7,10 @@
 5. **Estado em 13/11 18:30** — radar em PAUSA TOTAL porque o número "Conexao 2 - sdr" caiu para "connecting"; abordagem com intervalo de 15 min; 3 reuniões marcadas pelo radar no dia (Fabio/Refhino → Amanda 17/11 15h; Guilherme Mendes → Luís 16/11 16h; Matheus 14/11 11h).
 
 Fora do repositório, de propósito: `radar/.env` (login do CRM), `radar/estado.json` (sessão), venvs e modelos (3,4 GB em `~/.cache/huggingface`), mídias de leads baixadas, `node_modules`. Para rodar em outra máquina: `npm install`, `python -m venv inbox/venv && pip install faster-whisper pillow`, `radar/.env` a partir de `.env.example`, `claude auth login`, `radar/ativar.sh`.
+
+## 14/11/2026 (sábado) — autonomia total
+- Respostas a leads têm orçamento próprio (nunca mais travadas pelo teto do frio); erros de envio contam por número (502 da Conexao 1 não pausa o David Pessoal).
+- Perfil de voz oficial do David em `radar/conhecimento/voz-david.md` (tu, Baixada, analogias, objeções, follow-up, honestidade se perguntarem se é robô).
+- `email-bf/`: Black Friday por e-mail para 816 perdidos de todos os funis via ActiveCampaign (recortes R1/R2/R3/R5/R6, merge tags, lotes de 150 a cada 40 min seg–sex 9–18). Serviço `br.place2u.emailbf` espera `AC_URL`/`AC_API_KEY` em `email-bf/.env`. Botão abre o WhatsApp pessoal; o radar reconhece quem veio do e-mail.
+- Consultoria direta (≤ 7 mil, sem outro negócio): o radar ensina passo a passo, vende Consultoria 1–2 meses até R$ 1.200/mês (Black), grava produto + desconto no negócio, gera o link do Mercado Pago pelo próprio CRM (`mp-payment-link`) e acompanha o pagamento (`cobrancas`: pago → ganho + mensagem). Só envia o link com `MP_PRODUCAO=sim` (os links pagos no CRM até hoje foram de usuário de teste do MP).
+- Harness: `node radar.mjs --simular --uma <conv> --mensagem "texto do lead"`.
