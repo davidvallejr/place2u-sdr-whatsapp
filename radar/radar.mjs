@@ -39,6 +39,7 @@ const CFG = {
   webhookBF: env.SHEET_WEBHOOK_BF || '',
   audio: (env.AUDIO_VOZ || 'nao') === 'sim', audioMaxDia: +env.AUDIO_MAX_CONVERSA_DIA || 2,
   modelo: env.MODELO || 'opus', intervaloS: +env.INTERVALO_S || 30, loginExclusivo: (env.LOGIN_EXCLUSIVO || 'sim') !== 'nao',
+  fila40kLote: +env.FILA40K_LOTE || 5, fila40kIntervaloMin: +env.FILA40K_INTERVALO_MIN || 15, fila40kDiasSemContato: +env.FILA40K_DIAS_SEM_CONTATO || 14,
   disparoHora: +env.DISPARO_POR_HORA || 0, disparoDia: +env.DISPARO_MAX_DIA || 20, disparoLote: +env.DISPARO_LOTE || 2, disparoIntervaloMin: +env.DISPARO_INTERVALO_MIN || 5, numeroNome: env.NUMERO_NOME || 'Conexao 2 - sdr',
   riscoEntregaMin: +env.RISCO_ENTREGA_MIN || 10, riscoFrio: +env.RISCO_LIMITE_FRIO || 0.5, riscoTotal: +env.RISCO_LIMITE_TOTAL || 0.8, riscoCooldownMin: +env.RISCO_COOLDOWN_MIN || 60, warmupDias: +env.WARMUP_DIAS || 7,
   boasVindas: (env.BOASVINDAS || 'sim') !== 'nao', bvAtrasoMin: +env.BOASVINDAS_ATRASO_MIN || 3, bvHoraIni: +env.BOASVINDAS_HORA_INI || 7, bvHoraFim: +env.BOASVINDAS_HORA_FIM || 23,
@@ -851,6 +852,77 @@ async function lembretes() {
   }
 }
 
+// ---------- fila 40k+: faturou 40 mil ou mais, não agendou, não fechou, não respondeu ----------
+const FILA40K = path.join(HERE, 'fila-40k.csv');
+async function montarFila40k() {
+  const faixas = ['R$ 40 Mil a R$ 100 Mil', 'R$100 Mil a R$300 Mil', 'R$300 Mil a R$1 Milhão', 'Acima de R$ 1 Milhão'];
+  const cfv = await GET(`custom_field_values?select=entity_id,value&field_id=eq.${CRM.campos.faturamento}&value=in.(${faixas.map(f => '"' + f + '"').join(',')})&limit=5000`);
+  const fat = Object.fromEntries(cfv.map(v => [v.entity_id, v.value]));
+  const ids = Object.keys(fat); const deals = [];
+  for (let i = 0; i < ids.length; i += 80) deals.push(...await GET(`deals?select=id,title,contact_id,organization_id,status,responsible,updated_at,loss_notes,stage_id&id=in.(${ids.slice(i, i + 80).join(',')})&status=neq.won`));
+  const contatoIds = [...new Set(deals.map(d => d.contact_id).filter(Boolean))]; const contatos = {};
+  for (let i = 0; i < contatoIds.length; i += 80) for (const c of await GET(`contacts?select=id,name,phone,organization_id&id=in.(${contatoIds.slice(i, i + 80).join(',')})`)) contatos[c.id] = c;
+  const reunioes = new Set((await GET(`activities?select=contact_id&type=eq.meeting&status=eq.pending&date_time=gte.${new Date().toISOString()}&limit=2000`)).map(a => a.contact_id));
+  const nichoCfv = await GET(`custom_field_values?select=entity_id,value&field_id=eq.${CRM.campos.nicho}&entity_id=in.(${ids.slice(0, 1000).join(',')})&limit=5000`).catch(() => []);
+  const nicho = Object.fromEntries(nichoCfv.map(v => [v.entity_id, v.value]));
+  const vendeCfv = await GET(`custom_field_values?select=entity_id,value&field_id=eq.${CRM.campos.ja_vende}&entity_id=in.(${ids.slice(0, 1000).join(',')})&limit=5000`).catch(() => []);
+  const vende = Object.fromEntries(vendeCfv.map(v => [v.entity_id, v.value]));
+  const corte = new Date(Date.now() - CFG.fila40kDiasSemContato * 864e5).toISOString();
+  const linhas = []; const vistos = new Set();
+  for (const d of deals.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''))) {
+    const c = contatos[d.contact_id]; if (!c || !c.phone) continue;
+    const tel = c.phone.replace(/\D/g, ''); const telFull = tel.startsWith('55') ? tel : '55' + tel; if (telFull.length < 12 || vistos.has(telFull)) continue;
+    if (reunioes.has(d.contact_id)) continue; // já tem reunião marcada
+    const convs = await GET(`whatsapp_conversas?select=id&telefone=in.(${variantesTel(telFull).join(',')})&limit=3`);
+    let respondeu = false;
+    for (const cv of convs) { const m = await GET(`whatsapp_mensagens?select=id&conversa_id=eq.${cv.id}&direcao=eq.entrada&enviada_em=gte.${corte}&limit=1`); if (m.length) { respondeu = true; break; } }
+    if (respondeu) continue; // conseguimos contato recentemente: fica no fluxo normal
+    vistos.add(telFull);
+    linhas.push({ 'ID CRM': d.id, Nome: c.name || d.title, Empresa: d.title, Telefone: telFull, Nicho: nicho[d.id] || '', Faturamento: fat[d.id], 'Já vende em': vende[d.id] || '', Status: d.status, Closer: d.responsible || '', Observação: (d.loss_notes || '').replace(/\s+/g, ' ').slice(0, 300) });
+  }
+  const cols = ['ID CRM', 'Nome', 'Empresa', 'Telefone', 'Nicho', 'Faturamento', 'Já vende em', 'Status', 'Closer', 'Observação'];
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  fs.writeFileSync(FILA40K, cols.join(',') + '\n' + linhas.map(l => cols.map(c => q(l[c])).join(',')).join('\n') + '\n');
+  log({ ev: 'fila40k_montada', total: linhas.length, comFaturamento: ids.length, negocios: deals.length });
+  return linhas.length;
+}
+function lerFila40k() {
+  if (!fs.existsSync(FILA40K)) return [];
+  const [h, ...ls] = fs.readFileSync(FILA40K, 'utf8').split('\n').filter(Boolean);
+  const cols = h.split(',').map(x => x.replace(/^"|"$/g, ''));
+  return ls.map(l => { const vals = []; let cur = '', q = false; for (let i = 0; i < l.length; i++) { const ch = l[i]; if (ch === '"') { if (q && l[i + 1] === '"') { cur += '"'; i++; } else q = !q; } else if (ch === ',' && !q) { vals.push(cur); cur = ''; } else cur += ch; } vals.push(cur); const o = {}; cols.forEach((c, i) => o[c] = (vals[i] || '').trim()); return o; });
+}
+async function abordagem40k(max) {
+  const h = agoraSP().getHours(), dow = agoraSP().getDay();
+  if (!flag('--fila40k-teste') && (dow === 0 || dow === 6 || h < 9 || h >= 18)) return;
+  const numero = await numeroEnvio(); if (!numero) return; let enviados = 0;
+  for (const lead of lerFila40k()) {
+    if (enviados >= max) break;
+    const tel = lead.Telefone; if (!tel || estado.disparos[tel]) continue;
+    try {
+      const lim = podeEnviar('40k-' + tel); if (lim) { log({ ev: 'pulo_' + lim }); break; }
+      const [d] = await GET(`deals?select=contact_id,organization_id&id=eq.${lead['ID CRM']}`).catch(() => []);
+      const ctx = d ? await contextoLead({ nome_contato: lead.Nome, telefone: tel, contact_id: d.contact_id }) : { nome: lead.Nome, telefone: tel };
+      const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx;
+      const cs = escolherCases(`${lead.Nicho} ${lead.Empresa} ${lead['Já vende em']}`, lead.Nicho, /shopee/i.test(lead['Já vende em']) ? 'Shopee' : /amazon/i.test(lead['Já vende em']) ? 'Amazon' : 'Mercado Livre');
+      const existe = await GET(`whatsapp_conversas?select=id,status&telefone=in.(${variantesTel(tel).join(',')})&order=ultima_mensagem_em.desc&limit=1`);
+      const prompt = `## Lead 40k+ sem contato (CRM)\n${JSON.stringify({ nome: lead.Nome, empresa: lead.Empresa, nicho: lead.Nicho, faturamento: lead.Faturamento, ja_vende_em: lead['Já vende em'], status_negocio: lead.Status, ultimo_closer: lead.Closer, observacao: lead.Observação }, null, 1)}\n\n## Dados do CRM\n${JSON.stringify(ctxPrompt, null, 1)}\n\n## Cases disponíveis (use no máximo 1)\n${cs.slice(0, 3).map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}): ${c.conquista}`).join('\n')}\n\n## Horários para oferecer\n${horariosSugeridos().join(' ou ')}\n\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')}. MODO AIDA (${lead.Faturamento ? 'lead que fatura ' + lead.Faturamento + ', ' : ''}${lead.Status === 'manual' ? 'contato que o David pediu para chamar; use só o que souber dele e, se faltar contexto, abra com curiosidade genuína sobre o negócio dele' : 'conversou com a Place2u e sumiu — não respondeu nem marcou'}). Escreva 2 mensagens curtas como ${CFG.remetente}${existe.length ? '' : ' (este número nunca conversou com você: apresente-se em poucas palavras na primeira frase — "aqui é o David, da Place2u")'}, sem citar que ele "sumiu" ou perdeu: (1) ATENÇÃO + INTERESSE: abra com um dado dele que surpreende (faturamento × canal zerado ou travado, o que isso representa por mês) e UMA prova (case/fato real); (2) DESEJO + AÇÃO: a imagem concreta do que muda pra ele em 60 dias e UMA pergunta fácil de responder (sim/não ou uma escolha entre duas coisas) que faça ele falar — a pergunta é obrigatória e vem por último; não ofereça horário ainda. Nada de preço. Use acao "responder". Não preencha agendamento.`;
+      let r; try { r = gerar(prompt); } catch (e) { log({ ev: 'erro_geracao', abordagem40k: tel, erro: String(e) }); continue; }
+      const sim = SIMULAR || flag('--fila40k-teste');
+      log({ ev: 'abordagem40k', nome: lead.Nome, telefone: tel, faturamento: lead.Faturamento, mensagens: r.mensagens, simulado: sim });
+      if (sim) { console.log(`\n=== AIDA 40k+ ${lead.Nome} (${lead.Empresa}, ${lead.Faturamento}, ${tel})\n` + r.mensagens.map(m => '  » ' + m).join('\n')); enviados++; continue; }
+      if (r.acao !== 'responder' || !r.mensagens?.length) continue;
+      let conversaId = existe[0]?.id || null;
+      for (const t of r.mensagens.slice(0, 2)) {
+        let res; try { res = await FN('whatsapp-send', conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: tel, contact_id: d?.contact_id || null, texto: t }); } catch (e) { contaErro(e); throw e; }
+        conversaId = res?.conversa_id || conversaId; if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; await new Promise(x => setTimeout(x, 3000 + Math.random() * 3000));
+      }
+      estado.disparos[tel] = { t: new Date().toISOString(), conversa_id: conversaId, nome: lead.Nome, fila: '40k' }; estado.envios.push({ t: Date.now(), conversa_id: conversaId }); enviados++; salvar();
+      await planilha({ tipo: 'conversa', nome: lead.Nome, telefone: tel, conversa_id: conversaId, acao: 'aida-40k', case: r.case_usado, linhas: r.mensagens.slice(0, 2).map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
+    } catch (e) { log({ ev: 'erro_abordagem40k', telefone: tel, erro: String(e).slice(0, 200) }); if (/→ 4\d\d/.test(String(e))) { estado.disparos[tel] = { t: new Date().toISOString(), nome: lead.Nome, pulado: String(e).slice(0, 120) }; salvar(); } }
+  }
+}
+
 // ---------- gatilho: follow-up de quem não respondeu (só conversas que o radar conduz) ----------
 async function followups() {
   if (estado.risco.nivel) return;
@@ -901,6 +973,7 @@ async function rodada() {
   for (const c of convs) { try { await tratar(c); } catch (e) { log({ ev: 'erro_conversa', conversa: c.id, erro: String(e) }); } }
   await boasVindas();
   await lembretes();
+  if (!nivelRisco && fs.existsSync(FILA40K) && Date.now() - (estado.ultimo_lote_40k || 0) >= CFG.fila40kIntervaloMin * 60_000) { const antes = Object.keys(estado.disparos).length; await abordagem40k(CFG.fila40kLote); if (Object.keys(estado.disparos).length > antes) { estado.ultimo_lote_40k = Date.now(); salvar(); } }
   await followups();
   await reenviarPendentes();
   if (!nivelRisco && !abordagemPausada() && CFG.disparoHora > 0 && CFG.disparoLote > 0 && Date.now() - (estado.ultimo_lote || 0) >= CFG.disparoIntervaloMin * 60_000) { const antes = Object.keys(estado.disparos).length; const sn = await sinaisDeRisco().catch(() => null); await disparar(loteAquecido(CFG.disparoLote, sn)); if (Object.keys(estado.disparos).length > antes) { estado.ultimo_lote = Date.now(); salvar(); } }
@@ -942,6 +1015,8 @@ async function rodada() {
     return;
   }
   if (flag('--lembretes-teste')) { process.argv.push('--simular'); await (async () => { const sn = await sinaisDeRisco().catch(() => null); })(); await lembretes(); return; }
+  if (flag('--fila40k')) { console.log('fila 40k+:', await montarFila40k(), 'leads →', FILA40K); return; }
+  if (flag('--fila40k-teste')) { await abordagem40k(+arg('--fila40k-teste', 2)); return; }
   if (flag('--saude')) { const sn = await sinaisDeRisco(); console.log(JSON.stringify({ risco: estado.risco, abordagemPausada: abordagemPausada(), ...sn }, null, 1)); return; }
   if (flag('--qualificar')) { // node radar.mjs --qualificar <conversa_id> | hoje  → preenche negócio/campos no CRM a partir da conversa, sem enviar nada
     const alvo = arg('--qualificar', '');

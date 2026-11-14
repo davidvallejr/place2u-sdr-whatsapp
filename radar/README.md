@@ -61,3 +61,6 @@ Conhecimento extra: `conhecimento/playbooks.md` (digest dos playbooks do Drive: 
 
 ## Acompanhamento de quem agendou (14/11)
 `lembretes()` por reunião registrada em `estado.reunioes`: **c1** (2h após marcar; fato VERDADEIRO do nicho com fonte, via `claude -p` com WebSearch; se não achar, só rapport), **c2** (dia seguinte; outro fato ou case + "segue de pé?"), **d1** (véspera, 9h+: confirmação com joinha), **h2** (2h antes), **m30** (30 min antes). Só 8–21h, nunca quando o lead falou por último (o fluxo normal responde). Se o número da conversa caiu, vai pelo número ativo. Reagendamento cancela a atividade anterior (CRM + Google) antes de criar a nova. `--repasse` leva todo agendado para "Reunião Confirmada: Pronto para Repasse"; `--lembretes-teste` simula.
+
+## Fila 40k+ (14/11)
+`node radar.mjs --fila40k` monta `fila-40k.csv` do CRM: negócios com "Faturamento mensal?" ≥ R$ 40 mil, não ganhos, sem reunião pendente e sem resposta do lead há `FILA40K_DIAS_SEM_CONTATO` dias. No loop (seg–sex 9–18h, sem risco): `FILA40K_LOTE` leads a cada `FILA40K_INTERVALO_MIN` min, método AIDA (atenção com o dado dele, prova, desejo em 60 dias, pergunta fácil obrigatória no fim; sem horário ainda, sem preço). Linhas manuais: adicionar no CSV (Status=manual). Simular: `--fila40k-teste 2`.
