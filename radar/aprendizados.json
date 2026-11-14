@@ -1,16 +1,16 @@
 {
- "atualizado": "2026-11-14T12:17:18.895Z",
- "conversas": 16,
+ "atualizado": "2026-11-14T13:17:41.647Z",
+ "conversas": 19,
  "cases": {
   "Inovar Utilidades": {
    "usos": 2,
    "respostas": 2,
-   "reunioes": 2
+   "reunioes": 1
   },
   "Nutriage": {
    "usos": 1,
    "respostas": 1,
-   "reunioes": 1
+   "reunioes": 0
   },
   "Photok": {
    "usos": 2,
@@ -40,7 +40,7 @@
   "Thuler": {
    "usos": 2,
    "respostas": 1,
-   "reunioes": 1
+   "reunioes": 0
   },
   "RRM Scaranelo": {
    "usos": 2,
@@ -70,7 +70,7 @@
   "DG da Silva": {
    "usos": 2,
    "respostas": 1,
-   "reunioes": 1
+   "reunioes": 0
   },
   "ND Tintas": {
    "usos": 1,
@@ -80,7 +80,7 @@
   "Parente Foodservice": {
    "usos": 2,
    "respostas": 1,
-   "reunioes": 1
+   "reunioes": 0
   },
   "Ceras Mil": {
    "usos": 1,
@@ -88,9 +88,9 @@
    "reunioes": 0
   },
   "Phtook": {
-   "usos": 1,
-   "respostas": 0,
-   "reunioes": 0
+   "usos": 2,
+   "respostas": 1,
+   "reunioes": 1
   },
   "RRN PET": {
    "usos": 1,
@@ -100,7 +100,7 @@
   "Daedalus": {
    "usos": 2,
    "respostas": 1,
-   "reunioes": 1
+   "reunioes": 0
   },
   "GG MOTO PEÇAS": {
    "usos": 1,
@@ -108,9 +108,9 @@
    "reunioes": 0
   },
   "Brás Estampas": {
-   "usos": 1,
-   "respostas": 0,
-   "reunioes": 0
+   "usos": 2,
+   "respostas": 1,
+   "reunioes": 1
   },
   "Rainha Premium": {
    "usos": 1,
@@ -153,9 +153,9 @@
    "reunioes": 1
   },
   "KYSS CIA": {
-   "usos": 1,
-   "respostas": 0,
-   "reunioes": 0
+   "usos": 2,
+   "respostas": 1,
+   "reunioes": 1
   },
   "Space print": {
    "usos": 2,
@@ -166,30 +166,35 @@
    "usos": 1,
    "respostas": 0,
    "reunioes": 0
+  },
+  "Recanto das Pimentas": {
+   "usos": 1,
+   "respostas": 1,
+   "reunioes": 0
   }
  },
  "classif": {
   "quente": {
-   "usos": 8,
-   "respostas": 7,
-   "reunioes": 5
+   "usos": 10,
+   "respostas": 9,
+   "reunioes": 3
   },
   "morno": {
-   "usos": 9,
-   "respostas": 7,
-   "reunioes": 4
+   "usos": 11,
+   "respostas": 9,
+   "reunioes": 3
   }
  },
  "horas": {
   "15h": {
    "usos": 2,
    "respostas": 2,
-   "reunioes": 2
+   "reunioes": 1
   },
   "16h": {
    "usos": 4,
    "respostas": 3,
-   "reunioes": 2
+   "reunioes": 0
   },
   "17h": {
    "usos": 4,
@@ -197,9 +202,9 @@
    "reunioes": 0
   },
   "09h": {
-   "usos": 2,
-   "respostas": 1,
-   "reunioes": 1
+   "usos": 5,
+   "respostas": 4,
+   "reunioes": 3
   },
   "20h": {
    "usos": 2,
@@ -209,17 +214,17 @@
   "22h": {
    "usos": 5,
    "respostas": 4,
-   "reunioes": 3
+   "reunioes": 2
   },
   "23h": {
    "usos": 4,
    "respostas": 4,
-   "reunioes": 3
+   "reunioes": 2
   },
   "07h": {
    "usos": 2,
    "respostas": 2,
-   "reunioes": 2
+   "reunioes": 0
   },
   "00h": {
    "usos": 2,
@@ -231,12 +236,12 @@
   "obj-necessidade": {
    "usos": 2,
    "respostas": 2,
-   "reunioes": 2
+   "reunioes": 1
   },
   "obj-timing": {
-   "usos": 2,
-   "respostas": 2,
-   "reunioes": 1
+   "usos": 3,
+   "respostas": 3,
+   "reunioes": 0
   },
   "obj-dinheiro": {
    "usos": 1,
@@ -244,8 +249,8 @@
    "reunioes": 0
   },
   "obj-preco": {
-   "usos": 3,
-   "respostas": 3,
+   "usos": 4,
+   "respostas": 4,
    "reunioes": 1
   },
   "obj-decisao": {
