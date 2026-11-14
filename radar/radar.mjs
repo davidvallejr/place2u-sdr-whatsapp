@@ -333,9 +333,10 @@ function gerarComBusca(prompt) { // mesma persona, com WebSearch liberado: só p
 }
 const SCHEMA_NUTRICAO = JSON.stringify({ type: 'object', additionalProperties: false, properties: { mensagens: { type: 'array', items: { type: 'string' }, maxItems: 2 }, fonte: { type: ['string', 'null'], description: 'URL da fonte do fato citado, ou null se a mensagem não cita fato de mercado' }, fato: { type: ['string', 'null'] } }, required: ['mensagens', 'fonte', 'fato'] });
 const semTravessao = t => String(t || '').replace(/\s*[—–]\s*/g, ', ').replace(/(\S)\s+-\s+(\S)/g, '$1, $2').replace(/^[-–—]\s+/gm, '').replace(/,\s*,/g, ',').replace(/\s{2,}/g, ' '); // ponytail: a casa não usa travessão/hífen separador
-function gerar(prompt) {
+function gerar(prompt, opts = {}) {
   if (process.env.MOSTRAR_PROMPT) { console.log(prompt); return { acao: 'aguardar', mensagens: [], classificacao: 'indefinido', motivo: 'MOSTRAR_PROMPT', agendamento: null, objecao: null, case_usado: null }; }
-  const r = spawnSync('claude', ['-p', '--model', CFG.modelo, '--output-format', 'json', '--no-session-persistence', '--tools', '', '--json-schema', SCHEMA, '--system-prompt-file', SYSTEM_FILE, prompt], { encoding: 'utf8', timeout: 240_000, maxBuffer: 20e6, cwd: HERE });
+  const ferramentas = opts.web ? ['--tools', 'WebFetch', 'WebSearch', '--allowedTools', 'WebFetch', 'WebSearch'] : ['--tools', ''];
+  const r = spawnSync('claude', ['-p', '--model', CFG.modelo, '--output-format', 'json', '--no-session-persistence', ...ferramentas, '--json-schema', SCHEMA, '--system-prompt-file', SYSTEM_FILE, prompt], { encoding: 'utf8', timeout: opts.web ? 360_000 : 240_000, maxBuffer: 20e6, cwd: HERE });
   let out; try { out = JSON.parse(r.stdout); } catch { throw new Error('claude -p sem JSON: ' + (r.stderr || r.stdout).slice(0, 300)); }
   if (out.is_error) throw new Error('claude -p: ' + out.result);
   const j = out.structured_output || (typeof out.result === 'string' ? JSON.parse(out.result.replace(/^```json|```$/g, '')) : out.result);
@@ -571,8 +572,10 @@ async function tratar(conv, msgsPre) {
   const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const prompt = montarPrompt(conv, ctxPrompt, msgs);
   const daFila = leadDaFila(conv.telefone);
   if (daFila) await planilha({ tipo: 'resposta', telefone: conv.telefone, id_crm: daFila['ID CRM'], nome: daFila.Nome, empresa: daFila.Empresa, mensagem: (ult.conteudo || estado.transcricoes[ult.id] || '[' + ult.tipo + ']').slice(0, 500), quem: 'lead', status: 'recebido' });
+  const textoConv = msgs.map(m => m.conteudo || '').join(' ') + ' ' + (ctx.campos?.['Link da loja'] || '');
+  const temLoja = /(mercadolivre|mercadolibre|shopee|amazon|magazineluiza|lista\.mercadolivre|shp\.ee|produto\.mercadolivre)\.[a-z./]+/i.test(textoConv) || /https?:\/\/\S+/i.test(textoConv);
   let r;
-  try { r = gerar(prompt); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e) }); return; }
+  try { r = gerar(prompt + (temLoja ? ' VISTORIA PROATIVA: há link de loja/anúncio no contexto. Abra a página (WebFetch) e, se conseguir ler, cite UMA observação concreta e verdadeira do que viu (título, preço, foto, reputação, frete, avaliações) ligada ao problema dele. Se não abrir, não invente: diga que olha com ele na reunião.' : ''), { web: temLoja }); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e) }); return; }
   log({ ev: 'decisao', conversa: conv.id, nome: conv.nome_contato, acao: r.acao, classificacao: r.classificacao, motivo: r.motivo, agendamento: r.agendamento, resumo: r.resumo, objecao: r.objecao, case: r.case_usado, custo: r.custo, ms: r.ms, mensagens: r.mensagens, simulado: SIMULAR });
   if (SIMULAR) { console.log(`\n=== ${conv.nome_contato} (${conv.telefone}) → ${r.acao} [${r.classificacao}] ${r.motivo}\n` + r.mensagens.map(m => '  » ' + m).join('\n') + '\n'); return r; }
   if (r.acao === 'aguardar') { estado.respondidas[conv.id] = ult.id; salvar(); try { await atualizarCRM(conv, ctx, r); } catch (e) { log({ ev: 'erro_crm', conversa: conv.id, erro: String(e).slice(0, 200) }); } return r; }
