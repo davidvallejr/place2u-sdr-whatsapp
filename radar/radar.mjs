@@ -31,7 +31,7 @@ for (const f of ['.env.example', '.env']) {
 const CFG = {
   url: env.CRM_URL || 'https://crm.place2u.com.br',
   email: env.CRM_EMAIL, senha: env.CRM_PASSWORD,
-  remetente: env.REMETENTE || 'David, fundador da Place2u',
+  remetente: env.REMETENTE || 'David, fundador da Place2u', assinatura: env.ASSINATURA || 'David do Valle via WhatsApp',
   alerta: (env.ALERTA_TELEFONE || '').replace(/\D/g, ''),
   esperaS: +env.ESPERA_S || 120, humanoMin: +env.HUMANO_MIN || 10,
   hIni: +env.HORA_INICIO || 8, hFim: +env.HORA_FIM || 21,
@@ -504,13 +504,13 @@ async function agendarNoCRM(conv, ctx, ag, resumo) {
   const antiga = estado.reunioes[conv.id];
   if (antiga?.atividade) { // reagendamento: cancela a reunião anterior no CRM e no Google antes de criar a nova
     try { if (antiga.google && antiga.closerEmail) await FN('google-calendar-sync', { action: 'delete', responsibleEmail: antiga.closerEmail, externalEventId: antiga.google }); } catch (e) { log({ ev: 'erro_google', erro: String(e).slice(0, 120) }); }
-    try { await PATCH(`activities?id=eq.${antiga.atividade}`, { status: 'cancelled', notes: `Reagendada pelo radar para ${ag.texto}.` }); } catch (e) { log({ ev: 'erro_cancelar_atividade', erro: String(e).slice(0, 120) }); }
+    try { await PATCH(`activities?id=eq.${antiga.atividade}`, { status: 'cancelled', notes: `Reagendada por ${CFG.assinatura} para ${ag.texto}.` }); } catch (e) { log({ ev: 'erro_cancelar_atividade', erro: String(e).slice(0, 120) }); }
     log({ ev: 'reagendado', conversa: conv.id, de: antiga.quando, para: quando.toISOString() });
   }
   const [closer] = await closersDisponiveis(quando);
   const nome = ctx.nome || conv.nome_contato || conv.telefone;
   const title = `Reunião Place2u & ${nome}`;
-  const notes = `Agendado pelo Radar SDR via WhatsApp (${conv.telefone}).\n\n${resumo || ''}\n\nCombinado com o lead: ${ag.texto}.`;
+  const notes = `Agendado por ${CFG.assinatura} (${conv.telefone}).\n\n${resumo || ''}\n\nCombinado com o lead: ${ag.texto}.`;
   let googleEventId = null;
   try {
     const g = await FN('google-calendar-sync', { action: 'create', responsibleEmail: closer.email, activity: { title, type: 'meeting', dateTime: quando.toISOString(), notes, attendeeEmail: ctx.email || null } });
@@ -535,7 +535,7 @@ function alertaAgendamento(conv, ctx, r, closerInfo) {
   const perfil = { quente: 'quente', morno: 'morno', frio: 'frio', desqualificado: 'sem fit' }[r.classificacao] || r.classificacao;
   let resumo = (r.resumo || '').trim();
   if (resumo.length > 900) { const c = resumo.slice(0, 900); resumo = c.slice(0, Math.max(c.lastIndexOf('. '), 600) + 1); }
-  return `🗓️ Reunião marcada pelo radar\n\n*${nome}*${empresa} · ${fmtFone(conv.telefone)}\nQuando: ${r.agendamento.texto}\nCloser: ${closerInfo}\nPerfil: ${perfil}\n\n${resumo}\n\n${CFG.url}/inbox`;
+  return `🗓️ Reunião marcada — ${CFG.assinatura}\n\n*${nome}*${empresa} · ${fmtFone(conv.telefone)}\nQuando: ${r.agendamento.texto}\nCloser: ${closerInfo}\nPerfil: ${perfil}\n\n${resumo}\n\n${CFG.url}/inbox`;
 }
 
 // ---------- uma conversa ----------
@@ -575,7 +575,7 @@ async function tratar(conv, msgsPre) {
   }
   estado.respondidas[conv.id] = ult.id; salvar();
   try { await atualizarCRM(conv, ctx, r); } catch (e) { log({ ev: 'erro_crm', conversa: conv.id, erro: String(e).slice(0, 200) }); }
-  if (r.acao === 'humano') { await alertar(`🙋 Radar pede humano — ${conv.nome_contato} (${conv.telefone}): ${r.motivo}`); if (daFila) await planilha({ tipo: 'humano', telefone: conv.telefone, id_crm: daFila['ID CRM'], mensagem: r.motivo, quem: 'Radar', status: 'humano' }); }
+  if (r.acao === 'humano') { await alertar(`🙋 ${CFG.assinatura} pede humano — ${conv.nome_contato} (${conv.telefone}): ${r.motivo}`); if (daFila) await planilha({ tipo: 'humano', telefone: conv.telefone, id_crm: daFila['ID CRM'], mensagem: r.motivo, quem: CFG.assinatura, status: 'humano' }); }
   { const novas = msgs.filter(m => m.direcao === 'entrada' && new Date(m.enviada_em) > new Date(estado.conv_sync?.[conv.id] || 0));
     const linhas = novas.map(m => ({ quando: m.enviada_em, quem: 'lead', texto: m.conteudo || estado.transcricoes[m.id] || '[' + m.tipo + ']' }));
     if (r.acao === 'responder') for (const t of r.mensagens || []) linhas.push({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t });
@@ -594,7 +594,7 @@ async function tratar(conv, msgsPre) {
     catch (e) { log({ ev: 'erro_agendar_crm', conversa: conv.id, erro: String(e) }); info = '⚠️ não consegui criar a atividade no CRM: ' + String(e).slice(0, 120); }
     fs.appendFileSync(path.join(HERE, 'agendamentos.md'), `- ${new Date().toISOString().slice(0, 16)} · ${conv.nome_contato} (${conv.telefone}) · ${r.agendamento.texto} (${r.agendamento.data} ${r.agendamento.hora})${info} · ${r.classificacao}\n`);
     await alertar(alertaAgendamento(conv, ctx, r, info));
-    if (daFila) await planilha({ tipo: 'reuniao', telefone: conv.telefone, id_crm: daFila['ID CRM'], mensagem: r.agendamento.texto + ' · ' + info, obs: 'reunião ' + r.agendamento.data + ' ' + r.agendamento.hora, quem: 'Radar', status: 'reunião' });
+    if (daFila) await planilha({ tipo: 'reuniao', telefone: conv.telefone, id_crm: daFila['ID CRM'], mensagem: r.agendamento.texto + ' · ' + info, obs: 'reunião ' + r.agendamento.data + ' ' + r.agendamento.hora, quem: CFG.assinatura, status: 'reunião' });
   }
   return r;
 }
@@ -741,7 +741,7 @@ async function gerirRisco() {
   if (nivel && nivel !== r.nivel) { // entrou ou agravou
     if (!(r.nivel === 'total' && nivel === 'frio')) { r.nivel = nivel; r.motivo = motivo; r.desde = Date.now(); r.limpo_desde = 0; salvar();
       log({ ev: 'risco_pausa', nivel, motivo, sinais: sn }); fs.appendFileSync(path.join(HERE, 'risco.md'), `- ${agoraSP().toLocaleString('pt-BR')} · PAUSA ${nivel.toUpperCase()} · ${motivo}\n`);
-      await alertar(`⛔ Radar em pausa (${nivel === 'total' ? 'TODOS os envios' : 'só abordagem fria'}) — ${motivo}. Sinais: entrega ${Math.round((1 - sn.taxaNaoEntrega) * 100)}% em ${sn.amostra} msgs, número ${sn.estadoNumero}. Retomo sozinho se normalizar por ${CFG.riscoCooldownMin} min (máx. 2x/dia); senão, rm ${path.join(HERE, 'PAUSADO-RISCO')}.`);
+      await alertar(`⛔ ${CFG.assinatura} em pausa (${nivel === 'total' ? 'TODOS os envios' : 'só abordagem fria'}) — ${motivo}. Sinais: entrega ${Math.round((1 - sn.taxaNaoEntrega) * 100)}% em ${sn.amostra} msgs, número ${sn.estadoNumero}. Retomo sozinho se normalizar por ${CFG.riscoCooldownMin} min (máx. 2x/dia); senão, rm ${path.join(HERE, 'PAUSADO-RISCO')}.`);
       fs.writeFileSync(path.join(HERE, 'PAUSADO-RISCO'), `${nivel} · ${motivo} · ${new Date().toISOString()}`); }
   } else if (!nivel && r.nivel) { // sinais limpos: cooldown e retomada limitada
     if (!r.limpo_desde) { r.limpo_desde = Date.now(); salvar(); }
@@ -749,7 +749,7 @@ async function gerirRisco() {
     if (Date.now() - r.limpo_desde >= CFG.riscoCooldownMin * 60_000 && retomadas < 2) {
       r.retomadas[hoje] = retomadas + 1; log({ ev: 'risco_retomada', de: r.nivel, retomadas: r.retomadas[hoje] }); fs.appendFileSync(path.join(HERE, 'risco.md'), `- ${agoraSP().toLocaleString('pt-BR')} · RETOMADA automática (${r.retomadas[hoje]}ª do dia)\n`);
       r.nivel = null; r.motivo = ''; r.limpo_desde = 0; salvar(); fs.rmSync(path.join(HERE, 'PAUSADO-RISCO'), { force: true });
-      await alertar(`✅ Radar retomado: número aberto e entregas normais por ${CFG.riscoCooldownMin} min.`);
+      await alertar(`✅ ${CFG.assinatura} retomado: número aberto e entregas normais por ${CFG.riscoCooldownMin} min.`);
     }
   } else if (nivel && r.nivel) { r.limpo_desde = 0; }
   if (!r.nivel && fs.existsSync(path.join(HERE, 'PAUSADO-RISCO'))) { r.nivel = 'total'; r.motivo = 'pausa manual (arquivo PAUSADO-RISCO)'; } // ponytail: criar o arquivo à mão também pausa
