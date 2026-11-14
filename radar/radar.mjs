@@ -146,7 +146,7 @@ const OPC = {
 // ---------- conhecimento ----------
 const CONH = path.join(HERE, 'conhecimento');
 const persona = fs.readFileSync(path.join(HERE, 'persona.md'), 'utf8').replace('{{REMETENTE}}', CFG.remetente);
-const baseConhecimento = ['pilares-de-prova.md', 'metodo-ponte.md', 'mapa-de-dores-e-desejos.md', 'banco-de-objecoes.md', 'historia-e-socios.md', 'metodologia.md', 'mensagens-prontas.md', 'playbooks.md', 'voz-david.md']
+const baseConhecimento = ['pilares-de-prova.md', 'metodo-ponte.md', 'mapa-de-dores-e-desejos.md', 'banco-de-objecoes.md', 'historia-e-socios.md', 'metodologia.md', 'mensagens-prontas.md', 'playbooks.md', 'voz-david.md', 'onboarding.md']
   .filter(f => fs.existsSync(path.join(CONH, f))).map(f => `\n\n<referencia arquivo="${f}">\n${fs.readFileSync(path.join(CONH, f), 'utf8')}\n</referencia>`).join('');
 const SYSTEM_FILE = path.join(HERE, '.system-prompt.md');
 fs.writeFileSync(SYSTEM_FILE, persona + '\n\n# Base de conhecimento Place2u (fonte da verdade — não invente fora dela)' + baseConhecimento);
@@ -516,7 +516,7 @@ function avisoVenda(convId) {
 }
 function blocoDireta(ctx, convId) {
   const v = estado.vendas?.[convId];
-  if (v?.status === 'paid') return `\n\n## CLIENTE DA CONSULTORIA (já pagou: ${v.produto}, ${v.meses} mês(es))\nEle é cliente agora. NÃO venda, NÃO ofereça reunião com especialista, NÃO preencha agendamento nem venda. Conduza o início: peça o link da conta/loja e o produto que mais vende, dê o primeiro direcionamento concreto e combine a 1ª chamada semanal (diga que o David confirma o horário). Tom de quem já está trabalhando junto.`;
+  if (v?.status === 'paid') return `\n\n## CLIENTE DA CONSULTORIA (já pagou: ${v.produto}, ${v.meses} mês(es))\nEle é cliente agora. NÃO venda, NÃO ofereça reunião com especialista, NÃO preencha agendamento nem venda. Onboarding (explique só se ele perguntar ou se ainda não foi dito): ${quandoCSChama()} o Sucesso do Cliente chama ele no WhatsApp, cria o grupo com o time, manda o formulário da loja e marca o kickoff; depois sessões práticas semanais e o pulso semanal com o próximo passo (veja onboarding.md na base). Enquanto isso, peça o link da conta/loja e o produto que mais vende e dê um primeiro direcionamento concreto. Tom de quem já está trabalhando junto.`;
   return modoConsultoria(ctx) ? `\n\n## MODO CONSULTORIA DIRETA (lead fatura até R$ 7 mil e não tem outro negócio conosco)\nAqui você NÃO leva pra reunião: você mesmo ensina e vende. Ensine passo a passo, um passo por mensagem (o que fazer hoje no anúncio, foto, título, preço, frete, reputação), com o jeito de quem já fez isso centenas de vezes; instigue ("faz isso hoje e me conta o que mudou"), mostre case de vendedor pequeno que começou do zero, e só quando perceber que faz sentido pra ele (ele aplicou algo, perguntou "como", ou disse que quer acelerar) ofereça a Consultoria: o especialista do lado dele por 1 ou 2 meses, chamada semanal + plano + revisão do que ele fez, pra ele operar sozinho depois. EXCEÇÃO À REGRA DE PREÇO: neste modo você PODE dizer o valor: condição de Black Friday até ${CFG.consultoriaBfMes.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })} por mês (1 ou 2 meses), Pix ou cartão em até 12x; comece pelo teto e só desça se ele travar, nunca abaixo de ${Math.round(CFG.consultoriaBfMes * 0.75)}. Quando ele disser que fecha (meses + forma) e o valor mensal JÁ tiver sido dito por você nesta conversa, preencha "venda" e responda que o link de pagamento chega em instantes; não preencha agendamento. Se ele disser que fecha mas o valor ainda não apareceu na conversa, NÃO prometa link: diga o valor agora (meses × valor, forma) e peça o ok dele em uma frase. Nunca escreva que vai mandar o link sem preencher "venda". Se ele preferir falar com alguém antes, aí sim ofereça a reunião normal.${avisoVenda(convId)}` : ''; }
 function modoConsultoria(ctx) {
   if (!CFG.consultoriaDireta) return false;
@@ -557,7 +557,7 @@ async function venderConsultoria(conv, ctx, r) { // devolve o texto do link para
 const textoLink = v => `\n\nAqui tá o teu link: ${v.link}\n${v.produto} por ${v.meses} ${v.meses > 1 ? 'meses' : 'mês'}, ${v.valor_mes.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })} por mês${v.forma === 'Pix' ? ' no Pix' : ', no cartão em até 12x'}. Vale 7 dias.`;
 async function pedidosManuais() { // pedidos do David (pedidos/vender-<conversa>.json): gera a venda pelo serviço, com o mesmo código e o mesmo estado
   if (MODO_MANUAL || SIMULAR) return; const dir = path.join(HERE, 'pedidos'); if (!fs.existsSync(dir)) return;
-  for (const f of fs.readdirSync(dir).filter(x => /^vender-.*\.json$/.test(x))) {
+  for (const f of fs.readdirSync(dir).filter(x => /^vender-/.test(x) && x.endsWith('.json') && !x.includes('.feito'))) {
     const arq = path.join(dir, f); let p; try { p = JSON.parse(fs.readFileSync(arq, 'utf8')); } catch { continue; }
     const fim = (res) => { fs.writeFileSync(arq.replace(/\.json$/, '.feito.json'), JSON.stringify({ ...p, ...res, t: new Date().toISOString() }, null, 1)); fs.unlinkSync(arq); log({ ev: 'pedido_venda', conversa: p.conversa, ...res }); };
     try {
@@ -573,13 +573,18 @@ async function pedidosManuais() { // pedidos do David (pedidos/vender-<conversa>
     } catch (e) { if (e.ritmo) continue; fim({ erro: String(e).slice(0, 300) }); }
   }
 }
+function quandoCSChama() { const d = agoraSP(); const dow = d.getDay(), h = d.getHours(); return (dow >= 1 && dow <= 4 && h < 18) ? 'amanhã' : 'segunda-feira'; }
+function msgBoasVindasPago(conv, v) {
+  const primeiro = (conv.nome_contato || '').split(' ')[0] || 'cara';
+  return `Pagamento confirmado, ${primeiro}. Bem-vinda à Place2u. Como funciona daqui pra frente: ${quandoCSChama()} uma pessoa do nosso Sucesso do Cliente te chama aqui no WhatsApp, te coloca num grupo com o time, te manda um formulário rápido sobre tua loja e marca o kickoff (a conversa de alinhamento, onde a gente define o plano ${v.meses > 1 ? 'dos ' + v.meses + ' meses' : 'do mês'} e o ritmo). Depois disso vêm as sessões práticas, uma por semana, cada uma destravando um processo da tua conta na prática, e toda semana tu recebe o pulso: o que avançou e o próximo passo. Pra ganhar tempo, já me manda o link da tua loja (ou da conta) e o produto que mais vende.`;
+}
 async function cobrancas() { // acompanha os links gerados: pago → negócio ganho + aviso ao lead; expirado/cancelado → libera nova venda
   if (MODO_MANUAL || SIMULAR) return;
   for (const [cid, v] of Object.entries(estado.vendas || {})) {
     if (v.avisar) { // pagamento já registrado, aviso ao lead ainda não saiu (ritmo): tenta de novo
       const [conv] = await GET(`whatsapp_conversas?select=id,telefone,numero_id,contact_id,nome_contato&id=eq.${cid}`).catch(() => []);
       if (!conv) { v.avisar = false; salvar(); continue; }
-      try { await enviar(conv, [`Pagamento confirmado, ${(conv.nome_contato || '').split(' ')[0] || 'cara'}. Bem-vindo. Passo 1 ainda hoje: me manda o link da tua conta (ou da loja) e o produto que mais vende, que eu já monto o teu plano das próximas semanas e te passo a agenda da primeira chamada.`], 'proativo'); v.avisar = false; salvar(); } catch (e) { if (!e.ritmo) log({ ev: 'erro_venda_msg', erro: String(e).slice(0, 150) }); }
+      try { await enviar(conv, [msgBoasVindasPago(conv, v)], 'proativo'); v.avisar = false; salvar(); } catch (e) { if (!e.ritmo) log({ ev: 'erro_venda_msg', erro: String(e).slice(0, 150) }); }
       continue;
     }
     if (v.status !== 'pending') continue;

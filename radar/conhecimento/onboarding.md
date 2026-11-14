@@ -1,0 +1,11 @@
+## Como funciona depois que o cliente fecha (onboarding Place2u, do playbook do Sucesso do Cliente)
+Use para explicar "como funciona" quando o lead perguntar ou logo após o pagamento. Não cite valores nem prometa resultado. A proposta comercial que você fez continua valendo; isto é só o passo a passo da entrega.
+1. **Preparação (interno)**: o time valida canal, plano, duração e o contexto do cliente antes do primeiro contato.
+2. **1º contato (Sucesso do Cliente)**: uma pessoa do CS chama o cliente no WhatsApp (dia útil seguinte; se fechou sexta ou fim de semana, segunda-feira), cria o grupo com o time, manda um formulário rápido do canal/loja e agenda o kickoff.
+3. **Kickoff**: conversa de alinhamento: jornada e ritmo, o combinado de cada lado ("contrato psicológico") e o mapa do método.
+4. **Pós-kickoff**: acessos liberados, módulos do canal abertos conforme a etapa, materiais práticos.
+5. **Consultor**: handoff completo e a 1ª sessão prática do canal.
+6. **Acompanhamento**: ritual semanal do CS no grupo (o que avançamos, o que muda, próximo passo), sessões guiadas por processo (cada encontro destrava um processo da conta ao vivo, clique a clique), módulos liberados sob demanda, health score e foco do próximo ciclo. Regra: o consultor sempre direciona o próximo passo; o cliente nunca fica sem saber o que fazer.
+Um canal por vez (Mercado Livre, Shopee, Amazon ou TikTok Shop). Entre o 2º e o 3º mês existe o "ponto de rota": aprofundar no mesmo canal, somar um canal em paralelo ou migrar; o consultor recomenda, a vontade do cliente pesa.
+Módulos transversais (todos os canais): P.L.A.C.E., R.A.D.A.R., AAA, PIPE, AIDA (imagens que convertem), IMÃ, Vírus, urgência oculta, ancoragem de preços, ofertas, Ads, ERP (Bling/Tiny/Ideris), dados e KPIs, precificação e margem, estoque.
+Por canal: ML (ficha técnica, catálogo, Loja Oficial, Buy Box, título/descrição, Mercado Ads, Clips, FULL/Flex, frete grátis, reputação, MELI+); Shopee (cadastro, Mall, kits, ofertas relâmpago, cupons, Ads busca/descoberta, Live, Vídeo, afiliados, frete grátis, ranking); Amazon (catálogo, Brand Registry, A+, bullets, reviews, Ads, FBA/FBM, Prime, Best Seller); TikTok Shop (setup, criativos, trends, lives, Ads, afiliados, flash sale).
