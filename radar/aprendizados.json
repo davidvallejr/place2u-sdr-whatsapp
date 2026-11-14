@@ -1,6 +1,6 @@
 {
- "atualizado": "2026-11-14T03:49:30.642Z",
- "conversas": 15,
+ "atualizado": "2026-11-14T10:51:28.934Z",
+ "conversas": 16,
  "cases": {
   "Inovar Utilidades": {
    "usos": 2,
@@ -78,9 +78,9 @@
    "reunioes": 0
   },
   "Parente Foodservice": {
-   "usos": 1,
-   "respostas": 0,
-   "reunioes": 0
+   "usos": 2,
+   "respostas": 1,
+   "reunioes": 1
   },
   "Ceras Mil": {
    "usos": 1,
@@ -170,9 +170,9 @@
  },
  "classif": {
   "quente": {
-   "usos": 7,
-   "respostas": 6,
-   "reunioes": 4
+   "usos": 8,
+   "respostas": 7,
+   "reunioes": 5
   },
   "morno": {
    "usos": 9,
@@ -210,6 +210,11 @@
    "usos": 4,
    "respostas": 4,
    "reunioes": 3
+  },
+  "07h": {
+   "usos": 2,
+   "respostas": 2,
+   "reunioes": 2
   },
   "00h": {
    "usos": 2,

@@ -682,7 +682,7 @@ async function numeroEnvio() {
 }
 async function disparar(max) {
   const h = agoraSP().getHours(), dow = agoraSP().getDay();
-  if (!TESTE && !flag('--disparar') && (dow === 0 || dow === 6 || h < 9 || h >= 18)) return;
+  if (!TESTE && !flag('--disparar') && (dow === 0 || h < 9 || h >= 18)) return; // seg–sáb 9–18h
   const hoje = agoraSP().toISOString().slice(0, 10);
   const feitosHoje = Object.values(estado.disparos).filter(d => d.t.slice(0, 10) === hoje).length;
   const feitosHora = Object.values(estado.disparos).filter(d => Date.now() - new Date(d.t) < 3600_000).length;
@@ -901,7 +901,7 @@ function lerFila40k() {
 }
 async function abordagem40k(max) {
   const h = agoraSP().getHours(), dow = agoraSP().getDay();
-  if (!flag('--fila40k-teste') && (dow === 0 || dow === 6 || h < 9 || h >= 18)) return;
+  if (!flag('--fila40k-teste') && (dow === 0 || h < 9 || h >= 18)) return; // seg–sáb 9–18h
   const numero = await numeroEnvio(); if (!numero) return; let enviados = 0;
   for (const lead of lerFila40k()) {
     if (enviados >= max) break;
@@ -934,7 +934,7 @@ async function abordagem40k(max) {
 async function followups() {
   if (estado.risco.nivel) return;
   const h = agoraSP().getHours(), dow = agoraSP().getDay();
-  if (dow === 0 || dow === 6 || h < 9 || h >= 20) return; // follow-up só em horário razoável
+  if (dow === 0 || h < 9 || h >= 20) return; // follow-up seg–sáb em horário razoável
   if (Date.now() - (estado.ultimo_followup || 0) < CFG.tickMin * 60_000) return; // varredura a cada N min
   const corteHumano = new Date(Date.now() - CFG.followupHumanoH * 3600_000).toISOString();
   const convs = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem_em,aguardando_resposta_desde&status=eq.aberta&aguardando_resposta_desde=is.null&ultima_mensagem_em=lte.${corteHumano}&ultima_mensagem_em=gte.${new Date(Date.now() - 3 * 864e5).toISOString()}&order=ultima_mensagem_em.desc&limit=100`);
