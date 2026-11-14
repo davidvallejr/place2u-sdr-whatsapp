@@ -144,7 +144,7 @@ const OPC = {
 // ---------- conhecimento ----------
 const CONH = path.join(HERE, 'conhecimento');
 const persona = fs.readFileSync(path.join(HERE, 'persona.md'), 'utf8').replace('{{REMETENTE}}', CFG.remetente);
-const baseConhecimento = ['pilares-de-prova.md', 'metodo-ponte.md', 'mapa-de-dores-e-desejos.md', 'banco-de-objecoes.md', 'historia-e-socios.md', 'metodologia.md', 'mensagens-prontas.md', 'playbooks.md']
+const baseConhecimento = ['pilares-de-prova.md', 'metodo-ponte.md', 'mapa-de-dores-e-desejos.md', 'banco-de-objecoes.md', 'historia-e-socios.md', 'metodologia.md', 'mensagens-prontas.md', 'playbooks.md', 'voz-david.md']
   .filter(f => fs.existsSync(path.join(CONH, f))).map(f => `\n\n<referencia arquivo="${f}">\n${fs.readFileSync(path.join(CONH, f), 'utf8')}\n</referencia>`).join('');
 const SYSTEM_FILE = path.join(HERE, '.system-prompt.md');
 fs.writeFileSync(SYSTEM_FILE, persona + '\n\n# Base de conhecimento Place2u (fonte da verdade — não invente fora dela)' + baseConhecimento);
@@ -426,16 +426,17 @@ async function enviarAudio(conv, texto) {
 
 // ---------- ritmo humano: orçamento global de envio ----------
 const reduzido = () => estado.risco?.reduzido_ate && Date.now() < estado.risco.reduzido_ate; // após queda: metade do ritmo por 24h
-function podeEnviarAgora() {
+function podeEnviarAgora(tipo = 'proativo') { // resposta a lead: teto próprio e intervalo menor; proativo (boas-vindas, abordagem, lembrete, follow-up, mídia): teto do número
   if (MODO_MANUAL && !process.argv.includes('--uma')) return true;
-  const h = Date.now() - 3600_000, naHora = estado.envios.filter(e => e.t > h).length;
-  const teto = reduzido() ? Math.floor(CFG.maxHoraNumero / 2) : CFG.maxHoraNumero;
-  if (naHora >= teto) return false;
+  const h = Date.now() - 3600_000, ultHora = estado.envios.filter(e => e.t > h);
+  const fator = reduzido() ? 0.5 : 1;
+  if (tipo === 'resposta') { if (ultHora.filter(e => e.tipo === 'resposta').length >= Math.floor(CFG.maxHoraNumero * 1.5 * fator)) return false; return Date.now() >= (estado.proximo_envio_em || 0) - CFG.gapMinS * 500; }
+  if (ultHora.length >= Math.floor(CFG.maxHoraNumero * fator)) return false;
   return Date.now() >= (estado.proximo_envio_em || 0);
 }
-function marcarEnvio(conversaId) {
+function marcarEnvio(conversaId, tipo = 'proativo') {
   const gap = (CFG.gapMinS + Math.random() * (CFG.gapMaxS - CFG.gapMinS)) * (reduzido() ? 2 : 1);
-  estado.proximo_envio_em = Date.now() + gap * 1000; estado.envios.push({ t: Date.now(), conversa_id: conversaId }); salvar();
+  estado.proximo_envio_em = Date.now() + gap * 1000; estado.envios.push({ t: Date.now(), conversa_id: conversaId, tipo }); salvar();
 }
 function esperaHumana(ult) { // segundos que uma pessoa levaria para ler e pensar antes de responder
   const base = ult.tipo === 'audio' || (ult.conteudo || '').length > 200 ? [CFG.esperaMinS * 2, CFG.esperaMaxS] : [CFG.esperaMinS, CFG.esperaMinS * 2];
@@ -444,11 +445,11 @@ function esperaHumana(ult) { // segundos que uma pessoa levaria para ler e pensa
 }
 
 // ---------- enviar ----------
-async function enviar(conv, textos) {
-  if (!podeEnviarAgora()) { const e = new Error('ritmo: aguardando a vez'); e.ritmo = true; throw e; }
+async function enviar(conv, textos, tipo = 'resposta') {
+  if (!podeEnviarAgora(tipo)) { const e = new Error('ritmo: aguardando a vez'); e.ritmo = true; throw e; }
   if (conv.viaOutro) { // número da conversa fora do ar → vai pelo número ativo, como nova conversa no mesmo telefone
     const n = await numeroEnvio(); if (!n || n.id === conv.numero_id) { const e = new Error('número fora do ar'); e.ritmo = true; throw e; }
-    for (const t of textos.slice(0, 1)) { let res; try { res = await FN('whatsapp-send', { numero_id: n.id, telefone: conv.telefone, contact_id: conv.contact_id || null, texto: t }); } catch (e) { contaErro(e); throw e; } if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || conv.id); }
+    for (const t of textos.slice(0, 1)) { let res; try { res = await FN('whatsapp-send', { numero_id: n.id, telefone: conv.telefone, contact_id: conv.contact_id || null, texto: t }); } catch (e) { contaErro(e); throw e; } if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || conv.id, tipo); }
     log({ ev: 'resposta_via_outro_numero', conversa: conv.id, numero: n.nome }); return;
   }
   let n = 0;
@@ -456,7 +457,7 @@ async function enviar(conv, textos) {
     if (n++ > 0) await new Promise(r => setTimeout(r, 60_000 + Math.random() * 30_000)); // 2ª mensagem (só confirmação) após 60–90 s
     let res; try { res = await FN('whatsapp-send', { conversa_id: conv.id, texto: t }); } catch (e) { if (!conv.numero_id || numerosEstado[conv.numero_id] === 'open') contaErro(e); throw e; }
     if (res?.wa_id) estado.meus_wa[res.wa_id] = 1;
-    marcarEnvio(conv.id);
+    marcarEnvio(conv.id, tipo);
   }
 }
 async function enviarMidia(conversaId, arquivo, legenda = '') {
@@ -609,21 +610,21 @@ function alertaAgendamento(conv, ctx, r, closerInfo) {
 // ---------- uma conversa ----------
 async function tratar(conv, msgsPre) {
   const idade = (Date.now() - new Date(conv.aguardando_resposta_desde)) / 1000;
-  if (!TESTE && idade < CFG.esperaMinS) return; // lead ainda pode estar digitando
+  if (!TESTE && idade < CFG.esperaMinS) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', '!TESTE && idade < CFG.esperaMinS'.slice(0,80)); return; } // lead ainda pode estar digitando
   const msgs = msgsPre || (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=60`)).reverse();
   const ult = msgs[msgs.length - 1];
-  if (!ult || ult.direcao !== 'entrada') return;
+  if (!ult || ult.direcao !== 'entrada') { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', "!ult || ult.direcao !== 'entrada'".slice(0,80)); return; }
   conv.viaOutro = !!(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open'); // número da conversa caiu: responde pelo ativo
-  if (estado.respondidas[conv.id] === ult.id) return; // esta mensagem do lead já foi tratada (responder OU aguardar)
-  if (!TESTE && (Date.now() - new Date(ult.enviada_em)) / 1000 < esperaHumana(ult)) return; // tempo de uma pessoa ler e pensar
-  if (!TESTE && !podeEnviarAgora()) return; // orçamento de envio: espera a vez antes de gastar geração
-  if (estado.retentar?.[conv.id] && Date.now() - estado.retentar[conv.id] < 10 * 60_000) return; // envio falhou há pouco: espera antes de tentar de novo
+  if (estado.respondidas[conv.id] === ult.id) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', 'estado.respondidas[conv.id] === ult.id'.slice(0,80)); return; } // esta mensagem do lead já foi tratada (responder OU aguardar)
+  if (!TESTE && (Date.now() - new Date(ult.enviada_em)) / 1000 < esperaHumana(ult)) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', '!TESTE && (Date.now() - new Date(ult.enviada_em)) / 1000 < esperaHumana(ult)'.slice(0,80)); return; } // tempo de uma pessoa ler e pensar
+  if (!TESTE && !podeEnviarAgora('resposta')) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu: ritmo'); return; } // orçamento de respostas: espera a vez antes de gastar geração
+  if (estado.retentar?.[conv.id] && Date.now() - estado.retentar[conv.id] < 10 * 60_000) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', 'estado.retentar?.[conv.id] && Date.now() - estado.retentar[conv.id] < 10 * 60_000'.slice(0,80)); return; } // envio falhou há pouco: espera antes de tentar de novo
   // humano ativo nos últimos N minutos → não entra
   const humanoRecente = msgs.some(m => m.direcao === 'saida' && !ehMinha(m) && Date.now() - new Date(m.enviada_em) < CFG.humanoMin * 60_000);
   if (humanoRecente && !TESTE) { log({ ev: 'pulo_humano_ativo', conversa: conv.id, nome: conv.nome_contato }); return; }
   if (ROBO.test(ult.conteudo || '')) { estado.respondidas[conv.id] = ult.id; salvar(); log({ ev: 'pulo_robo', conversa: conv.id, nome: conv.nome_contato }); return; }
   const h = agoraSP().getHours();
-  if (!TESTE && (h < CFG.hIni || h >= CFG.hFim)) return; // fora da janela: só observa, trata depois
+  if (!TESTE && (h < CFG.hIni || h >= CFG.hFim)) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', '!TESTE && (h < CFG.hIni || h >= CFG.hFim)'.slice(0,80)); return; } // fora da janela: só observa, trata depois
   const lim = podeEnviar(conv.id); if (lim) { log({ ev: 'pulo_' + lim, conversa: conv.id }); return; }
 
   if (!TESTE) await transcrever(msgs);
@@ -957,9 +958,9 @@ async function lembretes() {
       const txts = (g.mensagens || []).map(x => x.trim()).filter(Boolean).slice(0, 2); if (!txts.length) continue;
       log({ ev: 'lembrete', etapa, conversa: cid, nome: r.nome, quando: r.quando, fonte: g.fonte || null, fato: g.fato || null, mensagens: txts, simulado: SIMULAR });
       if (SIMULAR) { console.log(`\n=== LEMBRETE ${etapa} ${r.nome} (reunião ${qstr})\n` + txts.map(m => '  » ' + m).join('\n') + (g.fonte ? '\n  fonte: ' + g.fonte : '')); continue; }
-      if (!podeEnviarAgora()) continue; // espera a vez
+      if (!podeEnviarAgora('proativo')) continue; // espera a vez
       if (numeroFechado) { const n = await numeroEnvio(); for (const t of txts.slice(0, 1)) { const res = await FN('whatsapp-send', { numero_id: n.id, telefone: conv.telefone, contact_id: conv.contact_id || null, texto: t }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(cid); } log({ ev: 'lembrete_via_outro_numero', conversa: cid, numero: n.nome }); }
-      else await enviar(conv, txts);
+      else await enviar(conv, txts, 'proativo');
       r.enviados[etapa] = new Date().toISOString(); salvar();
       await planilha({ tipo: 'conversa', nome: r.nome, telefone: conv.telefone, conversa_id: cid, acao: 'lembrete ' + etapa, linhas: txts.map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
     } catch (e) { log({ ev: 'erro_lembrete', conversa: cid, etapa, erro: String(e).slice(0, 150) }); }
@@ -1070,7 +1071,7 @@ async function followups() {
       log({ ev: 'followup', n: f.n + 1, conversa: conv.id, nome: conv.nome_contato, horas, acao: r.acao, mensagens: r.mensagens, simulado: SIMULAR });
       if (SIMULAR) { console.log(`\n=== FOLLOW-UP ${f.n + 1} ${conv.nome_contato} (${conv.telefone}, ${horas}h em silêncio)\n` + r.mensagens.map(m => '  » ' + m).join('\n')); continue; }
       if (r.acao !== 'responder' || !r.mensagens?.length) continue;
-      await enviar(conv, r.mensagens.map(x => x.trim()).filter(Boolean).slice(0, 2)); enviados++;
+      await enviar(conv, r.mensagens.map(x => x.trim()).filter(Boolean).slice(0, 1), 'proativo'); enviados++;
       estado.followups[conv.id] = { n: f.n + 1, t: Date.now() }; salvar();
       await planilha({ tipo: 'conversa', nome: conv.nome_contato, telefone: conv.telefone, conversa_id: conv.id, acao: 'follow-up ' + (f.n + 1), case: r.case_usado, linhas: r.mensagens.slice(0, 2).map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
       const lf = leadDaFila(conv.telefone); if (lf) await planilha({ tipo: 'toque', toque: f.n + 2, telefone: conv.telefone, id_crm: lf['ID CRM'], nome: lf.Nome, empresa: lf.Empresa, mensagem: r.mensagens.slice(0, 2).join('\n'), quem: CFG.remetente.split(',')[0] });
