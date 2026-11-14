@@ -34,7 +34,7 @@ const CFG = {
   remetente: env.REMETENTE || 'David, fundador da Place2u', assinatura: env.ASSINATURA || 'David do Valle via WhatsApp',
   alerta: (env.ALERTA_TELEFONE || '').replace(/\D/g, ''),
   esperaS: +env.ESPERA_S || 120, humanoMin: +env.HUMANO_MIN || 10,
-  hIni: +env.HORA_INICIO || 8, hFim: +env.HORA_FIM || 21,
+  hIni: env.HORA_INICIO !== undefined && env.HORA_INICIO !== '' ? +env.HORA_INICIO : 8, hFim: env.HORA_FIM !== undefined && env.HORA_FIM !== '' ? +env.HORA_FIM : 21, // 0 é válido (24h)
   maxHora: +env.MAX_POR_HORA || 40, maxConvDia: +env.MAX_POR_CONVERSA_DIA || 5,
   webhookBF: env.SHEET_WEBHOOK_BF || '',
   audio: (env.AUDIO_VOZ || 'nao') === 'sim', audioMaxDia: +env.AUDIO_MAX_CONVERSA_DIA || 2,
@@ -442,7 +442,7 @@ async function garantirNegocio(conv, ctx) {
   if (ctx.negocio_id) return ctx.negocio_id;
   if (conv.contact_id) { // lead da Caixa ainda não convertido? converte pelo próprio CRM (mantém origem e campos)
     const [li] = await GET(`lead_inbox?select=id&contact_id=eq.${conv.contact_id}&status=eq.new&order=created_at.desc&limit=1`).catch(() => []);
-    if (li) { for (const body of [{ leadId: li.id, stageId: CRM.etapaContato }, { leadId: li.id, stageId: CRM.etapaContato, funnelId: '5c258837-047f-4130-b856-bcfbf124795e' }]) { try { const r = await FN('convert-lead-to-deal', body); const id = r?.deal_id || r?.dealId || r?.deal?.id || r?.id || r?.data?.id; if (id) { ctx.negocio_id = id; ctx.negocio = { etapa: 'Contato Estabelecido', status: 'open' }; log({ ev: 'lead_convertido', lead: li.id, deal: id }); return id; } log({ ev: 'conversao_sem_id', resposta: JSON.stringify(r).slice(0, 200) }); } catch (e) { log({ ev: 'erro_conversao', erro: String(e).slice(0, 150) }); } } }
+    if (li) { for (const body of [{ leadId: li.id, stageId: CRM.etapaContato, contactId: conv.contact_id }, { leadId: li.id, stageId: CRM.etapaContato, contactId: conv.contact_id, funnelId: '5c258837-047f-4130-b856-bcfbf124795e', organizationId: ctx.organization_id || null }]) { try { const r = await FN('convert-lead-to-deal', body); const id = r?.deal_id || r?.dealId || r?.deal?.id || r?.id || r?.data?.id; if (id) { ctx.negocio_id = id; ctx.negocio = { etapa: 'Contato Estabelecido', status: 'open' }; log({ ev: 'lead_convertido', lead: li.id, deal: id }); return id; } log({ ev: 'conversao_sem_id', resposta: JSON.stringify(r).slice(0, 200) }); } catch (e) { log({ ev: 'erro_conversao', erro: String(e).slice(0, 150) }); } } }
   }
   if (!conv.contact_id) { // contato novo (conversa "sem contato vinculado")
     const [c] = await POST('contacts', { user_id: sessao.user_id, name: ctx.nome || conv.nome_contato || conv.telefone, phone: conv.telefone });
