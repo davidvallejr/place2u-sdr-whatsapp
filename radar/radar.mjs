@@ -845,6 +845,8 @@ async function sinaisDeRisco() {
 async function gerirRisco() {
   let sn; try { sn = await sinaisDeRisco(); } catch (e) { log({ ev: 'erro_risco', erro: String(e).slice(0, 150) }); return estado.risco.nivel; }
   const r = estado.risco; let nivel = null, motivo = '';
+  if (r.numeroAtivo && r.numeroAtivo !== sn.numero) { estado.erros_envio = []; r.nivel = null; r.motivo = ''; r.naoAbertoDesde = 0; fs.rmSync(path.join(HERE, 'PAUSADO-RISCO'), { force: true }); log({ ev: 'risco_zerado_troca_numero', de: r.numeroAtivo, para: sn.numero }); }
+  r.numeroAtivo = sn.numero;
   if (sn.estadoNumero && r.ultimoEstado && r.ultimoEstado !== sn.estadoNumero) { estado.quedas.push({ t: Date.now(), de: r.ultimoEstado, para: sn.estadoNumero, numero: sn.numero }); salvar(); if (r.ultimoEstado === 'open') { log({ ev: 'numero_caiu', numero: sn.numero, para: sn.estadoNumero }); r.reduzido_ate = Date.now() + 24 * 3600_000; try { await diagnosticoRisco(true); } catch {} } }
   r.ultimoEstado = sn.estadoNumero;
   if (!sn.numeroAberto) { r.naoAbertoDesde ||= Date.now(); salvar(); const paradoHa = (Date.now() - r.naoAbertoDesde) / 60_000; if (paradoHa >= 3 || r.nivel) { nivel = 'total'; motivo = `número ${sn.numero} em estado "${sn.estadoNumero}" há ${Math.round(paradoHa)} min`; } }

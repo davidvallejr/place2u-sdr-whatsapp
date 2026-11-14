@@ -828,3 +828,19 @@
 {"t":"2026-11-14T13:07:29.791Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
 {"t":"2026-11-14T13:07:33.498Z","ev":"radar_iniciado","remetente":"David, fundador da Place2u","simular":false,"user":"7776966a-19ba-4d73-b6b1-e4ef34329c32"}
 {"t":"2026-11-14T13:07:33.963Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:07:54.151Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:08:14.638Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:08:35.380Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:08:55.518Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:09:15.706Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:09:36.198Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:09:56.406Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:10:16.678Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:10:37.163Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:10:57.310Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:11:17.457Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:11:37.770Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:11:57.940Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:12:04.733Z","ev":"radar_iniciado","remetente":"David, fundador da Place2u","simular":false,"user":"7776966a-19ba-4d73-b6b1-e4ef34329c32"}
+{"t":"2026-11-14T13:12:05.996Z","ev":"frio_sem_numero","numero":"Conexao 1 - sdr"}
+{"t":"2026-11-14T13:12:06.037Z","ev":"diagnostico_risco","horas":10,"quedas":0}
