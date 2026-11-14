@@ -523,6 +523,20 @@ async function closersDisponiveis(quandoUTC) {
   log({ ev: 'closer_pool', comercial, livres });
   return cl.todos.filter(x => livres.includes(x.name)).sort((a, b) => carga(a.name) - carga(b.name)); // ponytail: menos reuniões no dia primeiro
 }
+function elegivelForaHorario(ctx, r, msgs) { // troca: só lead que já se abriu (SPIN + BANT) e está quente
+  const c = r.crm || {}, cf = ctx.campos || {};
+  const tem = (k, nome) => (c[k] && String(c[k]).trim()) || (cf[nome] && String(cf[nome]).trim());
+  const criterios = {
+    quente: r.classificacao === 'quente',
+    dor: !!tem('dor', 'DOR'), objetivo: !!tem('objetivos', 'Objetivos'), faturamento: !!tem('faturamento', 'Faturamento mensal?'),
+    vende_onde: !!(tem('ja_vende', 'Já vende nos marketplaces? Se sim, quais?') || tem('marketplace_escolhido', 'Marketplace escolhido') || tem('nicho', 'Nicho em que atua')),
+    produto: !!tem('produto_ideal', 'Produto Ideal'),
+    engajamento: msgs.filter(m => m.direcao === 'entrada').length >= 5,
+  };
+  const faltam = Object.entries(criterios).filter(([, v]) => !v).map(([k]) => k);
+  return { ok: faltam.length === 0, faltam };
+}
+const ctxLocalR = r => r; // ponytail: o gate usa a própria decisão do modelo
 async function agendarNoCRM(conv, ctx, ag, resumo) {
   let quando = new Date(`${ag.data}T${ag.hora}:00-03:00`);
   if (isNaN(quando)) throw new Error('data/hora inválida: ' + JSON.stringify(ag));
@@ -610,6 +624,13 @@ async function tratar(conv, msgsPre) {
     if (linhas.length) { await planilha({ tipo: 'conversa', nome: ctx.nome || conv.nome_contato, telefone: conv.telefone, conversa_id: conv.id, classificacao: r.classificacao, acao: r.acao, case: r.case_usado, reuniao: r.agendamento?.texto || '', linhas }); (estado.conv_sync ||= {})[conv.id] = ult.enviada_em; salvar(); } }
   if (daFila && r.mensagens?.length) await planilha({ tipo: 'envio', telefone: conv.telefone, id_crm: daFila['ID CRM'], mensagem: r.mensagens.join('\n'), quem: CFG.remetente.split(',')[0] });
   if (r.agendamento?.data && estado.agendados[conv.id] !== r.agendamento.data + ' ' + r.agendamento.hora) {
+    { const q = ajustarGrade(new Date(`${r.agendamento.data}T${r.agendamento.hora}:00-03:00`)); const { comercial } = poolDoHorario(q);
+      if (!comercial) { const g = elegivelForaHorario(ctx, ctxLocalR(r), msgs); if (!g.ok) { // fora do horário sem a troca: não marca, cobra o que falta e oferece horário comercial
+        log({ ev: 'fora_horario_negado', conversa: conv.id, faltam: g.faltam });
+        const alt = await proximosSlotsLivres(2).catch(() => []); const primeiro = (ctx.nome || conv.nome_contato || '').split(' ')[0];
+        const pedir = { dor: 'o que mais está travando sua operação hoje', objetivo: 'onde você quer chegar com isso nos próximos meses', faturamento: 'em que faixa de faturamento mensal você está', vende_onde: 'onde você vende hoje e qual canal quer destravar', produto: 'se você prefere a gente operando a conta ou treinando seu time', engajamento: 'um pouco mais do seu cenário', quente: 'o que faria isso ser prioridade agora' }[g.faltam[0]] || 'mais do seu cenário';
+        await enviar(conv, [`${primeiro ? primeiro + ', ' : ''}fora do expediente o especialista abre agenda só pra quem já está decidido a avançar, então antes de eu pedir essa exceção preciso entender ${pedir}. Me conta?`, `Se preferir, em horário comercial eu confirmo agora: ${alt.map(a => a.texto).join(' ou ')}.`]);
+        return r; } } }
     estado.agendados[conv.id] = r.agendamento.data + ' ' + r.agendamento.hora; salvar();
     let info = '';
     try { const a = await agendarNoCRM(conv, ctx, r.agendamento, r.resumo); info = `${a.closer.name}${a.atividade?.google_synced ? ', já na agenda do Google' : ' (sem Google Agenda — confira)'}`;
