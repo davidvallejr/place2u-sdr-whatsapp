@@ -1,6 +1,6 @@
 {
- "atualizado": "2026-11-14T13:17:41.647Z",
- "conversas": 19,
+ "atualizado": "2026-11-14T15:17:58.439Z",
+ "conversas": 22,
  "cases": {
   "Inovar Utilidades": {
    "usos": 2,
@@ -33,8 +33,8 @@
    "reunioes": 0
   },
   "Fernanda Murray": {
-   "usos": 1,
-   "respostas": 0,
+   "usos": 2,
+   "respostas": 1,
    "reunioes": 0
   },
   "Thuler": {
@@ -43,8 +43,8 @@
    "reunioes": 0
   },
   "RRM Scaranelo": {
-   "usos": 2,
-   "respostas": 1,
+   "usos": 3,
+   "respostas": 2,
    "reunioes": 0
   },
   "Astro Store": {
@@ -148,13 +148,13 @@
    "reunioes": 0
   },
   "Elevare Cosmeticos": {
-   "usos": 1,
-   "respostas": 1,
+   "usos": 2,
+   "respostas": 2,
    "reunioes": 1
   },
   "KYSS CIA": {
-   "usos": 2,
-   "respostas": 1,
+   "usos": 3,
+   "respostas": 2,
    "reunioes": 1
   },
   "Space print": {
@@ -171,17 +171,22 @@
    "usos": 1,
    "respostas": 1,
    "reunioes": 0
+  },
+  "Sound38": {
+   "usos": 1,
+   "respostas": 1,
+   "reunioes": 0
   }
  },
  "classif": {
   "quente": {
-   "usos": 10,
-   "respostas": 9,
-   "reunioes": 3
+   "usos": 13,
+   "respostas": 12,
+   "reunioes": 4
   },
   "morno": {
-   "usos": 11,
-   "respostas": 9,
+   "usos": 13,
+   "respostas": 11,
    "reunioes": 3
   }
  },
@@ -230,12 +235,27 @@
    "usos": 2,
    "respostas": 1,
    "reunioes": 1
+  },
+  "10h": {
+   "usos": 2,
+   "respostas": 2,
+   "reunioes": 1
+  },
+  "11h": {
+   "usos": 3,
+   "respostas": 3,
+   "reunioes": 0
+  },
+  "12h": {
+   "usos": 2,
+   "respostas": 2,
+   "reunioes": 0
   }
  },
  "objecoes": {
   "obj-necessidade": {
-   "usos": 2,
-   "respostas": 2,
+   "usos": 3,
+   "respostas": 3,
    "reunioes": 1
   },
   "obj-timing": {
@@ -249,8 +269,8 @@
    "reunioes": 0
   },
   "obj-preco": {
-   "usos": 4,
-   "respostas": 4,
+   "usos": 5,
+   "respostas": 5,
    "reunioes": 1
   },
   "obj-decisao": {

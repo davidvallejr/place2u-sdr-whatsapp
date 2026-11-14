@@ -44,3 +44,44 @@ Orçamento atual: 1 msg a cada 90–180s, máx. 12/h por número; 1 mensagem por
 | 14/11 09h | 29 | 18 | 6 |
 
 Sem quedas nas últimas 48h.
+
+## Diagnóstico de risco (14/11/2026, 11:12:16)
+Orçamento atual: 1 msg a cada 90–180s, máx. 12/h por número; 1 mensagem por resposta; abordagem fria 1 por lote de 15 min só pelo Conexao 1 - sdr.
+
+| hora | msgs | conversas | rajada máx (5 min) |
+|---|---|---|---|
+| 13/11 15h | 4 | 2 | 2 |
+| 13/11 16h | 20 | 13 | 4 |
+| 13/11 17h | 12 | 7 | 4 |
+| 13/11 20h | 15 | 12 | 6 |
+| 13/11 22h | 17 | 9 | 6 |
+| 13/11 23h | 5 | 4 | 5 |
+| 14/11 00h | 3 | 2 | 3 |
+| 14/11 07h | 8 | 3 | 4 |
+| 14/11 08h | 4 | 4 | 4 |
+| 14/11 09h | 29 | 18 | 6 |
+| 14/11 10h | 9 | 3 | 4 |
+| 14/11 11h | 4 | 3 | 2 |
+
+Sem quedas nas últimas 48h.
+
+## Diagnóstico de risco (14/11/2026, 12:12:39)
+Orçamento atual: 1 msg a cada 90–180s, máx. 12/h por número; 1 mensagem por resposta; abordagem fria 1 por lote de 15 min só pelo Conexao 1 - sdr.
+
+| hora | msgs | conversas | rajada máx (5 min) |
+|---|---|---|---|
+| 13/11 15h | 4 | 2 | 2 |
+| 13/11 16h | 20 | 13 | 4 |
+| 13/11 17h | 12 | 7 | 4 |
+| 13/11 20h | 15 | 12 | 6 |
+| 13/11 22h | 17 | 9 | 6 |
+| 13/11 23h | 5 | 4 | 5 |
+| 14/11 00h | 3 | 2 | 3 |
+| 14/11 07h | 8 | 3 | 4 |
+| 14/11 08h | 4 | 4 | 4 |
+| 14/11 09h | 29 | 18 | 6 |
+| 14/11 10h | 9 | 3 | 4 |
+| 14/11 11h | 13 | 6 | 3 |
+| 14/11 12h | 3 | 2 | 2 |
+
+Sem quedas nas últimas 48h.
