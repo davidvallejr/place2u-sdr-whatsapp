@@ -1,4 +1,0 @@
-{"t":"2026-11-14T13:33:45.008Z","ev":"base_montada","total":816,"por_recorte":{"R2 Ajuste de ticket":53,"R1 Entrada":33,"R6 Prova":640,"R5 Migração":63,"R3 Parcelamento":27},"excluidos_ativos":1108}
-{"t":"2026-11-14T13:33:45.014Z","ev":"aguardando_chave_ac","leads":816,"dica":"preencha AC_URL e AC_API_KEY em email-bf/.env"}
-{"t":"2026-11-14T13:34:36.110Z","ev":"aguardando_chave_ac","leads":816,"dica":"preencha AC_URL e AC_API_KEY em email-bf/.env"}
-{"t":"2026-11-14T13:35:03.770Z","ev":"aguardando_chave_ac","leads":816,"dica":"preencha AC_URL e AC_API_KEY em email-bf/.env"}

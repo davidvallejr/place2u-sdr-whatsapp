@@ -42,18 +42,19 @@ async function montar() {
   const lr = Object.fromEntries((await GET('loss_reasons?select=id,name')).map(x => [x.id, x.name.replace('❌ PERDA: ', '')]));
   const pag = async (q) => { let all = [], off = 0; while (true) { const p = await GET(`${q}&offset=${off}&limit=500`); all.push(...p); if (p.length < 500) break; off += 500; } return all; };
   const perdidos = await pag('deals?status=eq.lost&select=id,value,stage_id,loss_reason_id,loss_notes,updated_at,contact:contacts!inner(id,name,email,phone),organization:organizations(name)&contact.email=not.is.null&order=updated_at.desc');
-  const ativos = new Set((await pag('deals?status=in.(open,won)&select=contact_id')).map(d => d.contact_id)); // quem tem negócio aberto ou ganho agora não recebe
+  const at = await pag('deals?status=in.(open,won)&select=contact_id,contact:contacts(email)'); // quem tem negócio aberto ou ganho agora não recebe (por contato E por e-mail: o CRM tem contatos duplicados)
+  const ativos = new Set(at.map(d => d.contact_id)), ativosEmail = new Set(at.map(d => (d.contact?.email || '').toLowerCase().trim()).filter(Boolean));
   const seen = new Set(), out = [];
   for (const d of perdidos) {
     const e = (d.contact.email || '').toLowerCase().trim(); const motivo = lr[d.loss_reason_id] || '';
-    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(e) || seen.has(e) || ativos.has(d.contact.id) || REC.excluir_motivos.includes(motivo)) continue;
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(e) || seen.has(e) || ativos.has(d.contact.id) || ativosEmail.has(e) || REC.excluir_motivos.includes(motivo)) continue;
     seen.add(e); const recorte = recorteDe(motivo, d.value);
     out.push({ deal_id: d.id, contato_id: d.contact.id, nome: d.contact.name, email: e, telefone: (d.contact.phone || '').replace(/\D/g, ''), empresa: d.organization?.name || '', funil: st[d.stage_id] || '', motivo, obs: d.loss_notes || '', valor: d.value, perdido_em: d.updated_at.slice(0, 10), recorte, oferta: REC[recorte].oferta, parcelas: REC[recorte].parcelas, validade: REC[recorte].validade });
   }
   fs.writeFileSync(P_LEADS, JSON.stringify(out, null, 0));
   const porRec = {}; out.forEach(l => porRec[l.recorte] = (porRec[l.recorte] || 0) + 1);
-  log({ ev: 'base_montada', total: out.length, por_recorte: porRec, excluidos_ativos: ativos.size });
-  return out;
+  log({ ev: 'base_montada', total: out.length, por_recorte: porRec, excluidos_ativos: ativos.size, sem_nome: out.filter(l => !(l.nome || '').trim()).length });
+  return { leads: out, ativosEmail };
 }
 
 // ---------- e-mail ----------
@@ -110,8 +111,11 @@ async function campoEmpresa() { // campo personalizado EMPRESA (merge tag %EMPRE
 async function sincronizar(l, listaId) {
   if (estado.sincronizados[l.email]) return;
   const [first, ...rest] = (l.nome || '').trim().split(/\s+/);
-  const c = await v3('contact/sync', { contact: { email: l.email, firstName: first || '', lastName: rest.join(' '), phone: l.telefone || '', fieldValues: [{ field: await campoEmpresa(), value: l.empresa || 'tua operação' }] } });
+  const contact = { email: l.email }; if (first) contact.firstName = first; if (rest.length) contact.lastName = rest.join(' '); if (l.telefone) contact.phone = l.telefone; if (l.empresa) contact.fieldValues = [{ field: await campoEmpresa(), value: l.empresa }]; // só o que tem valor: não apaga o que o AC já sabe
+  const c = await v3('contact/sync', { contact });
   const cid = c.contact?.id; if (!cid) throw new Error('sync: ' + JSON.stringify(c).slice(0, 200));
+  const cls = await v3(`contacts/${cid}/contactLists`); if ((cls.contactLists || []).some(x => String(x.status) === '2')) { estado.sincronizados[l.email] = { ac: cid, pulado: 'descadastrado', t: new Date().toISOString() }; salvar(); log({ ev: 'pulado_descadastrado', email: l.email }); return; } // já saiu de alguma lista nossa: não reinscreve
+  await new Promise(r => setTimeout(r, 250)); // AC: 5 req/s
   await v3('contactLists', { contactList: { list: listaId, contact: cid, status: 1 } });
   const tagNome = 'bf2026-perdido-' + l.recorte.slice(0, 2).toLowerCase();
   if (!estado.tags) estado.tags = {}; if (!estado.tags[tagNome]) { const t = await v3('tags', { tag: { tag: tagNome, tagType: 'contact' } }); estado.tags[tagNome] = t.tag?.id || (await v3(`tags?search=${tagNome}`)).tags?.[0]?.id; }
@@ -126,9 +130,11 @@ function proximoHorario(i) { // lotes espaçados dentro da janela comercial (seg
   for (let k = 0; k < i; k++) { t += CFG.intervalo * 60e3; if (!ok(t)) t = avancar(t); }
   const d = new Date(t); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}:00`;
 }
+async function campanhaExistente(nome) { const r = await v3('campaigns?limit=100&orders[cdate]=DESC'); return (r.campaigns || []).find(c => c.name === nome); }
 async function campanha(nome, listaId, exemplo, i) {
   if (estado.campanhas[nome]) return estado.campanhas[nome];
-  const modelo = { ...exemplo, nome: '%FIRSTNAME%', empresa: '%EMPRESA%' }; // mesmo recorte = mesma oferta; nome e empresa entram por merge tag do AC
+  const ex = await campanhaExistente(nome); if (ex) { estado.campanhas[nome] = { id: ex.id, sdate: ex.sdate, lista: listaId, recuperada: true }; salvar(); return estado.campanhas[nome]; }
+  const modelo = { ...exemplo, nome: '%FIRSTNAME%', empresa: exemplo.empresa ? '%EMPRESA%' : '' }; // mesmo recorte = mesma oferta; nome e empresa entram por merge tag do AC (lotes sem empresa usam o texto fixo)
   const { html: h, texto } = html(modelo);
   const m = await v1('message_add', { format: 'mime', subject: assunto(modelo), fromemail: CFG.from, fromname: CFG.fromName, reply2: CFG.from, priority: 3, charset: 'utf-8', encoding: 'quoted-printable', htmlconstructor: 'editor', html: h, textconstructor: 'editor', text: texto, [`p[${listaId}]`]: listaId });
   const sdate = proximoHorario(i);
@@ -139,16 +145,19 @@ async function campanha(nome, listaId, exemplo, i) {
 
 // ---------- main ----------
 (async () => {
-  let leads = fs.existsSync(P_LEADS) ? JSON.parse(fs.readFileSync(P_LEADS, 'utf8')) : [];
-  if (flag('--montar') || !leads.length || !leads[0].recorte) leads = await montar();
-  if (flag('--previa')) { for (const r of Object.keys(REC).filter(k => REC[k].oferta)) { const l = leads.find(x => x.recorte === r); if (!l) continue; fs.writeFileSync(path.join(HERE, `previa-${r.slice(0, 2)}.html`), html(l).html); console.log(`${r} (${leads.filter(x => x.recorte === r).length} leads) → ${assunto(l)}`); } return; }
+  let leads = fs.existsSync(P_LEADS) ? JSON.parse(fs.readFileSync(P_LEADS, 'utf8')) : [], ativosEmail = new Set();
+  if (flag('--montar') || !leads.length || !leads[0].recorte || (CFG.acUrl && CFG.acKey)) ({ leads, ativosEmail } = await montar()); // com chave, remonta a cada rodada: quem reabriu negócio sai antes do lote dele disparar
+  if (flag('--previa')) { for (const r of Object.keys(REC).filter(k => REC[k].oferta)) { const l = leads.find(x => x.recorte === r && x.empresa); if (!l) continue; fs.writeFileSync(path.join(HERE, `previa-${r.slice(0, 2)}.html`), html(l).html); console.log(`${r} (${leads.filter(x => x.recorte === r).length} leads) → ${assunto(l)}`); } return; }
   if (!CFG.acUrl || !CFG.acKey) { log({ ev: 'aguardando_chave_ac', leads: leads.length, dica: 'preencha AC_URL e AC_API_KEY em email-bf/.env' }); return; }
-  const grupos = {}; for (const l of leads) (grupos[l.recorte] ||= []).push(l);
+  // quem já foi inscrito e virou ativo antes do lote sair: descadastra da lista do lote
+  for (const [email, sc] of Object.entries(estado.sincronizados)) if (ativosEmail.has(email) && sc.lista && !sc.removido) { try { await v3('contactLists', { contactList: { list: sc.lista, contact: sc.ac, status: 2 } }); sc.removido = true; salvar(); log({ ev: 'removido_virou_ativo', email }); } catch (e) { log({ ev: 'erro_remocao', email, erro: String(e).slice(0, 120) }); } }
+  const grupos = {}; for (const l of leads) (grupos[l.recorte + (l.empresa ? '' : ' sem empresa')] ||= []).push(l); // template com %EMPRESA% só pra quem tem empresa
   let i = 0;
-  for (const [rec, ls] of Object.entries(grupos)) {
+  for (const [grupo, ls] of Object.entries(grupos)) {
     for (let k = 0; k < ls.length; k += CFG.lote) {
-      const nome = `BF26 ${rec} #${k / CFG.lote + 1}`; const lid = await lista(nome);
-      for (const l of ls.slice(k, k + CFG.lote)) { try { await sincronizar(l, lid); } catch (e) { log({ ev: 'erro_sync', email: l.email, erro: String(e).slice(0, 160) }); } }
+      const nome = `BF26 ${grupo} #${k / CFG.lote + 1}`; const lid = await lista(nome); let falhas = 0;
+      for (const l of ls.slice(k, k + CFG.lote)) { try { await sincronizar(l, lid); } catch (e) { falhas++; log({ ev: 'erro_sync', email: l.email, erro: String(e).slice(0, 160) }); } }
+      if (falhas) { log({ ev: 'lote_adiado', nome, falhas }); i++; continue; } // campanha só quando o lote inteiro está na lista (senão quem entra depois do sdate nunca recebe)
       await campanha(nome, lid, ls[k], i++);
     }
   }

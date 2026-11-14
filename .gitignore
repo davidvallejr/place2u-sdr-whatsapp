@@ -30,3 +30,4 @@ email-bf/*.csv
 email-bf/estado.json
 radar/log/
 radar/recortes/
+email-bf/log/
