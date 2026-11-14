@@ -495,7 +495,12 @@ async function closersDisponiveis(quandoUTC) {
   const ocupados = await GET(`activities?select=responsible&type=eq.meeting&status=eq.pending&date_time=gte.${ini}&date_time=lte.${fim}`);
   const noDia = await GET(`activities?select=responsible&type=eq.meeting&date_time=gte.${dia0.toISOString()}&date_time=lt.${dia1.toISOString()}`);
   const carga = n => noDia.filter(a => a.responsible === n).length;
-  const livres = closers.filter(c => !ocupados.some(a => a.responsible === c.name));
+  let livres = closers.filter(c => !ocupados.some(a => a.responsible === c.name));
+  if (!livres.length) { // os closers do horário estão ocupados nesse slot → tenta o outro grupo; se ninguém, marca mesmo assim e avisa o conflito
+    const outros = arr.filter(x => x.active && outro.includes(norm(x.name)) && !ocupados.some(a => a.responsible === x.name));
+    if (outros.length) { log({ ev: 'closer_outro_grupo', slot: quandoUTC.toISOString(), candidatos: outros.map(c => c.name) }); livres = outros; }
+    else { log({ ev: 'closer_conflito', slot: quandoUTC.toISOString() }); await alertar(`⚠️ Conflito de agenda: todos os closers já têm reunião perto de ${quandoUTC.toLocaleString('pt-BR', { timeZone: TZ })}. Marquei mesmo assim — vale redistribuir.`); }
+  }
   return (livres.length ? livres : closers).sort((a, b) => carga(a.name) - carga(b.name)); // ponytail: menos reuniões no dia primeiro
 }
 async function agendarNoCRM(conv, ctx, ag, resumo) {
