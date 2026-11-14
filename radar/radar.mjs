@@ -34,7 +34,7 @@ const CFG = {
   url: env.CRM_URL || 'https://crm.place2u.com.br',
   email: env.CRM_EMAIL, senha: env.CRM_PASSWORD,
   remetente: env.REMETENTE || 'David, fundador da Place2u', assinatura: env.ASSINATURA || 'David do Valle via WhatsApp',
-  alerta: (env.ALERTA_TELEFONE || '').replace(/\D/g, ''),
+  alerta: (env.ALERTA_TELEFONE || '').replace(/\D/g, ''), alertaPago: (env.ALERTA_PAGO_TELEFONES || env.ALERTA_TELEFONE || '').split(',').map(t => t.replace(/\D/g, '')).filter(Boolean),
   esperaS: +env.ESPERA_S || 120, esperaMinS: +env.ESPERA_MIN_S || 60, esperaMaxS: +env.ESPERA_MAX_S || 240, gapMinS: +env.ENVIO_GAP_MIN_S || 90, gapMaxS: +env.ENVIO_GAP_MAX_S || 180, maxHoraNumero: +env.MAX_MSG_HORA_NUMERO || 12, humanoMin: +env.HUMANO_MIN || 10,
   hIni: env.HORA_INICIO !== undefined && env.HORA_INICIO !== '' ? +env.HORA_INICIO : 8, hFim: env.HORA_FIM !== undefined && env.HORA_FIM !== '' ? +env.HORA_FIM : 21, // 0 é válido (24h)
   maxHora: +env.MAX_POR_HORA || 40, maxConvDia: +env.MAX_POR_CONVERSA_DIA || 5,
@@ -481,12 +481,12 @@ async function enviarMidia(conversaId, arquivo, legenda = '') {
   }
   throw ultimoErro;
 }
-async function alertar(texto) {
-  if (!CFG.alerta || SIMULAR) return;
+async function alertar(texto, telefones = [CFG.alerta]) { // avisos internos (David; pagamento também vai pro Ricardo)
+  if (SIMULAR) return;
   try {
     const ns = await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true');
     const n = ns.find(x => x.estado === 'open' && norm(x.nome) !== norm(CFG.numeroNome)) || ns.find(x => x.estado === 'open') || ns[0];
-    if (n) await FN('whatsapp-send', { numero_id: n.id, telefone: CFG.alerta, contact_id: null, texto });
+    for (const tel of telefones.filter(Boolean)) { try { if (n) await FN('whatsapp-send', { numero_id: n.id, telefone: tel, contact_id: null, texto }); } catch (e) { log({ ev: 'erro_alerta', telefone: tel, erro: String(e).slice(0, 150) }); } }
   } catch (e) { log({ ev: 'erro_alerta', erro: String(e) }); }
 }
 
@@ -596,7 +596,7 @@ async function cobrancas() { // acompanha os links gerados: pago → negócio ga
       v.status = 'paid'; v.avisar = true; salvar();
       await PATCH(`deals?id=eq.${v.deal}`, { status: 'won', won_at: new Date().toISOString() }).catch(e => log({ ev: 'erro_venda_ganho', erro: String(e).slice(0, 150) }));
       const [cv] = await GET(`whatsapp_conversas?select=telefone,nome_contato&id=eq.${cid}`).catch(() => []);
-      await alertar(`✅ PAGO: ${cv?.nome_contato || cid} (${cv?.telefone || ''}) — ${v.produto} ${v.meses} mês(es), ${l.paid_amount} (${l.payment_method}${l.installments > 1 ? ' ' + l.installments + 'x' : ''}). Deal: ${CFG.url}/deal/${v.deal}`);
+      await alertar(`✅ PAGO: ${cv?.nome_contato || cid} (${cv?.telefone || ''}) — ${v.produto} ${v.meses} mês(es), R$ ${l.paid_amount} (${l.payment_method}${l.installments > 1 ? ' ' + l.installments + 'x' : ''}), fechado por ${CFG.assinatura}. Negócio: ${CFG.url}/deal/${v.deal}. CS: chamar o cliente ${quandoCSChama()}.`, CFG.alertaPago);
       await planilha({ tipo: 'venda_paga', telefone: cv?.telefone, nome: cv?.nome_contato, deal: v.deal, valor: l.paid_amount, forma: l.payment_method });
       log({ ev: 'venda_paga', conversa: cid, deal: v.deal, valor: l.paid_amount });
     } else { log({ ev: 'venda_encerrada', conversa: cid, status: st }); delete estado.vendas[cid]; salvar(); } // expirado/cancelado: pode vender de novo
