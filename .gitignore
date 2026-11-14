@@ -31,3 +31,4 @@ email-bf/estado.json
 radar/log/
 radar/recortes/
 email-bf/log/
+pedidos/*.feito.json

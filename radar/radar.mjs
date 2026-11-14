@@ -555,6 +555,24 @@ async function venderConsultoria(conv, ctx, r) { // devolve o texto do link para
   return '';
 }
 const textoLink = v => `\n\nAqui tá o teu link: ${v.link}\n${v.produto} por ${v.meses} ${v.meses > 1 ? 'meses' : 'mês'}, ${v.valor_mes.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })} por mês${v.forma === 'Pix' ? ' no Pix' : ', no cartão em até 12x'}. Vale 7 dias.`;
+async function pedidosManuais() { // pedidos do David (pedidos/vender-<conversa>.json): gera a venda pelo serviço, com o mesmo código e o mesmo estado
+  if (MODO_MANUAL || SIMULAR) return; const dir = path.join(HERE, 'pedidos'); if (!fs.existsSync(dir)) return;
+  for (const f of fs.readdirSync(dir).filter(x => /^vender-.*\.json$/.test(x))) {
+    const arq = path.join(dir, f); let p; try { p = JSON.parse(fs.readFileSync(arq, 'utf8')); } catch { continue; }
+    const fim = (res) => { fs.writeFileSync(arq.replace(/\.json$/, '.feito.json'), JSON.stringify({ ...p, ...res, t: new Date().toISOString() }, null, 1)); fs.unlinkSync(arq); log({ ev: 'pedido_venda', conversa: p.conversa, ...res }); };
+    try {
+      const [conv] = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status&id=eq.${p.conversa}`); if (!conv) { fim({ erro: 'conversa não encontrada' }); continue; }
+      if (estado.vendas?.[conv.id]) { const v = estado.vendas[conv.id]; // venda já existe: só manda o link se ainda não foi
+        if (p.enviar && !v.enviado && v.status === 'pending' && CFG.mpProducao) { const primeiro = (conv.nome_contato || '').split(' ')[0]; await enviar(conv, [`${primeiro ? primeiro + ', ' : ''}segue o combinado.${textoLink(v)}`], 'proativo'); v.enviado = true; salvar(); fim({ ok: true, link: v.link, enviado: true }); }
+        else fim({ erro: 'já existe venda registrada', venda: v }); continue; }
+      const ctx = await contextoLead(conv);
+      const r = { venda: { meses: +p.meses || 1, valor_mes: +p.valor_mes || CFG.consultoriaBfMes, forma: p.forma || 'Pix' }, crm: { marketplace_escolhido: p.canal || null } };
+      const txt = await venderConsultoria(conv, ctx, r); const v = estado.vendas[conv.id];
+      if (txt && p.enviar) { const primeiro = (ctx.nome || conv.nome_contato || '').split(' ')[0]; await enviar(conv, [`${primeiro ? primeiro + ', ' : ''}segue o combinado.${txt}`], 'proativo'); v.enviado = true; salvar(); }
+      fim({ ok: true, link: v.link, deal: v.deal, total: v.total, enviado: !!v.enviado });
+    } catch (e) { if (e.ritmo) continue; fim({ erro: String(e).slice(0, 300) }); }
+  }
+}
 async function cobrancas() { // acompanha os links gerados: pago → negócio ganho + aviso ao lead; expirado/cancelado → libera nova venda
   if (MODO_MANUAL || SIMULAR) return;
   for (const [cid, v] of Object.entries(estado.vendas || {})) {
@@ -1185,6 +1203,7 @@ async function rodada() {
   await drenarFilaMidia();
   await boasVindas();
   await lembretes();
+  try { await pedidosManuais(); } catch (e) { log({ ev: 'erro_pedidos', erro: String(e).slice(0, 150) }); }
   try { await cobrancas(); } catch (e) { log({ ev: 'erro_cobrancas', erro: String(e).slice(0, 150) }); }
   if (!nivelRisco && fs.existsSync(FILA40K) && Date.now() - (estado.ultimo_lote_40k || 0) >= CFG.fila40kIntervaloMin * 60_000) { const antes = Object.keys(estado.disparos).length; await abordagem40k(CFG.fila40kLote); if (Object.keys(estado.disparos).length > antes) { estado.ultimo_lote_40k = Date.now(); salvar(); } }
   await followups();
