@@ -28,3 +28,5 @@ base-crm/*.b64
 email-bf/perdidos.json
 email-bf/*.csv
 email-bf/estado.json
+radar/log/
+radar/recortes/
