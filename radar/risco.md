@@ -4,3 +4,6 @@
 - 13/11/2026, 20:38:17 · PAUSA TOTAL · 0 falhas de status / 5 erros de envio em 30 min
 - 13/11/2026, 20:43:45 · PAUSA FRIO · 3 erros de envio em 30 min
 - 13/11/2026, 20:46:04 · PAUSA TOTAL · 0 falhas de status / 5 erros de envio em 30 min
+- 13/11/2026, 22:13:31 · RETOMADA automática (1ª do dia)
+- 13/11/2026, 22:24:37 · PAUSA FRIO · 3 erros de envio em 30 min
+- 13/11/2026, 22:30:47 · PAUSA TOTAL · 0 falhas de status / 5 erros de envio em 30 min

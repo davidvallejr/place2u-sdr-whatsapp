@@ -223,6 +223,7 @@ async function transcrever(msgs) {
   } catch (e) { log({ ev: 'erro_transcricao', erro: String(e), stderr: (r.stderr || '').slice(-300) }); }
 }
 
+const contaErro = e => { if (!/→ 4\d\d/.test(String(e))) { estado.erros_envio.push(Date.now()); salvar(); } }; // só 5xx/rede contam como risco
 const ehMinha = m => m.direcao === 'saida' && (!!estado.meus_wa[m.wa_id] || (CFG.loginExclusivo && m.enviado_por === sessao?.user_id));
 // ---------- planilha BF (REGISTRO DE AÇÕES + datas dos toques) ----------
 const PEND_PLANILHA = path.join(HERE, 'planilha-pendente.jsonl'); // fila local enquanto o webhook não existe
@@ -384,7 +385,7 @@ async function enviarAudio(conv, texto) {
 async function enviar(conv, textos) {
   estado.envios.push({ t: Date.now(), conversa_id: conv.id }); // ponytail: 1 entrada por resposta (não por mensagem)
   for (const t of textos) {
-    let res; try { res = await FN('whatsapp-send', { conversa_id: conv.id, texto: t }); } catch (e) { if (!conv.numero_id || numerosEstado[conv.numero_id] === 'open') { estado.erros_envio.push(Date.now()); salvar(); } throw e; }
+    let res; try { res = await FN('whatsapp-send', { conversa_id: conv.id, texto: t }); } catch (e) { if (!conv.numero_id || numerosEstado[conv.numero_id] === 'open') contaErro(e); throw e; }
     if (res?.wa_id) estado.meus_wa[res.wa_id] = 1;
     await new Promise(r => setTimeout(r, 2500 + Math.random() * 2500));
   }
@@ -678,7 +679,7 @@ async function disparar(max) {
       if (r.acao !== 'responder' || !r.mensagens?.length) continue;
       let conversaId = null;
       for (const t of r.mensagens.slice(0, 2)) {
-        let res; try { res = await FN('whatsapp-send', conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: tel, contact_id, texto: t }); } catch (e) { estado.erros_envio.push(Date.now()); salvar(); throw e; }
+        let res; try { res = await FN('whatsapp-send', conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: tel, contact_id, texto: t }); } catch (e) { contaErro(e); throw e; }
         conversaId = res?.conversa_id || conversaId; if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; await new Promise(x => setTimeout(x, 3000 + Math.random() * 3000));
       }
       estado.disparos[tel] = { t: new Date().toISOString(), conversa_id: conversaId, nome: lead.Nome }; estado.envios.push({ t: Date.now(), conversa_id: conversaId }); salvar();
@@ -686,7 +687,7 @@ async function disparar(max) {
       await planilha({ tipo: 'conversa', nome: lead.Nome, telefone: tel, conversa_id: conversaId, acao: 'abordagem', case: r.case_usado, linhas: r.mensagens.slice(0, 2).map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
       if (conversaId) estado.respondidas[conversaId] = null;
       cota--;
-    } catch (e) { log({ ev: 'erro_abordagem', telefone: tel, erro: String(e).slice(0, 200) }); }
+    } catch (e) { log({ ev: 'erro_abordagem', telefone: tel, erro: String(e).slice(0, 200) }); if (/→ 4\d\d/.test(String(e))) { estado.disparos[tel] = { t: new Date().toISOString(), nome: lead.Nome, pulado: String(e).slice(0, 120) }; salvar(); } }
   }
 }
 
@@ -780,12 +781,12 @@ async function boasVindas() {
       if (r.acao !== 'responder' || !r.mensagens?.length) continue;
       let conversaId = conv[0]?.id || null;
       for (const t of r.mensagens.slice(0, 2)) {
-        let res; try { res = await FN('whatsapp-send', conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: telFull, contact_id: ct.id, texto: t }); } catch (e) { estado.erros_envio.push(Date.now()); salvar(); throw e; }
+        let res; try { res = await FN('whatsapp-send', conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: telFull, contact_id: ct.id, texto: t }); } catch (e) { contaErro(e); throw e; }
         conversaId = res?.conversa_id || conversaId; if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; await new Promise(x => setTimeout(x, 2500 + Math.random() * 2500));
       }
       estado.boasvindas[lead.id] = { t: new Date().toISOString(), conversa_id: conversaId }; estado.envios.push({ t: Date.now(), conversa_id: conversaId }); enviadosBV++; salvar();
       await planilha({ tipo: 'conversa', nome: ctx.nome, telefone: telFull, conversa_id: conversaId, acao: 'boas-vindas', case: r.case_usado, linhas: r.mensagens.slice(0, 2).map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
-    } catch (e) { log({ ev: 'erro_boasvindas', lead: lead.id, erro: String(e).slice(0, 200) }); }
+    } catch (e) { log({ ev: 'erro_boasvindas', lead: lead.id, erro: String(e).slice(0, 200) }); if (/→ 4\d\d/.test(String(e))) { estado.boasvindas[lead.id] = { t: new Date().toISOString(), pulado: String(e).slice(0, 120) }; salvar(); } }
   }
 }
 

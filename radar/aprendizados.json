@@ -1,11 +1,11 @@
 {
- "atualizado": "2026-11-13T23:25:04.911Z",
- "conversas": 8,
+ "atualizado": "2026-11-14T02:49:27.032Z",
+ "conversas": 14,
  "cases": {
   "Inovar Utilidades": {
-   "usos": 1,
-   "respostas": 1,
-   "reunioes": 1
+   "usos": 2,
+   "respostas": 2,
+   "reunioes": 2
   },
   "Nutriage": {
    "usos": 1,
@@ -53,9 +53,9 @@
    "reunioes": 0
   },
   "Rafael Abreu": {
-   "usos": 1,
-   "respostas": 0,
-   "reunioes": 0
+   "usos": 2,
+   "respostas": 1,
+   "reunioes": 1
   },
   "Lege Embalagens": {
    "usos": 1,
@@ -68,9 +68,9 @@
    "reunioes": 0
   },
   "DG da Silva": {
-   "usos": 1,
-   "respostas": 0,
-   "reunioes": 0
+   "usos": 2,
+   "respostas": 1,
+   "reunioes": 1
   },
   "ND Tintas": {
    "usos": 1,
@@ -146,18 +146,33 @@
    "usos": 1,
    "respostas": 1,
    "reunioes": 0
+  },
+  "Elevare Cosmeticos": {
+   "usos": 1,
+   "respostas": 1,
+   "reunioes": 1
+  },
+  "KYSS CIA": {
+   "usos": 1,
+   "respostas": 0,
+   "reunioes": 0
+  },
+  "Space print": {
+   "usos": 2,
+   "respostas": 1,
+   "reunioes": 0
   }
  },
  "classif": {
   "quente": {
-   "usos": 3,
-   "respostas": 3,
-   "reunioes": 2
+   "usos": 6,
+   "respostas": 6,
+   "reunioes": 4
   },
   "morno": {
-   "usos": 5,
-   "respostas": 4,
-   "reunioes": 2
+   "usos": 9,
+   "respostas": 6,
+   "reunioes": 3
   }
  },
  "horas": {
@@ -177,9 +192,19 @@
    "reunioes": 0
   },
   "20h": {
-   "usos": 1,
-   "respostas": 1,
-   "reunioes": 0
+   "usos": 2,
+   "respostas": 2,
+   "reunioes": 1
+  },
+  "22h": {
+   "usos": 5,
+   "respostas": 4,
+   "reunioes": 3
+  },
+  "23h": {
+   "usos": 4,
+   "respostas": 3,
+   "reunioes": 2
   }
  },
  "objecoes": {
@@ -199,9 +224,9 @@
    "reunioes": 0
   },
   "obj-preco": {
-   "usos": 1,
-   "respostas": 1,
-   "reunioes": 0
+   "usos": 3,
+   "respostas": 3,
+   "reunioes": 1
   },
   "obj-decisao": {
    "usos": 1,
