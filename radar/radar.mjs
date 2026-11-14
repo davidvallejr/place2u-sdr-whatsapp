@@ -184,21 +184,48 @@ function escolherCases(textoLead, dadosCRM, canalLead, n = 4) {
 }
 
 // ---------- horários sugeridos (próximos dias úteis, 10h e 15h) ----------
-function horariosSugeridos() {
-  const d = agoraSP(); const out = [];
-  const nomes = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
-  const SLOTS = [10, 14, 16]; // dentro da janela 09:12–18:00
-  let dia = new Date(d); let h = d.getHours() + d.getMinutes() / 60;
-  for (let i = 0; i < 10 && out.length < 2; i++) {
-    if (dia.getDay() >= 1 && dia.getDay() <= 5) {
-      const cand = SLOTS.filter(x => i > 0 || x > h + 1.5);
-      const x = cand[out.length % Math.max(cand.length, 1)];
-      if (x) out.push(`${i === 0 ? 'hoje' : i === 1 ? 'amanhã' : nomes[dia.getDay()]} (${dia.getDate()}/${dia.getMonth() + 1}) às ${x}h`);
-    }
-    dia = new Date(dia); dia.setDate(dia.getDate() + 1); h = -1;
+const SLOT_MIN = 20, GRADE_INI = 9 * 60, GRADE_FIM = 18 * 60; // reuniões a cada 20 min, 09:00 até 17:40 (última), seg–sex
+const chaveSlot = d => { const l = new Date(d.toLocaleString('en-US', { timeZone: TZ })); return `${l.getFullYear()}-${String(l.getMonth() + 1).padStart(2, '0')}-${String(l.getDate()).padStart(2, '0')} ${String(l.getHours()).padStart(2, '0')}:${String(l.getMinutes()).padStart(2, '0')}`; };
+function ajustarGrade(quando) { // encaixa um horário na grade de 20 min (arredonda para o slot mais próximo)
+  const l = new Date(quando.toLocaleString('en-US', { timeZone: TZ })); const m = l.getHours() * 60 + l.getMinutes();
+  const alvo = Math.max(GRADE_INI, Math.min(GRADE_FIM - SLOT_MIN, Math.round(m / SLOT_MIN) * SLOT_MIN));
+  return new Date(quando.getTime() + (alvo - m) * 60_000);
+}
+let agendaCache = { t: 0, ocupados: {} }; // closer -> Set de slots (chave local) com reunião pendente
+async function agendaOcupada(force) {
+  if (!force && Date.now() - agendaCache.t < 60_000) return agendaCache.ocupados;
+  const acts = await GET(`activities?select=responsible,date_time&type=eq.meeting&status=eq.pending&date_time=gte.${new Date(Date.now() - 3600_000).toISOString()}&date_time=lte.${new Date(Date.now() + 21 * 864e5).toISOString()}&limit=2000`);
+  const oc = {}; for (const a of acts) { if (!a.responsible) continue; (oc[a.responsible] ||= new Set()).add(chaveSlot(ajustarGrade(new Date(a.date_time)))); }
+  agendaCache = { t: Date.now(), ocupados: oc }; return oc;
+}
+const poolDoHorario = quando => { const l = new Date(quando.toLocaleString('en-US', { timeZone: TZ })); const dow = l.getDay(), hm = l.getHours() * 60 + l.getMinutes(); const comercial = dow >= 1 && dow <= 5 && hm >= GRADE_INI && hm < GRADE_FIM; return { comercial, pool: comercial ? CFG.closersComercial : CFG.closersFora, outro: comercial ? CFG.closersFora : CFG.closersComercial }; };
+function livresNoSlot(quando, oc, nomes) { const k = chaveSlot(quando); return nomes.filter(n => !(oc[n] && oc[n].has(k))); }
+let nomesClosers = { comercial: [], fora: [] }; // preenchido por closersDisponiveis / horariosSugeridos a partir do list-users
+async function carregarClosers() {
+  if (nomesClosers.comercial.length) return nomesClosers;
+  const u = await FN('list-users', {}); const arr = Array.isArray(u) ? u : (u.users || u.data || []);
+  nomesClosers = { comercial: arr.filter(x => x.active && CFG.closersComercial.includes(norm(x.name))).map(x => x.name), fora: arr.filter(x => x.active && CFG.closersFora.includes(norm(x.name))).map(x => x.name), todos: arr };
+  return nomesClosers;
+}
+async function proximosSlotsLivres(n = 2, aPartirDe = new Date(), espalhar = true) { // slots da grade com pelo menos um closer comercial livre
+  const oc = await agendaOcupada(); const cl = await carregarClosers(); const out = []; const nomes = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+  let t = new Date(Math.max(aPartirDe.getTime(), Date.now() + 90 * 60_000)); t = ajustarGrade(t); if (t < aPartirDe) t = new Date(t.getTime() + SLOT_MIN * 60_000);
+  let ultimoDia = '';
+  for (let i = 0; i < 400 && out.length < n; i++, t = new Date(t.getTime() + SLOT_MIN * 60_000)) {
+    const l = new Date(t.toLocaleString('en-US', { timeZone: TZ })); const hm = l.getHours() * 60 + l.getMinutes();
+    if (l.getDay() === 0 || l.getDay() === 6 || hm < GRADE_INI || hm >= GRADE_FIM) continue;
+    if (!livresNoSlot(t, oc, cl.comercial).length && !livresNoSlot(t, oc, cl.fora).length) continue;
+    const dia = chaveSlot(t).slice(0, 10); if (espalhar && dia === ultimoDia) continue; // um horário por dia, dias diferentes
+    const hoje = chaveSlot(new Date()).slice(0, 10), amanha = chaveSlot(new Date(Date.now() + 864e5)).slice(0, 10);
+    out.push({ quando: t, texto: `${dia === hoje ? 'hoje' : dia === amanha ? 'amanhã' : nomes[l.getDay()]} (${l.getDate()}/${l.getMonth() + 1}) às ${String(l.getHours()).padStart(2, '0')}:${String(l.getMinutes()).padStart(2, '0')}` });
+    ultimoDia = dia;
+    if (espalhar && out.length === 1) t = new Date(t.getTime() + 5 * 3600_000); // segundo horário em outro turno/dia
   }
   return out;
 }
+let horariosCache = { t: 0, lista: [] };
+function horariosSugeridos() { return horariosCache.lista.length ? horariosCache.lista.map(h => h.texto) : ['próximo dia útil às 09:00 ou às 14:00']; }
+async function atualizarHorarios() { try { horariosCache = { t: Date.now(), lista: await proximosSlotsLivres(2) }; } catch (e) { log({ ev: 'erro_horarios', erro: String(e).slice(0, 120) }); } }
 
 // ---------- transcrição ----------
 const PY = env.RADAR_PY || path.join(HERE, '..', 'inbox', 'venv', 'bin', 'python'); // RADAR_PY no .env para outro interpretador (VPS/Docker)
@@ -484,38 +511,26 @@ async function atualizarCRM(conv, ctx, r) {
 
 // ---------- agendamento no CRM ----------
 async function closersDisponiveis(quandoUTC) {
-  const u = await FN('list-users', {});
-  const arr = Array.isArray(u) ? u : (u.users || u.data || []);
-  const ehCloser = x => x.active && (x.role === 'closer' || x.secondaryRole === 'closer' || /closer/i.test(x.roleName || '') || /closer/i.test(x.secondaryRoleName || ''));
-  // horário comercial (seg–sex 09:12–18:00) → Ricardo e David; fora disso / fim de semana → Amanda e Luís
-  const local = new Date(quandoUTC.toLocaleString('en-US', { timeZone: TZ })); const dow = local.getDay(), hm = local.getHours() * 60 + local.getMinutes();
-  const comercial = dow >= 1 && dow <= 5 && hm >= 9 * 60 + 12 && hm <= 18 * 60;
-  const pool = comercial ? CFG.closersComercial : CFG.closersFora, outro = comercial ? CFG.closersFora : CFG.closersComercial;
-  let closers = arr.filter(x => x.active && pool.includes(norm(x.name)));
-  if (!closers.length) closers = arr.filter(x => x.active && outro.includes(norm(x.name)));
-  if (!closers.length) closers = arr.filter(ehCloser);
-  if (!closers.length) throw new Error('nenhum closer ativo no CRM (ajuste CLOSERS_COMERCIAL/CLOSERS_FORA no .env)');
-  log({ ev: 'closer_pool', comercial, candidatos: closers.map(c => c.name) });
-  const ini = new Date(quandoUTC.getTime() - 45 * 60_000).toISOString(), fim = new Date(quandoUTC.getTime() + 45 * 60_000).toISOString();
-  const dia0 = new Date(quandoUTC); dia0.setUTCHours(0, 0, 0, 0); const dia1 = new Date(dia0.getTime() + 864e5);
-  const ocupados = await GET(`activities?select=responsible&type=eq.meeting&status=eq.pending&date_time=gte.${ini}&date_time=lte.${fim}`);
-  const noDia = await GET(`activities?select=responsible&type=eq.meeting&date_time=gte.${dia0.toISOString()}&date_time=lt.${dia1.toISOString()}`);
-  const carga = n => noDia.filter(a => a.responsible === n).length;
-  let livres = closers.filter(c => !ocupados.some(a => a.responsible === c.name));
-  if (!livres.length) { // os closers do horário estão ocupados nesse slot → tenta o outro grupo; se ninguém, marca mesmo assim e avisa o conflito
-    const outros = arr.filter(x => x.active && outro.includes(norm(x.name)) && !ocupados.some(a => a.responsible === x.name));
-    if (outros.length) { log({ ev: 'closer_outro_grupo', slot: quandoUTC.toISOString(), candidatos: outros.map(c => c.name) }); livres = outros; }
-    else { log({ ev: 'closer_conflito', slot: quandoUTC.toISOString() }); await alertar(`⚠️ Conflito de agenda: todos os closers já têm reunião perto de ${quandoUTC.toLocaleString('pt-BR', { timeZone: TZ })}. Marquei mesmo assim — vale redistribuir.`); }
-  }
-  return (livres.length ? livres : closers).sort((a, b) => carga(a.name) - carga(b.name)); // ponytail: menos reuniões no dia primeiro
+  const cl = await carregarClosers(); const oc = await agendaOcupada(true);
+  const { comercial, pool, outro } = poolDoHorario(quandoUTC);
+  const nomesPool = cl.todos.filter(x => x.active && pool.includes(norm(x.name))).map(x => x.name);
+  const nomesOutro = cl.todos.filter(x => x.active && outro.includes(norm(x.name))).map(x => x.name);
+  let livres = livresNoSlot(quandoUTC, oc, nomesPool);
+  if (!livres.length) { livres = livresNoSlot(quandoUTC, oc, nomesOutro); if (livres.length) log({ ev: 'closer_outro_grupo', slot: quandoUTC.toISOString(), candidatos: livres }); }
+  if (!livres.length) { const e = new Error('CONFLITO: nenhum closer livre em ' + chaveSlot(quandoUTC)); e.conflito = true; throw e; } // REGRA: nunca agendar em cima de outra reunião
+  const dia = chaveSlot(quandoUTC).slice(0, 10);
+  const carga = n => [...(oc[n] || [])].filter(k => k.startsWith(dia)).length;
+  log({ ev: 'closer_pool', comercial, livres });
+  return cl.todos.filter(x => livres.includes(x.name)).sort((a, b) => carga(a.name) - carga(b.name)); // ponytail: menos reuniões no dia primeiro
 }
 async function agendarNoCRM(conv, ctx, ag, resumo) {
-  const quando = new Date(`${ag.data}T${ag.hora}:00-03:00`);
+  let quando = new Date(`${ag.data}T${ag.hora}:00-03:00`);
   if (isNaN(quando)) throw new Error('data/hora inválida: ' + JSON.stringify(ag));
+  quando = ajustarGrade(quando); // grade de 20 min a partir das 09:00
   const antiga = estado.reunioes[conv.id];
   if (antiga?.atividade) { // reagendamento: cancela a reunião anterior no CRM e no Google antes de criar a nova
     try { if (antiga.google && antiga.closerEmail) await FN('google-calendar-sync', { action: 'delete', responsibleEmail: antiga.closerEmail, externalEventId: antiga.google }); } catch (e) { log({ ev: 'erro_google', erro: String(e).slice(0, 120) }); }
-    try { await PATCH(`activities?id=eq.${antiga.atividade}`, { status: 'cancelled', notes: `Reagendada por ${CFG.assinatura} para ${ag.texto}.` }); } catch (e) { log({ ev: 'erro_cancelar_atividade', erro: String(e).slice(0, 120) }); }
+    try { await PATCH(`activities?id=eq.${antiga.atividade}`, { status: 'done', result: 'Cancelada', notes: `CANCELADA (reagendada por ${CFG.assinatura} para ${ag.texto}).` }); } catch (e) { log({ ev: 'erro_cancelar_atividade', erro: String(e).slice(0, 120) }); }
     log({ ev: 'reagendado', conversa: conv.id, de: antiga.quando, para: quando.toISOString() });
   }
   const [closer] = await closersDisponiveis(quando);
@@ -974,6 +989,7 @@ async function followups() {
 async function rodada() {
   if (fs.existsSync(path.join(HERE, 'PAUSADO'))) return;
   const nivelRisco = await gerirRisco();
+  await atualizarHorarios();
   if (nivelRisco === 'total') { log({ ev: 'pulo_risco_total', motivo: estado.risco.motivo }); return; } // observa, não envia nada
   let convs = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem,ultima_mensagem_em,aguardando_resposta_desde&status=eq.aberta&aguardando_resposta_desde=not.is.null&order=aguardando_resposta_desde.asc&limit=100`);
   if (SO_UMA) convs = convs.filter(c => c.id === SO_UMA);
@@ -1024,6 +1040,9 @@ async function rodada() {
   if (flag('--lembretes-teste')) { process.argv.push('--simular'); await (async () => { const sn = await sinaisDeRisco().catch(() => null); })(); await lembretes(); return; }
   if (flag('--fila40k')) { console.log('fila 40k+:', await montarFila40k(), 'leads →', FILA40K); return; }
   if (flag('--fila40k-teste')) { await abordagem40k(+arg('--fila40k-teste', 2)); return; }
+  if (flag('--enviar-texto')) { const i = process.argv.indexOf('--enviar-texto'); const [cid, texto] = process.argv.slice(i + 1, i + 3); const [conv] = await GET(`whatsapp_conversas?select=id,telefone,numero_id,nome_contato,contact_id&id=eq.${cid}`); try { await enviar(conv, [semTravessao(texto)]); } catch (e) { const n = await numeroEnvio(); const res = await FN('whatsapp-send', { numero_id: n.id, telefone: conv.telefone, contact_id: conv.contact_id || null, texto: semTravessao(texto) }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; console.log('(enviado pelo número ativo', n.nome, 'porque o da conversa falhou)'); } console.log('✓ enviado para', conv.nome_contato || conv.telefone); return; }
+  if (flag('--cancelar')) { const i = process.argv.indexOf('--cancelar'); const [atvId, motivo] = process.argv.slice(i + 1, i + 3); const [atv] = await GET(`activities?select=id,title,responsible,google_event_id&id=eq.${atvId}`); const cl = await carregarClosers(); const u = cl.todos.find(x => x.name === atv.responsible); try { if (atv.google_event_id && u?.email) await FN('google-calendar-sync', { action: 'delete', responsibleEmail: u.email, externalEventId: atv.google_event_id }); } catch {} await PATCH(`activities?id=eq.${atvId}`, { status: 'done', result: 'Cancelada', notes: 'CANCELADA: ' + (motivo || 'cancelada') }); for (const [cid, r] of Object.entries(estado.reunioes)) if (r.atividade === atvId) { delete estado.reunioes[cid]; delete estado.agendados[cid]; } fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1)); console.log('✓ cancelada:', atv.title, '(', atv.responsible, ')'); return; }
+  if (flag('--agenda')) { const oc = await agendaOcupada(true); for (const [n, set] of Object.entries(oc)) console.log(n + ': ' + [...set].sort().join(', ')); console.log('livres:', (await proximosSlotsLivres(6)).map(x => x.texto).join(' | ')); return; }
   if (flag('--saude')) { const sn = await sinaisDeRisco(); console.log(JSON.stringify({ risco: estado.risco, abordagemPausada: abordagemPausada(), ...sn }, null, 1)); return; }
   if (flag('--qualificar')) { // node radar.mjs --qualificar <conversa_id> | hoje  → preenche negócio/campos no CRM a partir da conversa, sem enviar nada
     const alvo = arg('--qualificar', '');

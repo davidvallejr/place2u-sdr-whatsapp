@@ -6,3 +6,5 @@
 - 2026-11-14T02:47 · Jacielle Araujo (558197397372) · segunda 16/11 às 10h (2026-11-16 10:00)Ricardo Gomes, já na agenda do Google · quente
 - 2026-11-14T03:22 · Never lose your faith🙏🏼 (557194051923) · segunda 16/11 às 10h (2026-11-16 10:00)David do valle, já na agenda do Google · morno
 - 2026-11-14T10:18 · Maurício (558192444841) · segunda 16/11 às 10h (2026-11-16 10:00)Ricardo Gomes, já na agenda do Google · quente
+- 2026-11-14T12:30 · 🌟 (5527997212120) · terça 17/11 às 14h (2026-11-17 14:00)Amanda Augusto, já na agenda do Google · quente
+- 2026-11-14T12:31 · João Batista (5512981098107) · terça 17/11 às 14h (2026-11-17 14:00)Luis Fernando, já na agenda do Google · morno

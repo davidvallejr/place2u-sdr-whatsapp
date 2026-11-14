@@ -1,5 +1,5 @@
 {
- "atualizado": "2026-11-14T10:51:28.934Z",
+ "atualizado": "2026-11-14T12:17:18.895Z",
  "conversas": 16,
  "cases": {
   "Inovar Utilidades": {
@@ -195,6 +195,11 @@
    "usos": 4,
    "respostas": 2,
    "reunioes": 0
+  },
+  "09h": {
+   "usos": 2,
+   "respostas": 1,
+   "reunioes": 1
   },
   "20h": {
    "usos": 2,

@@ -1,4 +1,4 @@
-## Aprendizados do radar (últimos 30 dias, 16 conversas conduzidas, atualizado 14/11/2026, 07:51:28)
+## Aprendizados do radar (últimos 30 dias, 16 conversas conduzidas, atualizado 14/11/2026, 09:17:18)
 Use isto como viés, não como regra: prefira os cases que estão gerando resposta e reunião; evite os que não geram.
 ### Cases que mais geram reunião/resposta
 - Inovar Utilidades: 2 uso(s), 2 resposta(s), 2 reunião(ões)
