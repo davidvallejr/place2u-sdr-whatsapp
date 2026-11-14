@@ -23,3 +23,8 @@ base-crm/crm-dump.json
 base-crm/tsv/
 base-crm/*.xlsx
 base-crm/*.b64
+
+# base de e-mail (dados pessoais ficam locais)
+email-bf/perdidos.json
+email-bf/*.csv
+email-bf/estado.json

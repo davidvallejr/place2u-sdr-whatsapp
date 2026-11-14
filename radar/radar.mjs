@@ -348,7 +348,8 @@ function montarPrompt(conv, ctx, msgs, extra = '') {
   const canais = [['Shopee', conta(/shopee|shopi|chopi|chupita/gi)], ['Mercado Livre', conta(/mercado ?livre|mercado ?olivo|\bml\b/gi)], ['Amazon', conta(/amazon/gi)], ['TikTok', conta(/tiktok/gi)]].sort((a, b) => b[1] - a[1]);
   const canal = canais[0][1] > 0 ? canais[0][0] : (ctx.campos?.['Marketplace escolhido'] || '');
   const cs = escolherCases(textoTodos, dadosCRM, canal);
-  const bf = ofertaBF(leadDaFila(conv.telefone));
+  const lbf = leadDaFila(conv.telefone) || leadDoEmailBF(conv.telefone);
+  const bf = ofertaBF(lbf) + (lbf?.origem === 'email-bf' ? `\nEste lead recebeu o e-mail de Black Friday e foi ELE quem chamou no WhatsApp (negócio anterior perdido: ${lbf['Motivo da perda'] || 'sem motivo registrado'}). Reconheça a condição pelo nome, sem reexplicar tudo, faça 1 pergunta sobre como está a operação hoje e leve pra conversa de 15 min com o especialista.` : '');
   const ancoraUsada = !!estado.ancora[conv.id];
   return `## Dados do lead (CRM)\n${JSON.stringify(ctx, null, 1)}\n\n## Conversa (mais antiga → mais recente; horário de Brasília)\n${transcript}\n\n## Cases disponíveis para esta conversa (use no máximo 1, no formato situação → ação → número)\n${cs.map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}, ${c.produto || ''}${c.tempo ? ', ' + c.tempo : ''}): ${c.conquista}`).join('\n')}\n\n## Horários para oferecer\n${horariosSugeridos().join(' ou ')}\n\n## Campos do CRM ainda vazios (preencha pelo bloco crm quando souber; a próxima pergunta deve buscar um deles, em ordem de importância)\n${camposVazios(ctx).map(x => '- ' + x).join('\n') || '- nenhum'}\n\n${bf ? bf + '\n\n' : ''}${aprendizadosTxt}\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')} (${['domingo','segunda','terça','quarta','quinta','sexta','sábado'][agoraSP().getDay()]}). Se o lead confirmou dia e hora — inclusive com um simples 'ok', 'pode ser', 'confirmado' ou 👍 a um horário que você ofereceu — preencha agendamento com a data em YYYY-MM-DD (calcule a partir de hoje) e hora HH:MM, e faça uma pergunta de preenchimento na mesma resposta. Preencha o bloco crm com tudo que a conversa já revelou; os campos que destravam o negócio no CRM são DOR, Objetivos e Produto Ideal (com justificativa) — se algum estiver vazio, a sua próxima pergunta deve buscá-lo de forma natural (SPIN), sem interrogatório. ${ancoraUsada ? 'A piada dos 50 mil JÁ foi usada nesta conversa — não repita.' : ''}\n${extra || 'A última mensagem é do LEAD e está sem resposta. Decida a ação e, se for responder, escreva de 1 a 3 mensagens curtas como ' + CFG.remetente + ', sem assinar.'}${conv.viaOutro ? ' AVISO: o número por onde você falava com ele caiu; esta resposta sai de outro número seu. Comece com uma frase curta avisando que está respondendo por este número pra ele não ficar sem retorno.' : ''}${estado.agendados[conv.id] ? ' Reunião JÁ marcada (' + estado.agendados[conv.id] + '): não reagende nem repita confirmação; responda ao que ele disse e, se houver campo vazio importante, faça UMA pergunta natural para preenchê-lo.' : ''} Responda só o JSON.`;
 }
@@ -743,6 +744,12 @@ function ofertaBF(lead) {
   return `## Oferta Black Friday para este lead (válida até 27/11)\n${o}${lead.Parcelas ? ` · parcelamento em até ${lead.Parcelas}×` : ''}\nRegra: pode oferecer a condição pelo NOME e pelo formato (o que inclui, parcelas, garantia, % que já está no texto), nunca em reais. O valor sai na conversa com o especialista.`;
 }
 const leadDaFila = tel => lerFila().find(l => l.Telefone.replace(/\D/g, '') === (tel || '').replace(/\D/g, ''));
+const P_EMAIL_BF = path.join(HERE, '../email-bf/perdidos.json');
+function leadDoEmailBF(tel) { // perdido que recebeu o e-mail de Black Friday (email-bf/enviar.mjs) e chamou no WhatsApp: mesma oferta do e-mail, pelo nome
+  if (!fs.existsSync(P_EMAIL_BF)) return null; const t = (tel || '').replace(/\D/g, ''); if (!t) return null;
+  const vs = new Set(variantesTel(t)); const l = JSON.parse(fs.readFileSync(P_EMAIL_BF, 'utf8')).find(x => vs.has(x.telefone));
+  return l ? { 'ID CRM': l.deal_id, Nome: l.nome, Empresa: l.empresa, Telefone: l.telefone, 'Motivo da perda': l.motivo, 'Observação da perda': l.obs, Recorte: l.recorte, 'Oferta BF': l.oferta, Parcelas: l.parcelas, origem: 'email-bf' } : null;
+}
 async function numeroEnvio() {
   const ns = await GET('whatsapp_numeros?select=id,nome,telefone,ativo,estado&ativo=eq.true');
   return ns.find(n => norm(n.nome) === norm(CFG.numeroNome)) || ns.find(n => n.estado === 'open') || ns[0];

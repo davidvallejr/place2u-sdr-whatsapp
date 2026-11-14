@@ -1,0 +1,9 @@
+{
+  "_regra": "recorte por motivo da perda (e valor da proposta quando o motivo é orçamento). Edite aqui; o enviar.mjs --montar recalcula. Nunca coloque valor em reais no e-mail.",
+  "R1 Entrada": { "oferta": "Plano de entrada: Consultoria de 1 mês + diagnóstico da conta (upgrade para Assessoria sem taxa)", "parcelas": 3, "validade": "27/11", "assunto": "{nome}, uma condição de Black pra tu começar no marketplace sem susto" },
+  "R2 Ajuste de ticket": { "oferta": "Assessoria 3 meses no ticket de entrada (mesmo escopo da proposta)", "parcelas": 3, "validade": "27/11", "assunto": "{nome}, a proposta pra {empresa} ficou mais leve na Black" },
+  "R3 Parcelamento": { "oferta": "Assessoria 3 meses em 12× no cartão, sem juros", "parcelas": 12, "validade": "27/11", "assunto": "{nome}, 12x sem juros na Black pra {empresa}" },
+  "R5 Migração": { "oferta": "Condição de migração: 1º mês com 50% + auditoria do que a concorrência fez", "parcelas": 3, "validade": "30/11", "assunto": "{nome}, condição de migração na Black (e uma auditoria de graça)" },
+  "R6 Prova": { "oferta": "Diagnóstico gratuito + 30 dias com garantia (não gostou, não paga o 2º mês)", "parcelas": 3, "validade": "27/11", "assunto": "{nome}, 30 dias com garantia: se não fizer sentido, tu não paga o 2º mês" },
+  "excluir_motivos": ["Produto incompatível com o marketplace"]
+}

@@ -1,0 +1,156 @@
+#!/usr/bin/env node
+// E-mail de Black Friday para todos os negócios perdidos do CRM (todos os funis), via ActiveCampaign.
+//   node enviar.mjs --montar     # (re)monta perdidos.json a partir do CRM (exclui quem tem negócio aberto/ganho agora)
+//   node enviar.mjs --previa     # grava previa-<recorte>.html e imprime assuntos; não envia
+//   node enviar.mjs              # sincroniza contatos no AC (lista + tag por recorte) e agenda as campanhas em lotes; idempotente
+// O e-mail NUNCA traz valor em reais: só o nome/formato da condição e o botão "me chama no WhatsApp" (o lead é quem inicia a conversa).
+import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const lerEnv = f => fs.existsSync(f) ? Object.fromEntries(fs.readFileSync(f, 'utf8').split('\n').filter(l => l.includes('=') && !l.trim().startsWith('#')).map(l => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()])) : {};
+const ENV = { ...lerEnv(path.join(HERE, '../radar/.env')), ...lerEnv(path.join(HERE, '.env')) };
+const CFG = { acUrl: (ENV.AC_URL || '').replace(/\/$/, ''), acKey: ENV.AC_API_KEY || '', from: ENV.AC_FROM_EMAIL || 'david@place2u.com.br', fromName: ENV.AC_FROM_NAME || 'David do Valle | Place2u', zap: ENV.WHATSAPP || '5513997559198', lote: +(ENV.LOTE || 150), intervalo: +(ENV.INTERVALO_MIN || 40), hIni: +(ENV.HORA_INI || 9), hFim: +(ENV.HORA_FIM || 18) };
+const REC = JSON.parse(fs.readFileSync(path.join(HERE, 'recortes.json'), 'utf8'));
+const P_LEADS = path.join(HERE, 'perdidos.json'), P_EST = path.join(HERE, 'estado.json'), P_LOG = path.join(HERE, 'log', 'envios.jsonl');
+const estado = fs.existsSync(P_EST) ? JSON.parse(fs.readFileSync(P_EST, 'utf8')) : { listas: {}, campanhas: {}, sincronizados: {} };
+const salvar = () => fs.writeFileSync(P_EST, JSON.stringify(estado, null, 1));
+const log = o => { const l = JSON.stringify({ t: new Date().toISOString(), ...o }); console.log(l); fs.appendFileSync(P_LOG, l + '\n'); };
+const flag = f => process.argv.includes(f);
+const primeiroNome = n => (n || '').trim().split(/\s+/)[0].replace(/^./, c => c.toUpperCase()) || 'tudo bem';
+
+// ---------- recorte ----------
+function recorteDe(motivo, valor) {
+  const m = (motivo || '').toLowerCase();
+  if (m.includes('concorr')) return 'R5 Migração';
+  if (m.includes('valor') || m.includes('objeção') || m.includes('estruturar')) return 'R6 Prova';
+  if (m.includes('orçamento')) return (valor || 0) < 4000 ? 'R1 Entrada' : (valor || 0) < 8000 ? 'R2 Ajuste de ticket' : 'R3 Parcelamento';
+  return 'R6 Prova'; // timing, sumiu, desistiu, sem maturidade, vazio: prova sem risco é o que reabre a conversa
+}
+
+// ---------- CRM ----------
+async function crm() {
+  const base = ENV.CRM_URL || 'https://crm.place2u.com.br';
+  const html = await (await fetch(base)).text(); const js = html.match(/assets\/index-[^"']+\.js/)[0]; const src = await (await fetch(base + '/' + js)).text();
+  const key = src.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/)[0];
+  const r = await fetch(base + '/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: key, 'content-type': 'application/json' }, body: JSON.stringify({ email: ENV.CRM_EMAIL, password: ENV.CRM_PASSWORD }) });
+  const tk = (await r.json()).access_token; if (!tk) throw new Error('login CRM falhou');
+  return async q => { const x = await fetch(base + '/rest/v1/' + q, { headers: { apikey: key, authorization: 'Bearer ' + tk } }); const d = await x.json(); if (!x.ok) throw new Error(q.slice(0, 60) + ' → ' + JSON.stringify(d).slice(0, 200)); return d; };
+}
+async function montar() {
+  const GET = await crm();
+  const funis = Object.fromEntries((await GET('funnels?select=id,name')).map(f => [f.id, f.name]));
+  const st = Object.fromEntries((await GET('funnel_stages?select=id,funnel_id')).map(s => [s.id, funis[s.funnel_id]]));
+  const lr = Object.fromEntries((await GET('loss_reasons?select=id,name')).map(x => [x.id, x.name.replace('❌ PERDA: ', '')]));
+  const pag = async (q) => { let all = [], off = 0; while (true) { const p = await GET(`${q}&offset=${off}&limit=500`); all.push(...p); if (p.length < 500) break; off += 500; } return all; };
+  const perdidos = await pag('deals?status=eq.lost&select=id,value,stage_id,loss_reason_id,loss_notes,updated_at,contact:contacts!inner(id,name,email,phone),organization:organizations(name)&contact.email=not.is.null&order=updated_at.desc');
+  const ativos = new Set((await pag('deals?status=in.(open,won)&select=contact_id')).map(d => d.contact_id)); // quem tem negócio aberto ou ganho agora não recebe
+  const seen = new Set(), out = [];
+  for (const d of perdidos) {
+    const e = (d.contact.email || '').toLowerCase().trim(); const motivo = lr[d.loss_reason_id] || '';
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(e) || seen.has(e) || ativos.has(d.contact.id) || REC.excluir_motivos.includes(motivo)) continue;
+    seen.add(e); const recorte = recorteDe(motivo, d.value);
+    out.push({ deal_id: d.id, contato_id: d.contact.id, nome: d.contact.name, email: e, telefone: (d.contact.phone || '').replace(/\D/g, ''), empresa: d.organization?.name || '', funil: st[d.stage_id] || '', motivo, obs: d.loss_notes || '', valor: d.value, perdido_em: d.updated_at.slice(0, 10), recorte, oferta: REC[recorte].oferta, parcelas: REC[recorte].parcelas, validade: REC[recorte].validade });
+  }
+  fs.writeFileSync(P_LEADS, JSON.stringify(out, null, 0));
+  const porRec = {}; out.forEach(l => porRec[l.recorte] = (porRec[l.recorte] || 0) + 1);
+  log({ ev: 'base_montada', total: out.length, por_recorte: porRec, excluidos_ativos: ativos.size });
+  return out;
+}
+
+// ---------- e-mail ----------
+const esc = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const LINK_ZAP = `https://wa.me/${CFG.zap}?text=${encodeURIComponent('Oi David, vi teu e-mail da Black Friday. Quero saber da condição.')}`;
+function linkZap() { return LINK_ZAP; }
+function assunto(l) { return REC[l.recorte].assunto.replace('{nome}', primeiroNome(l.nome)).replace('{empresa}', l.empresa || 'tua operação'); }
+function html(l) {
+  const nome = primeiroNome(l.nome), emp = esc(l.empresa || 'tua operação');
+  const contexto = l.recorte === 'R5 Migração' ? `A gente conversou há um tempo sobre ${emp} no marketplace e tu seguiu por outro caminho. Sem drama, cara: às vezes a gente precisa testar pra comparar.`
+    : l.recorte === 'R6 Prova' ? `A gente conversou há um tempo sobre ${emp} no marketplace e não fechou naquele momento. Normal: timing é tudo, e eu sei que confiar num serviço sem ver é difícil.`
+    : `A gente conversou há um tempo sobre ${emp} no marketplace e o que travou foi o investimento, não a vontade. Eu entendo: caixa é caixa.`;
+  const corpo = `
+<div style="margin:0;padding:0;background:#f4f4f4;font-family:Arial,Helvetica,sans-serif;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f4f4f4;"><tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;">
+<tr><td style="background:#111111;padding:22px 28px;color:#ffffff;font-size:14px;letter-spacing:2px;">PLACE2U <span style="color:#ff6a13;">● BLACK FRIDAY</span></td></tr>
+<tr><td style="padding:28px 28px 8px;color:#222;font-size:16px;line-height:1.55;">
+<p style="margin:0 0 14px;">Oi ${esc(nome)}, aqui é o David, da Place2u.</p>
+<p style="margin:0 0 14px;">${contexto}</p>
+<p style="margin:0 0 14px;">Só que a Black chegou e eu separei uma condição que só vale pra quem já conversou com a gente:</p>
+</td></tr>
+<tr><td style="padding:0 28px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="background:#fff3eb;border-left:5px solid #ff6a13;padding:16px 18px;color:#111;font-size:17px;line-height:1.45;font-weight:bold;">${esc(l.oferta)}<div style="font-weight:normal;font-size:14px;color:#555;margin-top:6px;">${l.parcelas ? `em até ${l.parcelas}x · ` : ''}válida até ${esc(l.validade)}</div></td></tr></table></td></tr>
+<tr><td style="padding:18px 28px 8px;color:#222;font-size:16px;line-height:1.55;">
+<p style="margin:0 0 14px;">Não vou mandar valor por e-mail de propósito. Eu quero entender como tá a tua operação hoje antes de falar de número, porque a condição certa depende disso. É uma conversa de 15 minutos, sem compromisso.</p>
+<p style="margin:0 0 6px;">Me chama no meu WhatsApp que eu mesmo te respondo:</p>
+</td></tr>
+<tr><td align="center" style="padding:10px 28px 22px;"><a href="${linkZap()}" style="background:#25D366;color:#ffffff;text-decoration:none;font-weight:bold;font-size:17px;padding:15px 30px;border-radius:999px;display:inline-block;">Me chama no WhatsApp</a></td></tr>
+<tr><td style="padding:0 28px 26px;color:#444;font-size:15px;line-height:1.55;">
+<p style="margin:0 0 10px;">Se não fizer sentido agora, de boa: responde esse e-mail com um "depois" que eu não insisto.</p>
+<p style="margin:0;">Tamo junto,<br><strong>David do Valle</strong><br>Place2u · assessoria de marketplace</p>
+</td></tr>
+<tr><td style="background:#fafafa;padding:16px 28px;color:#888;font-size:11px;line-height:1.5;">%SENDER-INFO-SINGLELINE%<br>Não quer mais receber? <a href="%UNSUBSCRIBELINK%" style="color:#888;">Clique aqui</a></td></tr>
+</table></td></tr></table></div>`;
+  const texto = `Oi ${nome}, aqui é o David, da Place2u.\n\n${contexto.replace(/<[^>]+>/g, '')}\n\nA Black chegou e eu separei uma condição só pra quem já conversou com a gente:\n${l.oferta}${l.parcelas ? ` (em até ${l.parcelas}x)` : ''}, válida até ${l.validade}.\n\nNão mando valor por e-mail de propósito: quero entender a tua operação hoje antes de falar de número. 15 minutos, sem compromisso.\n\nMe chama no meu WhatsApp: ${linkZap()}\n\nSe não fizer sentido agora, responde "depois" que eu não insisto.\n\nTamo junto,\nDavid do Valle · Place2u\n\n%SENDER-INFO-SINGLELINE%\nSair da lista: %UNSUBSCRIBELINK%`;
+  return { html: corpo, texto };
+}
+
+// ---------- ActiveCampaign ----------
+async function v3(p, body) { const r = await fetch(`${CFG.acUrl}/api/3/${p}`, { method: body ? 'POST' : 'GET', headers: { 'Api-Token': CFG.acKey, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); const d = await r.json().catch(() => ({})); if (!r.ok && r.status !== 422) throw new Error(`AC v3 ${p} → ${r.status} ${JSON.stringify(d).slice(0, 200)}`); return d; }
+async function v1(action, form) { const fd = new URLSearchParams({ api_key: CFG.acKey, api_action: action, api_output: 'json', ...form }); const r = await fetch(`${CFG.acUrl}/admin/api.php?api_key=${encodeURIComponent(CFG.acKey)}&api_action=${action}&api_output=json`, { method: 'POST', body: fd }); const d = await r.json().catch(() => ({})); if (!r.ok || d.result_code === 0) throw new Error(`AC v1 ${action} → ${r.status} ${JSON.stringify(d).slice(0, 200)}`); return d; }
+async function lista(nome) {
+  if (estado.listas[nome]) return estado.listas[nome];
+  const ex = await v3(`lists?filters[name]=${encodeURIComponent(nome)}`); let id = ex.lists?.find(l => l.name === nome)?.id;
+  if (!id) { const c = await v3('lists', { list: { name: nome, stringid: nome.toLowerCase().replace(/[^a-z0-9]+/g, '-'), sender_url: 'https://place2u.com.br', sender_reminder: 'Você conversou com a Place2u sobre marketplace.' } }); id = c.list?.id; if (!id) throw new Error('lista não criada: ' + JSON.stringify(c).slice(0, 200)); }
+  estado.listas[nome] = id; salvar(); return id;
+}
+async function campoEmpresa() { // campo personalizado EMPRESA (merge tag %EMPRESA%, mesmo contrato das réguas Place2u)
+  if (estado.campoEmpresa) return estado.campoEmpresa;
+  const ex = await v3('fields?limit=100'); let id = ex.fields?.find(f => (f.perstag || '').toUpperCase() === 'EMPRESA' || f.title === 'EMPRESA')?.id;
+  if (!id) { const c = await v3('fields', { field: { title: 'EMPRESA', type: 'text', perstag: 'EMPRESA', visible: 1 } }); id = c.field?.id; }
+  if (!id) throw new Error('campo EMPRESA não criado'); estado.campoEmpresa = id; salvar(); return id;
+}
+async function sincronizar(l, listaId) {
+  if (estado.sincronizados[l.email]) return;
+  const [first, ...rest] = (l.nome || '').trim().split(/\s+/);
+  const c = await v3('contact/sync', { contact: { email: l.email, firstName: first || '', lastName: rest.join(' '), phone: l.telefone || '', fieldValues: [{ field: await campoEmpresa(), value: l.empresa || 'tua operação' }] } });
+  const cid = c.contact?.id; if (!cid) throw new Error('sync: ' + JSON.stringify(c).slice(0, 200));
+  await v3('contactLists', { contactList: { list: listaId, contact: cid, status: 1 } });
+  const tagNome = 'bf2026-perdido-' + l.recorte.slice(0, 2).toLowerCase();
+  if (!estado.tags) estado.tags = {}; if (!estado.tags[tagNome]) { const t = await v3('tags', { tag: { tag: tagNome, tagType: 'contact' } }); estado.tags[tagNome] = t.tag?.id || (await v3(`tags?search=${tagNome}`)).tags?.[0]?.id; }
+  if (estado.tags[tagNome]) await v3('contactTags', { contactTag: { contact: cid, tag: estado.tags[tagNome] } });
+  estado.sincronizados[l.email] = { ac: cid, lista: listaId, t: new Date().toISOString() }; salvar();
+}
+function proximoHorario(i) { // lotes espaçados dentro da janela comercial (seg–sex); fora dela, próximo dia útil 09:30. SP = UTC-3 fixo
+  const H = 3600e3, OFF = 3 * H; let t = Date.now() - OFF + 20 * 60e3; // "epoch SP"
+  const ok = x => { const d = new Date(x); return d.getUTCDay() > 0 && d.getUTCDay() < 6 && d.getUTCHours() >= CFG.hIni && d.getUTCHours() < CFG.hFim; };
+  const avancar = x => { const d = new Date(x); d.setUTCHours(CFG.hIni, 30, 0, 0); if (x >= d.getTime()) d.setUTCDate(d.getUTCDate() + 1); while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1); return d.getTime(); };
+  if (!ok(t)) t = avancar(t);
+  for (let k = 0; k < i; k++) { t += CFG.intervalo * 60e3; if (!ok(t)) t = avancar(t); }
+  const d = new Date(t); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}:00`;
+}
+async function campanha(nome, listaId, exemplo, i) {
+  if (estado.campanhas[nome]) return estado.campanhas[nome];
+  const modelo = { ...exemplo, nome: '%FIRSTNAME%', empresa: '%EMPRESA%' }; // mesmo recorte = mesma oferta; nome e empresa entram por merge tag do AC
+  const { html: h, texto } = html(modelo);
+  const m = await v1('message_add', { format: 'mime', subject: assunto(modelo), fromemail: CFG.from, fromname: CFG.fromName, reply2: CFG.from, priority: 3, charset: 'utf-8', encoding: 'quoted-printable', htmlconstructor: 'editor', html: h, textconstructor: 'editor', text: texto, [`p[${listaId}]`]: listaId });
+  const sdate = proximoHorario(i);
+  const c = await v1('campaign_create', { type: 'single', name: nome, sdate, status: 1, public: 0, tracklinks: 'all', trackreads: 1, [`p[${listaId}]`]: listaId, [`m[${m.id}]`]: 100 });
+  estado.campanhas[nome] = { id: c.id, mensagem: m.id, sdate, lista: listaId }; salvar();
+  log({ ev: 'campanha_agendada', nome, sdate, lista: listaId, campanha: c.id }); return estado.campanhas[nome];
+}
+
+// ---------- main ----------
+(async () => {
+  let leads = fs.existsSync(P_LEADS) ? JSON.parse(fs.readFileSync(P_LEADS, 'utf8')) : [];
+  if (flag('--montar') || !leads.length || !leads[0].recorte) leads = await montar();
+  if (flag('--previa')) { for (const r of Object.keys(REC).filter(k => REC[k].oferta)) { const l = leads.find(x => x.recorte === r); if (!l) continue; fs.writeFileSync(path.join(HERE, `previa-${r.slice(0, 2)}.html`), html(l).html); console.log(`${r} (${leads.filter(x => x.recorte === r).length} leads) → ${assunto(l)}`); } return; }
+  if (!CFG.acUrl || !CFG.acKey) { log({ ev: 'aguardando_chave_ac', leads: leads.length, dica: 'preencha AC_URL e AC_API_KEY em email-bf/.env' }); return; }
+  const grupos = {}; for (const l of leads) (grupos[l.recorte] ||= []).push(l);
+  let i = 0;
+  for (const [rec, ls] of Object.entries(grupos)) {
+    for (let k = 0; k < ls.length; k += CFG.lote) {
+      const nome = `BF26 ${rec} #${k / CFG.lote + 1}`; const lid = await lista(nome);
+      for (const l of ls.slice(k, k + CFG.lote)) { try { await sincronizar(l, lid); } catch (e) { log({ ev: 'erro_sync', email: l.email, erro: String(e).slice(0, 160) }); } }
+      await campanha(nome, lid, ls[k], i++);
+    }
+  }
+  log({ ev: 'ciclo', sincronizados: Object.keys(estado.sincronizados).length, campanhas: Object.keys(estado.campanhas).length });
+})().catch(e => { log({ ev: 'erro', erro: String(e).slice(0, 300) }); process.exit(1); });
