@@ -824,3 +824,7 @@
 {"t":"2026-11-14T13:06:47.874Z","ev":"risco_pausa","nivel":"total","motivo":"0 falhas de status / 14 erros de envio em 30 min","sinais":{"numero":"David Pessoal","estadoNumero":"open","numeroAberto":true,"numeroAtualizado":"2026-11-14T13:05:30.628+00:00","amostra":73,"naoEntregues":0,"taxaNaoEntrega":0,"falhas":0,"errosEnvio30min":14,"idadeDias":0,"aquecendo":true}}
 {"t":"2026-11-14T13:06:49.463Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
 {"t":"2026-11-14T13:06:51.451Z","ev":"diagnostico_risco","horas":10,"quedas":0}
+{"t":"2026-11-14T13:07:09.648Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:07:29.791Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
+{"t":"2026-11-14T13:07:33.498Z","ev":"radar_iniciado","remetente":"David, fundador da Place2u","simular":false,"user":"7776966a-19ba-4d73-b6b1-e4ef34329c32"}
+{"t":"2026-11-14T13:07:33.963Z","ev":"pulo_risco_total","motivo":"0 falhas de status / 14 erros de envio em 30 min"}
