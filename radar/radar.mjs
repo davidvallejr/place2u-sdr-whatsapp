@@ -30,7 +30,10 @@ for (const f of ['.env.example', '.env']) {
   }
 }
 const CFG = {
-  consultoriaDireta: (env.CONSULTORIA_DIRETA || 'sim') !== 'nao', consultoriaBfMes: +(env.CONSULTORIA_BF_MES || 1200), mpProducao: env.MP_PRODUCAO === 'sim',
+  consultoriaDireta: (env.CONSULTORIA_DIRETA || 'sim') !== 'nao', mpProducao: env.MP_PRODUCAO === 'sim',
+  assMin1: +(env.ASSESSORIA_MIN_1_CONTA || 3000), assMin2: +(env.ASSESSORIA_MIN_2_CONTAS || 4200), // assessoria 7 a 40 mil: minimo mensal
+  c40Min1: +(env.CONSULTORIA_40K_1_CONTA || 3300), c40Min2: +(env.CONSULTORIA_40K_2_CONTAS || 4500), // consultoria acima de 40 mil: minimo + 300
+  parcelasAcima6: +(env.PARCELAS_ACIMA_6_MESES || 10), anchorPct: +(env.ANCORA_PCT || 1.4), // parcelas sem juros acima de 6 meses; ancora de 40 pct
   url: env.CRM_URL || 'https://crm.place2u.com.br',
   email: env.CRM_EMAIL, senha: env.CRM_PASSWORD,
   remetente: env.REMETENTE || 'David, fundador da Place2u', assinatura: env.ASSINATURA || 'David do Valle via WhatsApp',
@@ -47,7 +50,7 @@ const CFG = {
   boasVindas: (env.BOASVINDAS || 'sim') !== 'nao', bvAtrasoMin: +env.BOASVINDAS_ATRASO_MIN || 3, bvHoraIni: +env.BOASVINDAS_HORA_INI || 7, bvHoraFim: +env.BOASVINDAS_HORA_FIM || 23,
   followupH: +env.FOLLOWUP_H || 20, maxFollowups: +env.MAX_FOLLOWUPS || 2, followupHumanoH: +env.FOLLOWUP_HUMANO_H || 4, followupLote: +env.FOLLOWUP_LOTE || 3, tickMin: +env.VARREDURA_MIN || 15, bvLote: +env.BOASVINDAS_LOTE || 3,
   closers: (env.CLOSERS || '').split(',').map(x => x.trim()).filter(Boolean).map(x => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')),
-  closersComercial: (env.CLOSERS_COMERCIAL || 'Ricardo Gomes, David do valle').split(',').map(x => x.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')).filter(Boolean),
+  closersComercial: (env.CLOSERS_COMERCIAL || 'Ricardo Gomes, Amanda Augusto, Luis Fernando').split(',').map(x => x.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')).filter(Boolean),
   closersFora: (env.CLOSERS_FORA || 'Amanda Augusto, Luis Fernando').split(',').map(x => x.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')).filter(Boolean),
 };
 const TZ = 'America/Sao_Paulo';
@@ -229,7 +232,8 @@ async function proximosSlotsLivres(n = 2, aPartirDe = new Date(), espalhar = tru
 }
 let horariosCache = { t: 0, lista: [] };
 function horariosSugeridos() { return horariosCache.lista.length ? horariosCache.lista.map(h => h.texto) : ['próximo dia útil às 09:00 ou às 14:00']; }
-async function atualizarHorarios() { try { horariosCache = { t: Date.now(), lista: await proximosSlotsLivres(2) }; } catch (e) { log({ ev: 'erro_horarios', erro: String(e).slice(0, 120) }); } }
+function horariosParaPrompt() { const l = (horariosCache.amplo && horariosCache.amplo.length) ? horariosCache.amplo : horariosCache.lista; return l.length ? l.map(h => h.texto).join(' | ') : 'próximo dia útil às 09:00 ou às 14:00'; } // ele pediu dia/turno? escolha 2 que batam; se já escolheu um, use agendamento
+async function atualizarHorarios() { try { horariosCache = { t: Date.now(), lista: await proximosSlotsLivres(2), amplo: await proximosSlotsLivres(14, new Date(), false) }; } catch (e) { log({ ev: 'erro_horarios', erro: String(e).slice(0, 120) }); } }
 
 // ---------- transcrição ----------
 const PY = env.RADAR_PY || path.join(HERE, '..', 'inbox', 'venv', 'bin', 'python'); // RADAR_PY no .env para outro interpretador (VPS/Docker)
@@ -325,7 +329,7 @@ const SCHEMA = JSON.stringify({
     objecao: { type: ['string', 'null'], description: 'tag obj-* se houve objeção' },
     case_usado: { type: ['string', 'null'], description: 'nome do cliente do case citado, exatamente como na lista' },
     audio_texto: { type: ['string', 'null'], description: 'SÓ quando valer um áudio (lead mandou áudio, quebra de objeção ou confirmação): o MESMO conteúdo da resposta reescrito como fala natural de 15 a 40 s — sem siglas, sem parênteses, números por extenso, frases curtas. Senão null' },
-    venda: { type: ['object', 'null'], additionalProperties: false, description: 'SÓ no modo Consultoria direta e SÓ quando o lead disse claramente que quer fechar a consultoria (aceitou meses e valor). null em qualquer outro caso', properties: { meses: { type: 'integer', enum: [1, 2] }, valor_mes: { type: 'number', description: 'valor mensal combinado em reais, nunca acima do teto da Black' }, forma: { type: 'string', enum: ['Pix', 'Cartão de crédito'] } }, required: ['meses', 'valor_mes', 'forma'] },
+    venda: { type: ['object', 'null'], additionalProperties: false, description: 'SÓ quando o lead é QUENTE e disse claramente qual oferta quer fechar. Direta (até 7 mil): teste_1_mes ou pacote_4_meses. Assessoria (7 a 40 mil) e consultoria acima de 40 mil: assessoria_pacote ou consultoria_40k_pacote, com meses de 6 a 12 e contas 1 ou 2. null em qualquer outro caso', properties: { oferta: { type: 'string', enum: ['teste_1_mes', 'pacote_4_meses', 'assessoria_pacote', 'consultoria_40k_pacote'] }, meses: { type: ['integer', 'null'], description: 'so para pacote: 6 a 12' }, contas: { type: ['integer', 'null'], enum: [1, 2, null], description: 'quantas contas ou marketplaces: 1 ou 2' } }, required: ['oferta', 'meses', 'contas'] },
     card_numero: { type: ['string', 'null'], description: 'se citou um case com número forte, o número em até 22 caracteres para virar imagem (ex.: "R$ 2 mil → R$ 38 mil", "+322% em 1 mês"); senão null' },
   },
   required: ['acao', 'mensagens', 'classificacao', 'motivo', 'agendamento', 'objecao', 'case_usado', 'card_numero', 'audio_texto', 'crm', 'resumo', 'venda'],
@@ -355,8 +359,8 @@ function montarPrompt(conv, ctx, msgs, extra = '') {
   const lbf = estado.vendas?.[conv.id]?.status === 'paid' ? null : (leadDaFila(conv.telefone) || leadDoEmailBF(conv.telefone));
   const bf = ofertaBF(lbf) + (lbf?.origem === 'email-bf' ? `\nEste lead recebeu o e-mail de Black Friday e foi ELE quem chamou no WhatsApp (negócio anterior perdido: ${lbf['Motivo da perda'] || 'sem motivo registrado'}). Reconheça a condição pelo nome, sem reexplicar tudo, faça 1 pergunta sobre como está a operação hoje e leve pra conversa de 15 min com o especialista.` : '');
   const ancoraUsada = !!estado.ancora[conv.id];
-  const direta = blocoDireta(ctx, conv.id);
-  return `## Dados do lead (CRM)\n${JSON.stringify(ctx, null, 1)}\n\n## Conversa (mais antiga → mais recente; horário de Brasília)\n${transcript}\n\n## Cases disponíveis para esta conversa (use no máximo 1, no formato situação → ação → número)\n${cs.map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}, ${c.produto || ''}${c.tempo ? ', ' + c.tempo : ''}): ${c.conquista}`).join('\n')}\n\n## Horários para oferecer\n${horariosSugeridos().join(' ou ')}\n\n## Campos do CRM ainda vazios (preencha pelo bloco crm quando souber; a próxima pergunta deve buscar um deles, em ordem de importância)\n${camposVazios(ctx).map(x => '- ' + x).join('\n') || '- nenhum'}\n\n${bf ? bf + '\n\n' : ''}${direta ? direta.trim() + '\n\n' : ''}${aprendizadosTxt}\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')} (${['domingo','segunda','terça','quarta','quinta','sexta','sábado'][agoraSP().getDay()]}). Se o lead confirmou dia e hora — inclusive com um simples 'ok', 'pode ser', 'confirmado' ou 👍 a um horário que você ofereceu — preencha agendamento com a data em YYYY-MM-DD (calcule a partir de hoje) e hora HH:MM, e faça uma pergunta de preenchimento na mesma resposta. Preencha o bloco crm com tudo que a conversa já revelou; os campos que destravam o negócio no CRM são DOR, Objetivos e Produto Ideal (com justificativa) — se algum estiver vazio, a sua próxima pergunta deve buscá-lo de forma natural (SPIN), sem interrogatório. ${ancoraUsada ? 'A piada dos 50 mil JÁ foi usada nesta conversa — não repita.' : ''}\n${extra || 'A última mensagem é do LEAD e está sem resposta. Decida a ação e, se for responder, escreva de 1 a 3 mensagens curtas como ' + CFG.remetente + ', sem assinar.'}${conv.viaOutro ? ' AVISO: o número por onde você falava com ele caiu; esta resposta sai de outro número seu. Comece com uma frase curta avisando que está respondendo por este número pra ele não ficar sem retorno.' : ''}${estado.agendados[conv.id] ? ' Reunião JÁ marcada (' + estado.agendados[conv.id] + '): não reagende nem repita confirmação; responda ao que ele disse e, se houver campo vazio importante, faça UMA pergunta natural para preenchê-lo.' : ''} Responda só o JSON.`;
+  const direta = blocoDireta(ctx, conv.id); const faixaTxt = blocoFaixa(ctx, conv.id);
+  return `## Dados do lead (CRM)\n${JSON.stringify(ctx, null, 1)}\n\n## Conversa (mais antiga → mais recente; horário de Brasília)\n${transcript}\n\n## Cases disponíveis para esta conversa (use no máximo 1, no formato situação → ação → número)\n${cs.map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}, ${c.produto || ''}${c.tempo ? ', ' + c.tempo : ''}): ${c.conquista}`).join('\n')}\n\n## Horários livres (use os que batem com o que ele pediu; dois no máximo por mensagem; se ele já escolheu um, preencha agendamento)\n${horariosParaPrompt()}\n\n## Campos do CRM ainda vazios (preencha pelo bloco crm quando souber; a próxima pergunta deve buscar um deles, em ordem de importância)\n${camposVazios(ctx).map(x => '- ' + x).join('\n') || '- nenhum'}\n\n${bf ? bf + '\n\n' : ''}${direta ? direta.trim() + '\n\n' : ''}${faixaTxt ? faixaTxt.trim() + '\n\n' : ''}${aprendizadosTxt}\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')} (${['domingo','segunda','terça','quarta','quinta','sexta','sábado'][agoraSP().getDay()]}). Se o lead confirmou dia e hora — inclusive com um simples 'ok', 'pode ser', 'confirmado' ou 👍 a um horário que você ofereceu — preencha agendamento com a data em YYYY-MM-DD (calcule a partir de hoje) e hora HH:MM, e faça uma pergunta de preenchimento na mesma resposta. Preencha o bloco crm com tudo que a conversa já revelou; os campos que destravam o negócio no CRM são DOR, Objetivos e Produto Ideal (com justificativa) — se algum estiver vazio, a sua próxima pergunta deve buscá-lo de forma natural (SPIN), sem interrogatório. ${ancoraUsada ? 'A piada dos 50 mil JÁ foi usada nesta conversa — não repita.' : ''}\n${extra || 'A última mensagem é do LEAD e está sem resposta. Decida a ação e, se for responder, escreva de 1 a 3 mensagens curtas como ' + CFG.remetente + ', sem assinar.'}${conv.viaOutro ? ' AVISO: o número por onde você falava com ele caiu; esta resposta sai de outro número seu. Comece com uma frase curta avisando que está respondendo por este número pra ele não ficar sem retorno.' : ''}${estado.agendados[conv.id] ? ' Reunião JÁ marcada (' + estado.agendados[conv.id] + '): não reagende nem repita confirmação; responda ao que ele disse e, se houver campo vazio importante, faça UMA pergunta natural para preenchê-lo.' : ''} Responda só o JSON.`;
 }
 function gerarComBusca(prompt) { // mesma persona, com WebSearch liberado: só para a cadência de consciência (fatos com fonte)
   const r = spawnSync('claude', ['-p', '--model', CFG.modelo, '--output-format', 'json', '--no-session-persistence', '--tools', 'WebSearch', '--allowedTools', 'WebSearch', '--json-schema', SCHEMA_NUTRICAO, '--system-prompt-file', SYSTEM_FILE, prompt], { encoding: 'utf8', timeout: 300_000, maxBuffer: 20e6, cwd: HERE });
@@ -381,11 +385,11 @@ function gerar(prompt, opts = {}) {
 }
 
 // ---------- limites ----------
-function podeEnviar(convId) {
+function podeEnviar(convId, tipo = 'proativo') { // resposta a lead não fica presa no teto proativo
   const h = Date.now() - 3600_000, d = Date.now() - 86400_000;
   estado.envios = estado.envios.filter(e => e.t > d);
   if (estado.envios.filter(e => e.t > h).length >= CFG.maxHora) return 'limite_hora';
-  if (estado.envios.filter(e => e.conversa_id === convId).length >= CFG.maxConvDia) return 'limite_conversa';
+  if (estado.envios.filter(e => e.conversa_id === convId).length >= (tipo === 'resposta' ? CFG.maxConvDia * 3 : CFG.maxConvDia)) return 'limite_conversa';
   return null;
 }
 const ROBO = /agradece seu contato|em que (lhe )?atendemos|como podemos ajudar\?|assim que poss[ií]vel estarei|mensagem autom[aá]tica|hor[aá]rio de atendimento/i;
@@ -514,10 +518,55 @@ function avisoVenda(convId) {
   if (CFG.mpProducao) return ` VENDA JÁ REGISTRADA (${v.meses} mês(es), ${v.valor_mes}/mês, ${v.forma}); o LINK VAI ANEXADO AUTOMATICAMENTE ao fim desta resposta: não gere outra venda, não diga que vai mandar depois, apenas introduza ("segue o link").`;
   return ` VENDA JÁ REGISTRADA (${v.meses} mês(es), ${v.valor_mes}/mês, ${v.forma}); o David vai mandar o link pessoalmente: não gere outra venda, não prometa link de novo, só mantenha o lead aquecido.`;
 }
+function faixaDoLead(ctx) { // direta (ate 7 mil) | assessoria (7 a 40 mil) | consultoria40k (acima de 40 mil) | null
+  const f = norm(ctx.campos?.['Faturamento mensal?'] || ctx.empresa?.estimated_revenue || '');
+  if (!f) return null;
+  if (f === norm('Até R$ 7.000') || /^ate r?\$? ?7 ?mil?$/.test(f)) return 'direta';
+  if (/^r\$ ?7 mil/.test(f)) return 'assessoria';
+  if (/40 mil|100 mil|300 mil|1 milh|acima/.test(f)) return 'consultoria40k';
+  return null;
+}
+function vendaPermitida(ctx, r) { // oferta só na faixa dela (direta respeita o kill switch e as exclusões)
+  const o = r.venda?.oferta; if (!o) return false;
+  if (o === 'assessoria_pacote') return faixaDoLead(ctx) === 'assessoria';
+  if (o === 'consultoria_40k_pacote') return faixaDoLead(ctx) === 'consultoria40k';
+  return !!OFERTAS[o] && modoConsultoria(ctx);
+}
+function blocoFaixa(ctx, convId) {
+  const fx = faixaDoLead(ctx); if (!fx || fx === 'direta') return '';
+  const v = estado.vendas?.[convId]; if (v?.status === 'paid') return '';
+  const brlI = n => Math.round(n).toLocaleString('pt-BR');
+  const m1 = fx === 'assessoria' ? CFG.assMin1 : CFG.c40Min1, m2 = fx === 'assessoria' ? CFG.assMin2 : CFG.c40Min2;
+  const regras = `## FAIXA ${fx === 'assessoria' ? 'ASSESSORIA (faturamento de R$ 7 a 40 mil)' : 'CONSULTORIA ACIMA DE R$ 40 MIL'}
+REGRAS QUE VALEM PARA ESTA FAIXA:
+- SÓ PACOTE DE 6 A 12 MESES, fechado pelo WhatsApp. Nunca ofereça mês avulso nem trimestre. Se ele quiser menos de 6 meses, ou o preço travar e ele não aceitar o pacote, mande pra reunião com o especialista (2 horários).
+- PREÇO SÓ NO FIM: primeiro conscientize (diagnóstico, o que está deixando dinheiro na mesa, o processo, um passo por vez). Valor só quando ele estiver QUENTE e você sentir que ele vai fechar. Nunca antes.
+- MÍNIMO MENSAL: 1 conta R$ ${brlI(m1)} por mês; 2 contas R$ ${brlI(m2)} por mês. Não existe valor abaixo disso.
+- PARCELAMENTO: acima de 6 meses, ${CFG.parcelasAcima6}x sem juros. Até 6 meses: à vista (Pix ou cartão).
+- Para preencher "venda" use a oferta ${fx === 'assessoria' ? 'assessoria_pacote' : 'consultoria_40k_pacote'}, com meses (6 a 12) e contas (1 ou 2).`;
+  const anc = fx === 'consultoria40k' ? `
+COMO APRESENTAR O PREÇO (acima de 40 mil): por último, depois de todos os cases. Antes do número, ancore: diga que o investimento já foi cerca de 40% maior antes, e que a condição de Black fecha em R$ ${brlI(m1)} por mês (1 conta) ou R$ ${brlI(m2)} (2 contas). Ancoragem de referência: de R$ ${brlI(m1 * CFG.anchorPct)} por R$ ${brlI(m1)} por mês (1 conta), ou de R$ ${brlI(m2 * CFG.anchorPct)} por R$ ${brlI(m2)} (2 contas). Diga que a gente aprende com quem gera mais de 300 a 500 mil por mês em resultado e com quem já passou de 2 milhões num mês, e que são no mínimo 2 reuniões por mês (analogia do personal).` : `
+COMO APRESENTAR A ASSESSORIA: explique o processo em pedaços, antes de qualquer número: 1) diagnóstico da conta e dos anúncios; 2) plano de 90 dias por escrito; 3) execução semanal (títulos, fichas, fotos, preço, Ads e estoque, conforme a conta); 4) reunião com o especialista para revisar o que foi feito e ajustar a rota; 5) relatório de números a cada ciclo. Vá conscientizando, uma etapa por mensagem, sem prometer resultado.`;
+  return regras + anc + avisoVenda(convId);
+}
 function blocoDireta(ctx, convId) {
   const v = estado.vendas?.[convId];
   if (v?.status === 'paid') return `\n\n## CLIENTE DA CONSULTORIA (já pagou: ${v.produto}, ${v.meses} mês(es))\nEle é cliente agora. NÃO venda, NÃO ofereça reunião com especialista, NÃO preencha agendamento nem venda. Onboarding (explique só se ele perguntar ou se ainda não foi dito): ${quandoCSChama()} o Sucesso do Cliente chama ele no WhatsApp, cria o grupo com o time, manda o formulário da loja e marca o kickoff; depois sessões práticas semanais e o pulso semanal com o próximo passo (veja onboarding.md na base). Enquanto isso, peça o link da conta/loja e o produto que mais vende e dê um primeiro direcionamento concreto. Tom de quem já está trabalhando junto.`;
-  return modoConsultoria(ctx) ? `\n\n## MODO CONSULTORIA DIRETA (lead fatura até R$ 7 mil e não tem outro negócio conosco)\nAqui você NÃO leva pra reunião: você mesmo ensina e vende. Ensine passo a passo, um passo por mensagem (o que fazer hoje no anúncio, foto, título, preço, frete, reputação), com o jeito de quem já fez isso centenas de vezes; instigue ("faz isso hoje e me conta o que mudou"), mostre case de vendedor pequeno que começou do zero, e só quando perceber que faz sentido pra ele (ele aplicou algo, perguntou "como", ou disse que quer acelerar) ofereça a Consultoria: o especialista do lado dele por 1 ou 2 meses, chamada semanal + plano + revisão do que ele fez, pra ele operar sozinho depois. EXCEÇÃO À REGRA DE PREÇO: neste modo você PODE dizer o valor: condição de Black Friday até ${CFG.consultoriaBfMes.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })} por mês (1 ou 2 meses), Pix ou cartão em até 12x; comece pelo teto e só desça se ele travar, nunca abaixo de ${Math.round(CFG.consultoriaBfMes * 0.75)}. Quando ele disser que fecha (meses + forma) e o valor mensal JÁ tiver sido dito por você nesta conversa, preencha "venda" e responda que o link de pagamento chega em instantes; não preencha agendamento. Se ele disser que fecha mas o valor ainda não apareceu na conversa, NÃO prometa link: diga o valor agora (meses × valor, forma) e peça o ok dele em uma frase. Nunca escreva que vai mandar o link sem preencher "venda". Se ele preferir falar com alguém antes, aí sim ofereça a reunião normal.${avisoVenda(convId)}` : ''; }
+  return modoConsultoria(ctx) ? `\n\n## MODO CONSULTORIA DIRETA (lead fatura até R$ 7 mil e não tem outro negócio conosco)
+Aqui você NÃO leva pra reunião de cara: você ensina e conduz. Um passo por mensagem (o que fazer hoje no anúncio, foto, título, preço, frete, reputação), com o jeito de quem já fez isso muitas vezes. Instigue ("faz isso hoje e me conta o que mudou") e mostre case de vendedor pequeno que começou do zero.
+
+PREÇO SÓ PARA QUENTE: só fale valor, parcela ou condição com número quando você classificar este lead como QUENTE nesta mesma resposta. Morno ou frio: nenhum número, só o formato.
+As duas ofertas, exatamente com estes números (quando for quente e ele pedir valor ou quiser fechar):
+- 1 mês de teste: 7x de R$ 171,42 no cartão.
+- Pacote fechado de 4 meses: 7x de R$ 685,71 no cartão.
+Não invente outro valor, não faça desconto além destes, não diga "Pix" nem "à vista" nessa modalidade.
+
+COMO EXPLICAR A CONSULTORIA (analogia do acompanhamento estratégico): é como ter um personal. Treino pronto no papel não muda o corpo: alguém precisa olhar a tua execução toda semana e corrigir a carga. A consultoria é esse personal da tua conta: a gente monta o plano, tu executa e eu reviso o que tu fez. Por isso são no mínimo 2 reuniões por mês, com direcionamento estratégico e não só uma aula.
+
+APRENDIZADO: diga que a gente aprende com quem gera mais de 300 a 500 mil por mês em resultado e com quem já passou de 2 milhões num mês, porque é deles que sai o que funciona na prática. Não prometa que ele vai chegar lá.
+
+BLACK COMO PROPOSTA: quando ele estiver QUENTE, interessado e você achar que ele vai fechar (perguntou como começa, prazo, forma de pagamento, qual das duas), ofereça a condição de Black como proposta, pelo nome, com as duas opções. Se ele não sinalizou que vai fechar, não empurre: continue ensinando.
+Quando ele escolher uma das duas (e você estiver em quente), preencha "venda" com a oferta escolhida e diga que o link chega em seguida. Nunca escreva que vai mandar o link sem preencher "venda". Não preencha agendamento. Se ele preferir falar com alguém antes, aí sim ofereça a reunião normal (2 horários).${avisoVenda(convId)}` : ''; }
 function modoConsultoria(ctx) {
   if (!CFG.consultoriaDireta) return false;
   const fat = norm(ctx.campos?.['Faturamento mensal?'] || ctx.empresa?.estimated_revenue || '');
@@ -528,33 +577,71 @@ async function produtoConsultoria(canal) {
   const pick = k => ps.find(p => norm(p.name).includes(k));
   return (n.includes('mercado') && pick('mercado livre')) || (n.includes('shopee') && pick('shopee')) || (n.includes('amazon') && pick('amazon')) || (n.includes('tik') && pick('tik')) || pick('personalizada') || pick('mercado livre') || ps[0];
 }
+// Ofertas fixas da consultoria direta (valores fechados pelo David): nunca outro número
+const OFERTAS = {
+  teste_1_mes: { meses: 1, total: 1200, parcelas: 7, parcela: 171.42, nome: '1 mês de teste' },
+  pacote_4_meses: { meses: 4, total: 4800, parcelas: 7, parcela: 685.71, nome: 'pacote fechado de 4 meses' },
+};
+const brl = n => Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+async function produtoAssessoria(canal) {
+  const ps = await GET('products?select=id,name,value&name=ilike.Assessoria*'); const n = norm(canal || '');
+  const pick = k => ps.find(p => norm(p.name).includes(k));
+  return (n.includes('mercado') && pick('mercado livre')) || (n.includes('shopee') && pick('shopee')) || (n.includes('amazon') && pick('amazon')) || (n.includes('tik') && pick('tiktok')) || pick('mercado livre') || ps[0];
+}
+async function venderPacote(conv, ctx, r) { // assessoria (7 a 40 mil) e consultoria acima de 40 mil: só pacote de 6 a 12 meses, mínimo mensal, parcelas sem juros acima de 6 meses
+  const v = r.venda; const e40 = v.oferta === 'consultoria_40k_pacote'; const meses = Math.round(+v.meses);
+  const fx = faixaDoLead(ctx); if (fx !== (e40 ? 'consultoria40k' : 'assessoria')) { log({ ev: 'venda_faixa_errada', conversa: conv.id, oferta: v.oferta, faixa: fx }); await alertar(`⚠️ Venda de ${conv.nome_contato} (${conv.telefone}) recusada: oferta ${v.oferta} não bate com a faixa dele. Confira: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); return ''; }
+  if (!(meses >= 6 && meses <= 12)) { log({ ev: 'venda_prazo_fora', conversa: conv.id, meses }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) pediu ${meses || '?'} meses. Pacote só de 6 a 12 meses: não gerei link. Confira: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); return ''; }
+  const contas = +v.contas; if (contas !== 1 && contas !== 2) { log({ ev: 'venda_contas_faltando', conversa: conv.id }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) quer pacote mas não ficou claro se é 1 ou 2 contas. Não gerei link. Confira: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); return ''; }
+  const mensal = e40 ? (contas === 2 ? CFG.c40Min2 : CFG.c40Min1) : (contas === 2 ? CFG.assMin2 : CFG.assMin1);
+  const total = mensal * meses; const parcelas = meses > 6 ? CFG.parcelasAcima6 : 1; const parcela = total / parcelas; const forma = parcelas > 1 ? 'Cartão de crédito' : 'Pix ou cartão à vista';
+  const dealId = await garantirNegocio(conv, ctx);
+  const canal = r.crm?.marketplace_escolhido || ctx.campos?.['Marketplace escolhido'] || '';
+  const prod = e40 ? await produtoConsultoria(canal) : await produtoAssessoria(canal); if (!prod) throw new Error('produto não encontrado');
+  const existentes = await GET(`deal_products?select=id,product_id&deal_id=eq.${dealId}`);
+  if (existentes.some(x => x.product_id !== prod.id)) throw new Error('negócio já tem outros produtos (proposta do closer?): venda manual');
+  for (const dp of existentes) { const d = await fetch(`${CFG.url}/rest/v1/deal_products?id=eq.${dp.id}`, { method: 'DELETE', headers: await hdr() }); if (!d.ok) throw new Error('não consegui limpar deal_products: ' + d.status); }
+  await POST('deal_products', { deal_id: dealId, product_id: prod.id, quantity: 1, unit_value: total, final_value: total, position: 0 });
+  await PATCH(`deals?id=eq.${dealId}`, { value: total, ...(ctx.negocio?.status === 'lost' ? { status: 'open' } : {}) });
+  const campos = [['produto_ideal', 'Consultoria'], ['justificativa_produto', `${prod.name.trim()}, ${meses} meses, ${contas} conta(s), R$ ${brl(mensal)} por mês, total R$ ${brl(total)}${parcelas > 1 ? ` em ${parcelas}x sem juros` : ''}. Fechado por ${CFG.assinatura}.`], ['proximos_passos', 'Aguardando pagamento do link; ao pagar, iniciar o onboarding (CS chama).'], ['forma_pagamento', forma]];
+  await POST('custom_field_values?on_conflict=entity_id,field_id', campos.filter(([k]) => CRM.campos[k]).map(([k, val]) => ({ user_id: sessao.user_id, entity: 'deal', entity_id: dealId, field_id: CRM.campos[k], value: val })), 'resolution=merge-duplicates,return=minimal').catch(e => log({ ev: 'erro_venda_campos', erro: String(e).slice(0, 150) }));
+  const res = await FN('mp-payment-link', { action: 'create', dealId, maxInstallments: parcelas, expiresInDays: 7 });
+  const link = res?.link?.init_point || res?.init_point; if (!link) throw new Error('mp-payment-link sem init_point: ' + JSON.stringify(res).slice(0, 200));
+  (estado.vendas ||= {})[conv.id] = { deal: dealId, link_id: res?.link?.id || null, link, oferta: v.oferta, meses, valor_mes: mensal, total, parcelas, parcela, forma, contas, produto: prod.name.trim(), status: 'pending', t: Date.now(), enviado: false }; salvar();
+  log({ ev: 'venda_link_gerado', conversa: conv.id, deal: dealId, total, oferta: v.oferta, meses, parcelas, producao: CFG.mpProducao });
+  if (!CFG.mpProducao) await alertar(`💰 VENDA (link NÃO enviado: MP do CRM em teste) — ${conv.nome_contato} (${conv.telefone}): ${prod.name.trim()}, ${meses} meses, ${contas} conta(s), total R$ ${brl(total)} em ${parcelas}x. Negócio: ${CFG.url}/deal/${dealId}`);
+  await planilha({ tipo: 'venda', telefone: conv.telefone, nome: ctx.nome || conv.nome_contato, deal: dealId, produto: prod.name.trim(), oferta: v.oferta, meses, total, parcelas, parcela, enviado: CFG.mpProducao });
+  return '';
+}
 async function venderConsultoria(conv, ctx, r) { // devolve o texto do link para ir NA MESMA mensagem da resposta (1 envio, sem bater no ritmo)
   if (MODO_MANUAL) { log({ ev: 'venda_ignorada_modo_manual', conversa: conv.id }); return ''; }
-  const v = r.venda; const valorMes = Math.min(Math.max(+v.valor_mes || CFG.consultoriaBfMes, Math.round(CFG.consultoriaBfMes * 0.75)), CFG.consultoriaBfMes); const total = valorMes * v.meses;
+  const v = r.venda; if (v.oferta === 'assessoria_pacote' || v.oferta === 'consultoria_40k_pacote') return venderPacote(conv, ctx, r); const o = OFERTAS[v.oferta]; if (!o) throw new Error('oferta inválida: ' + v.oferta); const total = o.total; const valorMes = total / o.meses; const forma = 'Cartão de crédito';
   const dealId = await garantirNegocio(conv, ctx);
   const canal = r.crm?.marketplace_escolhido || ctx.campos?.['Marketplace escolhido'] || (r.crm?.ja_vende || [])[0] || '';
   const prod = await produtoConsultoria(canal); if (!prod) throw new Error('produto de consultoria não encontrado');
   const vars = await GET(`product_variations?select=id,name,value&product_id=eq.${prod.id}&order=position`);
-  const vari = v.meses === 2 ? vars.find(x => /^2 /i.test(x.name)) : vars.find(x => /recorr|1 m/i.test(x.name)) || vars[0];
-  const tabela = vari?.value || prod.value * v.meses;
+  const vari = o.meses === 4 ? vars.find(x => /^4 /i.test(x.name)) : vars.find(x => /recorr|1 m/i.test(x.name)) || vars[0];
+  const tabela = vari?.value || prod.value * o.meses;
   const existentes = await GET(`deal_products?select=id,product_id,unit_value&deal_id=eq.${dealId}`); // o link usa o total dos produtos do negócio
   if (existentes.some(x => x.product_id !== prod.id)) throw new Error('negócio já tem outros produtos (proposta do closer?): venda manual');
   for (const dp of existentes) { const d = await fetch(`${CFG.url}/rest/v1/deal_products?id=eq.${dp.id}`, { method: 'DELETE', headers: await hdr() }); if (!d.ok) throw new Error('não consegui limpar deal_products: ' + d.status); }
   await POST('deal_products', { deal_id: dealId, product_id: prod.id, variation_id: vari?.id || null, quantity: 1, unit_value: tabela, final_value: total, position: 0 });
   await PATCH(`deals?id=eq.${dealId}`, { value: total, ...(ctx.negocio?.status === 'lost' ? { status: 'open' } : {}) });
-  const campos = [['produto_ideal', 'Consultoria'], ['justificativa_produto', `Consultoria direta (Black): ${prod.name.trim()} por ${v.meses} mês(es), ${valorMes}/mês, ${v.forma}. Fechado por ${CFG.assinatura}.`], ['proximos_passos', `Aguardando pagamento do link (${v.forma}); ao pagar, iniciar consultoria.`]];
-  campos.push(['forma_pagamento', v.forma]);
+  const campos = [['produto_ideal', 'Consultoria'], ['justificativa_produto', `Consultoria direta (Black): ${o.nome}, ${prod.name.trim()}, total R$ ${brl(total)} em 7x de R$ ${brl(o.parcela)} no cartão. Fechado por ${CFG.assinatura}.`], ['proximos_passos', 'Aguardando pagamento do link; ao pagar, iniciar o onboarding (CS chama).']];
+  campos.push(['forma_pagamento', forma]);
   await POST('custom_field_values?on_conflict=entity_id,field_id', campos.filter(([k]) => CRM.campos[k]).map(([k, val]) => ({ user_id: sessao.user_id, entity: 'deal', entity_id: dealId, field_id: CRM.campos[k], value: val })), 'resolution=merge-duplicates,return=minimal').catch(e => log({ ev: 'erro_venda_campos', erro: String(e).slice(0, 150) }));
-  const res = await FN('mp-payment-link', { action: 'create', dealId, maxInstallments: v.forma === 'Pix' ? 1 : 12, expiresInDays: 7 });
+  const res = await FN('mp-payment-link', { action: 'create', dealId, maxInstallments: o.parcelas, expiresInDays: 7 });
   const link = res?.link?.init_point || res?.init_point; if (!link) throw new Error('mp-payment-link sem init_point: ' + JSON.stringify(res).slice(0, 200));
-  (estado.vendas ||= {})[conv.id] = { deal: dealId, link_id: res?.link?.id || null, link, meses: v.meses, valor_mes: valorMes, total, forma: v.forma, produto: prod.name.trim(), status: 'pending', t: Date.now(), enviado: false }; salvar();
-  log({ ev: 'venda_link_gerado', conversa: conv.id, deal: dealId, total, meses: v.meses, forma: v.forma, producao: CFG.mpProducao });
-  await planilha({ tipo: 'venda', telefone: conv.telefone, nome: ctx.nome || conv.nome_contato, deal: dealId, produto: prod.name.trim(), meses: v.meses, valor_mes: valorMes, forma: v.forma, enviado: CFG.mpProducao });
+  (estado.vendas ||= {})[conv.id] = { deal: dealId, link_id: res?.link?.id || null, link, oferta: v.oferta, meses: o.meses, valor_mes: valorMes, total, parcelas: o.parcelas, parcela: o.parcela, forma, produto: prod.name.trim(), status: 'pending', t: Date.now(), enviado: false }; salvar();
+  log({ ev: 'venda_link_gerado', conversa: conv.id, deal: dealId, total, oferta: v.oferta, parcelas: o.parcelas, producao: CFG.mpProducao });
+  await planilha({ tipo: 'venda', telefone: conv.telefone, nome: ctx.nome || conv.nome_contato, deal: dealId, produto: prod.name.trim(), oferta: v.oferta, meses: o.meses, total, parcelas: o.parcelas, parcela: o.parcela, enviado: CFG.mpProducao });
   if (CFG.mpProducao) return textoLink(estado.vendas[conv.id]);
   await alertar(`💰 VENDA DIRETA (link NÃO enviado: Mercado Pago do CRM em modo teste) — ${conv.nome_contato} (${conv.telefone}): ${prod.name.trim()} ${v.meses} mês(es), ${valorMes}/mês ${v.forma}. Link no deal: ${CFG.url}/deal/${dealId}. Ponha MP_PRODUCAO=sim no .env depois de ativar as credenciais de produção.`);
   return '';
 }
-const textoLink = v => `\n\nAqui tá o teu link: ${v.link}\n${v.produto} por ${v.meses} ${v.meses > 1 ? 'meses' : 'mês'}, ${v.valor_mes.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })} por mês${v.forma === 'Pix' ? ' no Pix' : ', no cartão em até 12x'}. Vale 7 dias.`;
+const textoLink = v => v.parcela
+  ? `\n\nAqui tá o teu link: ${v.link}\n${v.produto}${v.meses ? ', ' + (v.meses === 1 ? '1 mês' : v.meses + ' meses') : ''}: ${v.parcelas > 1 ? `${v.parcelas}x de R$ ${brl(v.parcela)} no cartão${v.meses > 6 ? ' sem juros' : ''} (total R$ ${brl(v.total)})` : `R$ ${brl(v.total)} à vista, no Pix ou cartão`}. Vale 7 dias.`
+  : `\n\nAqui tá o teu link: ${v.link}\n${v.produto} por ${v.meses} ${v.meses > 1 ? 'meses' : 'mês'}, ${v.valor_mes.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })} por mês${v.forma === 'Pix' ? ' no Pix' : ', no cartão em até 12x'}. Vale 7 dias.`;
 async function pedidosManuais() { // pedidos do David (pedidos/vender-<conversa>.json): gera a venda pelo serviço, com o mesmo código e o mesmo estado
   if (MODO_MANUAL || SIMULAR) return; const dir = path.join(HERE, 'pedidos'); if (!fs.existsSync(dir)) return;
   for (const f of fs.readdirSync(dir).filter(x => /^vender-/.test(x) && x.endsWith('.json') && !x.includes('.feito'))) {
@@ -566,7 +653,7 @@ async function pedidosManuais() { // pedidos do David (pedidos/vender-<conversa>
         if (p.enviar && !v.enviado && v.status === 'pending' && CFG.mpProducao) { const primeiro = (conv.nome_contato || '').split(' ')[0]; await enviar(conv, [`${primeiro ? primeiro + ', ' : ''}segue o combinado.${textoLink(v)}`], 'proativo'); v.enviado = true; salvar(); fim({ ok: true, link: v.link, enviado: true }); }
         else fim({ erro: 'já existe venda registrada', venda: v }); continue; }
       const ctx = await contextoLead(conv);
-      const r = { venda: { meses: +p.meses || 1, valor_mes: +p.valor_mes || CFG.consultoriaBfMes, forma: p.forma || 'Pix' }, crm: { marketplace_escolhido: p.canal || null } };
+      const r = { classificacao: 'quente', venda: { oferta: p.oferta || (+p.meses === 1 ? 'teste_1_mes' : +p.meses === 4 ? 'pacote_4_meses' : null), meses: p.meses ?? null, contas: p.contas ?? null }, crm: { marketplace_escolhido: p.canal || null } };
       const txt = await venderConsultoria(conv, ctx, r); const v = estado.vendas[conv.id];
       if (txt && p.enviar) { const primeiro = (ctx.nome || conv.nome_contato || '').split(' ')[0]; await enviar(conv, [`${primeiro ? primeiro + ', ' : ''}segue o combinado.${txt}`], 'proativo'); v.enviado = true; salvar(); }
       fim({ ok: true, link: v.link, deal: v.deal, total: v.total, enviado: !!v.enviado });
@@ -652,7 +739,8 @@ async function closersDisponiveis(quandoUTC) {
   const dia = chaveSlot(quandoUTC).slice(0, 10);
   const carga = n => [...(oc[n] || [])].filter(k => k.startsWith(dia)).length;
   log({ ev: 'closer_pool', comercial, livres });
-  return cl.todos.filter(x => livres.includes(x.name)).sort((a, b) => carga(a.name) - carga(b.name)); // ponytail: menos reuniões no dia primeiro
+  const sem = n => [...(oc[n] || [])].filter(k => Math.abs(Date.parse(k.slice(0, 10)) - Date.parse(dia)) <= 3 * 864e5).length; // equilíbrio: menos reuniões no dia, depois na semana
+  return cl.todos.filter(x => livres.includes(x.name)).sort((a, b) => (carga(a.name) - carga(b.name)) || (sem(a.name) - sem(b.name)));
 }
 function elegivelForaHorario(ctx, r, msgs) { // troca: só lead que já se abriu (SPIN + BANT) e está quente
   const c = r.crm || {}, cf = ctx.campos || {};
@@ -728,7 +816,7 @@ async function tratar(conv, msgsPre) {
   if (ROBO.test(ult.conteudo || '')) { estado.respondidas[conv.id] = ult.id; salvar(); log({ ev: 'pulo_robo', conversa: conv.id, nome: conv.nome_contato }); return; }
   const h = agoraSP().getHours();
   if (!TESTE && (h < CFG.hIni || h >= CFG.hFim)) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', '!TESTE && (h < CFG.hIni || h >= CFG.hFim)'.slice(0,80)); return; } // fora da janela: só observa, trata depois
-  const lim = podeEnviar(conv.id); if (lim) { log({ ev: 'pulo_' + lim, conversa: conv.id }); return; }
+  const lim = podeEnviar(conv.id, 'resposta'); if (lim) { log({ ev: 'pulo_' + lim, conversa: conv.id }); return; }
 
   if (!TESTE) await transcrever(msgs);
   const ctx = TESTE ? { nome: conv.nome_contato, telefone: conv.telefone } : await contextoLead(conv);
@@ -739,7 +827,10 @@ async function tratar(conv, msgsPre) {
   const temLoja = /(mercadolivre|mercadolibre|shopee|amazon|magazineluiza|lista\.mercadolivre|shp\.ee|produto\.mercadolivre)\.[a-z./]+/i.test(textoConv) || /https?:\/\/\S+/i.test(textoConv);
   let r;
   try { r = gerar(prompt + (temLoja ? ' VISTORIA PROATIVA: há link de loja/anúncio no contexto. Abra a página (WebFetch) e, se conseguir ler, cite UMA observação concreta e verdadeira do que viu (título, preço, foto, reputação, frete, avaliações) ligada ao problema dele. Se não abrir, não invente: diga que olha com ele na reunião.' : ''), { web: temLoja }); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e) }); return; }
-  { const PROIBIDO = /n[aã]o (consigo|consegui|estou conseguindo|tenho como|tenho) (acess|abrir|ver|carreg|entrar)|n[aã]o (abre|carrega|carregou) (pra|para) mim|n[aã]o me deixa (ver|abrir|entrar)|por fora da (loja|p[aá]gina|plataforma)|ver tudo da p[aá]gina|sem acesso|n[aã]o tenho acesso|como (ia|intelig[eê]ncia artificial|assistente virtual)|sou (uma? )?(ia|rob[oô]|assistente virtual)/i; // nunca soa como robô: não admite que não abriu um link nem que é IA (a honestidade vale só se perguntarem direto, e isso é "humano")
+  { const PRECO_OFERTA = /171[,.]4|685[,.]7|\b1\.?200\b|\b4\.?800\b|\b7\s?x\b|\b10\s?x\b|\b3\.?000\b|\b3\.?300\b|\b4\.?200\b|\b4\.?500\b|\b4\.?620\b|\b6\.?300\b|\bparcel|investimento de|valor da (consultoria|condi)/i; const PRECO_AUDIO = /reais|\bmil\b|\d+\s?x\b/i; // preço só pra lead quente
+    const PRECO_PROIBIDO = (modoConsultoria(ctx) || faixaDoLead(ctx)) && r.classificacao !== 'quente' && ((r.mensagens || []).some(m => PRECO_OFERTA.test(m)) || PRECO_OFERTA.test(r.audio_texto || '') || PRECO_AUDIO.test(r.audio_texto || ''));
+    if (PRECO_PROIBIDO) { log({ ev: 'preco_so_quente', conversa: conv.id, classificacao: r.classificacao }); try { r = gerar(prompt + ' REGRA ABSOLUTA: este lead NÃO é quente agora. Não diga valor, parcela, total nem condição com número. Fale da consultoria pelo formato (acompanhamento direto, no mínimo 2 reuniões por mês) e continue ensinando ou perguntando o que trava. Só fale de valor quando ele estiver quente.'); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e).slice(0, 200) }); return; } if ((r.mensagens || []).some(m => PRECO_OFERTA.test(m))) r.mensagens = r.mensagens.map(m => PRECO_OFERTA.test(m) ? 'Me conta mais do teu cenário primeiro, que daí eu já te digo o caminho que faz mais sentido.' : m); if (PRECO_OFERTA.test(r.audio_texto || '') || PRECO_AUDIO.test(r.audio_texto || '')) r.audio_texto = null; }
+    const PROIBIDO = /n[aã]o (consigo|consegui|estou conseguindo|tenho como|tenho) (acess|abrir|ver|carreg|entrar)|n[aã]o (abre|carrega|carregou) (pra|para) mim|n[aã]o me deixa (ver|abrir|entrar)|por fora da (loja|p[aá]gina|plataforma)|ver tudo da p[aá]gina|sem acesso|n[aã]o tenho acesso|como (ia|intelig[eê]ncia artificial|assistente virtual)|sou (uma? )?(ia|rob[oô]|assistente virtual)/i; // nunca soa como robô: não admite que não abriu um link nem que é IA (a honestidade vale só se perguntarem direto, e isso é "humano")
     if ((r.mensagens || []).some(m => PROIBIDO.test(m)) && r.acao === 'responder') { log({ ev: 'regenerar_frase_proibida', conversa: conv.id, trecho: (r.mensagens.join(' ').match(PROIBIDO) || [''])[0] });
       try { r = gerar(prompt + ' REGRA ABSOLUTA: a resposta anterior dizia que não conseguiu acessar/abrir algo ou se referia a si como IA. Reescreva SEM nenhuma menção a acesso, link que não abre, limitação sua ou ser IA. Se não leu a página, fale do que já sabe da conversa e peça o que falta (produto que mais vende, um print, o nome da loja) como quem vai olhar com calma.'); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e).slice(0, 200) }); return; }
       if ((r.mensagens || []).some(m => PROIBIDO.test(m))) r.mensagens = r.mensagens.map(m => m.replace(PROIBIDO, 'vou olhar com calma')); } }
@@ -747,8 +838,10 @@ async function tratar(conv, msgsPre) {
   if (SIMULAR) { console.log(`\n=== ${conv.nome_contato} (${conv.telefone}) → ${r.acao} [${r.classificacao}] ${r.motivo}\n` + r.mensagens.map(m => '  » ' + m).join('\n') + '\n'); return r; }
   if (r.acao === 'aguardar') { estado.respondidas[conv.id] = ult.id; salvar(); try { await atualizarCRM(conv, ctx, r); } catch (e) { log({ ev: 'erro_crm', conversa: conv.id, erro: String(e).slice(0, 200) }); } return r; }
   let linkTxt = '', vendaAgora = false;
-  if (r.venda?.meses && modoConsultoria(ctx) && !estado.vendas?.[conv.id] && MODO_MANUAL) { log({ ev: 'venda_so_pelo_servico', conversa: conv.id }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) fechou consultoria direta, mas o radar foi rodado à mão (--uma). Deixe o serviço responder ou gere o link no CRM: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); return r; }
-  if (r.venda?.meses && modoConsultoria(ctx) && !estado.vendas?.[conv.id]) { try { linkTxt = await venderConsultoria(conv, ctx, r); vendaAgora = !!estado.vendas?.[conv.id]; } catch (e) { log({ ev: 'erro_venda', conversa: conv.id, erro: String(e).slice(0, 300) }); await alertar(`⚠️ Venda direta de ${conv.nome_contato} (${conv.telefone}) falhou ao gerar o link: ${String(e).slice(0, 120)}. Deal: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); } }
+  if (r.venda?.oferta && !vendaPermitida(ctx, r) && !estado.vendas?.[conv.id]) { log({ ev: 'venda_nao_permitida', conversa: conv.id, oferta: r.venda.oferta, faixa: faixaDoLead(ctx) }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) pediu a oferta ${r.venda.oferta} numa faixa que não é a dela (${faixaDoLead(ctx) || 'sem faturamento'}). Nada foi gerado. Confira: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); }
+  if (r.venda?.oferta && r.classificacao !== 'quente') { log({ ev: 'venda_so_quente', conversa: conv.id, classificacao: r.classificacao }); r.venda = null; }
+  if (r.venda?.oferta && vendaPermitida(ctx, r) && !estado.vendas?.[conv.id] && MODO_MANUAL) { log({ ev: 'venda_so_pelo_servico', conversa: conv.id }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) fechou consultoria direta, mas o radar foi rodado à mão (--uma). Deixe o serviço responder ou gere o link no CRM: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); return r; }
+  if (r.venda?.oferta && vendaPermitida(ctx, r) && !estado.vendas?.[conv.id]) { try { linkTxt = await venderConsultoria(conv, ctx, r); vendaAgora = !!estado.vendas?.[conv.id]; } catch (e) { log({ ev: 'erro_venda', conversa: conv.id, erro: String(e).slice(0, 300) }); await alertar(`⚠️ Venda direta de ${conv.nome_contato} (${conv.telefone}) falhou ao gerar o link: ${String(e).slice(0, 120)}. Deal: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); } }
   { const v = estado.vendas?.[conv.id]; if (!linkTxt && v && !v.enviado && v.status === 'pending' && CFG.mpProducao && !MODO_MANUAL && Date.now() - v.t < 8 * 86400e3) linkTxt = textoLink(v); } // link gerado numa rodada em que o envio falhou: vai na resposta seguinte
   if (r.mensagens?.length) {
     const txts = r.mensagens.map(s => s.trim()).filter(Boolean);
