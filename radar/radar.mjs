@@ -327,9 +327,12 @@ function gerarComBusca(prompt) { // mesma persona, com WebSearch liberado: só p
   const r = spawnSync('claude', ['-p', '--model', CFG.modelo, '--output-format', 'json', '--no-session-persistence', '--tools', 'WebSearch', '--allowedTools', 'WebSearch', '--json-schema', SCHEMA_NUTRICAO, '--system-prompt-file', SYSTEM_FILE, prompt], { encoding: 'utf8', timeout: 300_000, maxBuffer: 20e6, cwd: HERE });
   let out; try { out = JSON.parse(r.stdout); } catch { throw new Error('claude -p (busca) sem JSON: ' + (r.stderr || r.stdout).slice(0, 300)); }
   if (out.is_error) throw new Error('claude -p: ' + out.result);
-  return out.structured_output || (typeof out.result === 'string' ? JSON.parse(out.result.replace(/^```json|```$/g, '')) : out.result);
+  const j = out.structured_output || (typeof out.result === 'string' ? JSON.parse(out.result.replace(/^```json|```$/g, '')) : out.result);
+  if (j && Array.isArray(j.mensagens)) j.mensagens = j.mensagens.map(semTravessao);
+  return j;
 }
 const SCHEMA_NUTRICAO = JSON.stringify({ type: 'object', additionalProperties: false, properties: { mensagens: { type: 'array', items: { type: 'string' }, maxItems: 2 }, fonte: { type: ['string', 'null'], description: 'URL da fonte do fato citado, ou null se a mensagem não cita fato de mercado' }, fato: { type: ['string', 'null'] } }, required: ['mensagens', 'fonte', 'fato'] });
+const semTravessao = t => String(t || '').replace(/\s*[—–]\s*/g, ', ').replace(/(\S)\s+-\s+(\S)/g, '$1, $2').replace(/^[-–—]\s+/gm, '').replace(/,\s*,/g, ',').replace(/\s{2,}/g, ' '); // ponytail: a casa não usa travessão/hífen separador
 function gerar(prompt) {
   if (process.env.MOSTRAR_PROMPT) { console.log(prompt); return { acao: 'aguardar', mensagens: [], classificacao: 'indefinido', motivo: 'MOSTRAR_PROMPT', agendamento: null, objecao: null, case_usado: null }; }
   const r = spawnSync('claude', ['-p', '--model', CFG.modelo, '--output-format', 'json', '--no-session-persistence', '--tools', '', '--json-schema', SCHEMA, '--system-prompt-file', SYSTEM_FILE, prompt], { encoding: 'utf8', timeout: 240_000, maxBuffer: 20e6, cwd: HERE });
@@ -337,6 +340,7 @@ function gerar(prompt) {
   if (out.is_error) throw new Error('claude -p: ' + out.result);
   const j = out.structured_output || (typeof out.result === 'string' ? JSON.parse(out.result.replace(/^```json|```$/g, '')) : out.result);
   if (j && typeof j.case_usado === 'string') j.case_usado = j.case_usado.split(' (')[0].trim() || null;
+  if (j && Array.isArray(j.mensagens)) j.mensagens = j.mensagens.map(semTravessao);
   return { ...j, custo: out.total_cost_usd, ms: out.duration_ms };
 }
 
@@ -361,7 +365,7 @@ async function enviarCard(conv, r) {
   const texto = (c.conquista || '').replace(/\[link\].*$/, '').replace(/\(editado\).*$/, '').slice(0, 220).trim();
   const py = spawnSync(PY, ['-I', path.join(HERE, 'card.py'), arq, c.cliente, sub, r.card_numero, texto], { encoding: 'utf8', timeout: 60_000 });
   if (py.status !== 0) { log({ ev: 'erro_card', erro: (py.stderr || '').slice(-200) }); return; }
-  await enviarMidia(conv.id, arq, 'Resultado real, com número — ' + c.cliente + ' (' + (c.canal || '').trim() + ').');
+  await enviarMidia(conv.id, arq, 'Resultado real, com número: ' + c.cliente + ' (' + (c.canal || '').trim() + ').');
   estado.cards[conv.id] = c.cliente; salvar();
 }
 
