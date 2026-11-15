@@ -808,7 +808,7 @@ async function tratar(conv, msgsPre) {
   if (SIMULAR && MSG_FAKE && conv.id === SO_UMA) msgs.push({ id: 'fake-' + Date.now(), direcao: 'entrada', tipo: 'texto', conteudo: MSG_FAKE, enviada_em: new Date(Date.now() - 600_000).toISOString() }); // harness: mensagem fingida do lead
   const ult = msgs[msgs.length - 1];
   if (!ult || ult.direcao !== 'entrada') { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', "!ult || ult.direcao !== 'entrada'".slice(0,80)); return; }
-  if (ult.tipo === 'texto' && (ult.conteudo || '').length < 120 && PARAR.test(ult.conteudo || '')) registrarOptOut(conv.telefone, ult.conteudo); // pediu para parar: nenhum envio proativo daqui em diante
+  if (ult.tipo === 'texto' && (ult.conteudo || '').length < 120 && PARAR.test(ult.conteudo || '') && registrarOptOut(conv.telefone, ult.conteudo)) await alertar(`Parei de falar com ${conv.nome_contato || conv.telefone}: pediu para sair ("${String(ult.conteudo).slice(0, 80)}"). Se foi engano, dá para reativar tirando o telefone de optout no estado.json.`); // pediu para parar: nenhum envio proativo daqui em diante
   if (optOutado(conv.telefone)) { estado.respondidas[conv.id] = ult.id; salvar(); log({ ev: 'optout_sem_resposta', conversa: conv.id }); return; }
   conv.viaOutro = !!(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open'); // número da conversa caiu: responde pelo ativo
   if (estado.respondidas[conv.id] === ult.id) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', 'estado.respondidas[conv.id] === ult.id'.slice(0,80)); return; } // esta mensagem do lead já foi tratada (responder OU aguardar)
@@ -1026,9 +1026,9 @@ const enviosFrioHoje = () => Object.values(estado.disparos).filter(d => !d.pulad
 const reservaInscritos = () => { const d = estado.disparo_inscritos[diaSP()]; return d && !d.pausado ? d.agenda.filter(s => s.status === 'pendente').length : 0; }; // horários futuros do dia ficam reservados
 const frioRestante = () => tetoFrioDia() - enviosFrioHoje() - reservaInscritos();
 
-const PARAR = /\b(parar|pare( de)?|para de (me )?(mandar|enviar|chamar|procurar)|descadastr\w*|sair da lista|me remova|me remove|n[aã]o quero (mais )?(receber|mensagem|contato)|n[aã]o me (mande|mandem|chame|procure|envie)|spam)\b/i; // pedido de saída na mensagem do lead
+const PARAR = /(^\W*(spam|pare|parar|stop|sair|descadastrar)\W*$)|\b(pare de (me )?(mandar|enviar|chamar|procurar|ligar)|para de (me )?(mandar|enviar|chamar|procurar|ligar)|parar de (me )?(mandar|enviar|chamar|procurar|receber)|descadastr\w*|sair (da|dessa|desta) lista|me (remova|remove|tira|tire|exclui|exclua) (da|dessa|desta|do|desse) (lista|grupo|cadastro|contato)|n[aã]o quero (mais )?(receber|mensagens?|contato)|n[aã]o me (mande|mandem|chame|chamem|procure|procurem|envie|enviem)|isso [eé] spam)/i; // pedido de saída explícito na mensagem do lead (ponytail: 'parar' solto dentro de frase não conta, para não calar lead que diz 'quero parar de perder venda')
 const optOutado = tel => variantesTel(normTel(tel)).some(v => !!estado.optout[v]); // pediu para parar: nenhum envio proativo
-const registrarOptOut = (tel, texto) => { const k = normTel(tel); if (estado.optout[k]) return; estado.optout[k] = { t: new Date().toISOString(), texto: String(texto).slice(0, 120) }; salvar(); log({ ev: 'optout', telefone: k, texto: String(texto).slice(0, 120) }); };
+const registrarOptOut = (tel, texto) => { const k = normTel(tel); if (estado.optout[k]) return false; estado.optout[k] = { t: new Date().toISOString(), texto: String(texto).slice(0, 120) }; salvar(); log({ ev: 'optout', telefone: k, texto: String(texto).slice(0, 120) }); return true; };
 // checagem na hora do envio: o plano é da manhã e o lead pode ter respondido, virado negócio, pedido para sair ou perdido o status 'new'
 async function reverificarInscrito(lead) {
   if (optOutado(lead.tel)) return 'opt_out';
