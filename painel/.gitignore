@@ -1,0 +1,6 @@
+# Tudo que é dado local ou sensível fica fora do git
+dados/*
+!dados/.gitkeep
+# Imagens de referência têm nome de lead
+docs/ref/
+.DS_Store

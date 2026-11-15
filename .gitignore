@@ -36,3 +36,20 @@ pedidos/*.feito.json
 # painel SDR David: dados locais e imagens de referência (têm nome de lead)
 painel/dados/
 painel/docs/ref/
+
+# estado da operação, cópias de segurança e material interno: nunca vão para o repositório
+*.bak*
+.env.*
+!.env.example
+radar/estado*.json
+radar/avisos-vendedor.json
+radar/PAUSADO*
+radar/pedidos/
+radar/agendamentos.md
+radar/aprendizados.json
+radar/aprendizados.md
+radar/risco.md
+radar/planilha-pendente.jsonl
+radar/conhecimento/crm/ganhos.json
+radar/conhecimento/fontes/
+radar/conhecimento/digest/_revisar/

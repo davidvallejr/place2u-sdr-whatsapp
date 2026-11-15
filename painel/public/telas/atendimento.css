@@ -1,0 +1,33 @@
+/* Tela Atendimento 24/7. Usa .duas, .grade, .filtros, .abas, .balao do app.css. */
+.at-tela { align-items: start; }
+.at-lista { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.at-itens { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.at-item { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid hsl(var(--border)); border-radius: 10px; color: inherit; text-decoration: none; min-width: 0; }
+.at-item:hover { background: hsl(var(--accent)); }
+.at-item.ativo { border-left: 3px solid hsl(var(--primary)); background: hsl(var(--primary) / 0.08); }
+.at-item-topo { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; min-width: 0; }
+.at-item-topo b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.at-item-topo small { color: hsl(var(--muted-foreground)); white-space: nowrap; }
+.at-selos { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.at-trecho { font-size: 12.5px; color: hsl(var(--muted-foreground)); overflow-wrap: anywhere; }
+.at-pag { display: flex; gap: 10px; justify-content: space-between; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.at-lado-direito { min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.at-topo { display: flex; flex-direction: column; gap: 10px; }
+.at-topo .cartao-topo { align-items: flex-start; }
+.at-acao { margin: 0; }
+.at-acoes-lead { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.at-detalhe { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; min-width: 0; }
+.at-lado { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.at-chat { display: flex; flex-direction: column; gap: 8px; }
+.at-decisao { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-bottom: 1px solid hsl(var(--border)); }
+.at-decisao:last-child { border-bottom: 0; }
+.at-motivo { margin: 0; overflow-wrap: anywhere; }
+.at-texto { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.at-lista-simples { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.at-fluxo { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.at-icp { display: flex; gap: 14px; align-items: center; margin-bottom: 10px; }
+.at-icp p { margin: 0; }
+.at-icp .anel { width: 64px; height: 64px; flex: none; }
+@media (max-width: 1100px) {
+  .at-detalhe { grid-template-columns: minmax(0, 1fr); }
+}

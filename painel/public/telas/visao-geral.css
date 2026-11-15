@@ -1,0 +1,38 @@
+/* Visão geral (Sala de guerra). Estilo só desta tela; cores vêm dos tokens de app.css. */
+.sala-topo { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+.sala-topo h1 { margin: 8px 0 4px; font-size: 22px; font-weight: 700; color: hsl(var(--titulo)); }
+.sala-linha { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-bottom: 16px; align-items: stretch; }
+@media (min-width: 1100px) { .sala-linha { grid-template-columns: minmax(0, 300px) minmax(0, 1fr); } }
+.sala-numeros { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+@media (min-width: 900px) { .sala-numeros { grid-template-columns: minmax(0, 1fr) minmax(0, 240px); } }
+.sala-numeros .grade { min-width: 0; }
+.sala-potes .potes { margin: 6px 0 10px; }
+.proxima { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.proxima p { margin: 0; }
+.proxima-nome { font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.rotulo-caps { text-transform: uppercase; letter-spacing: 0.06em; font-size: 11px; color: hsl(var(--muted-foreground)); }
+.bolinhas { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; max-width: 45%; }
+.bolinhas i { width: 8px; height: 8px; border-radius: 50%; background: hsl(var(--primary)); display: inline-block; }
+.ranking { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
+.ranking li { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ranking .pos { width: 22px; height: 22px; border-radius: 50%; background: hsl(var(--primary) / 0.16); color: hsl(var(--primary)); font-size: 12px; font-weight: 700; display: grid; place-items: center; flex: none; }
+.ranking .nome { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ranking b { font-variant-numeric: tabular-nums; }
+.lista-checada { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.lista-checada li { display: flex; gap: 10px; align-items: flex-start; min-width: 0; }
+.lista-checada .ico { color: hsl(var(--primary)); flex: none; margin-top: 2px; width: 16px; height: 16px; }
+.lista-checada span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.lista-checada small { color: hsl(var(--muted-foreground)); }
+.lista-checada em { font-style: normal; font-size: 12px; color: hsl(var(--muted-foreground)); white-space: nowrap; }
+.funil .passa { font-size: 12px; color: hsl(var(--muted-foreground)); margin: 6px 0 2px; }
+.colunas { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 4px; height: 200px; }
+.col { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-width: 0; }
+.col-topo { height: 22px; display: flex; align-items: center; }
+.col-barra { width: 70%; background: hsl(var(--g-base)); border-radius: 4px 4px 0 0; position: relative; min-height: 0; }
+.col-barra span { position: absolute; top: -18px; left: -6px; right: -6px; text-align: center; font-size: 11px; color: hsl(var(--muted-foreground)); }
+.col small { font-size: 10px; color: hsl(var(--muted-foreground)); margin-top: 4px; }
+.bolinha-reuniao { background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); border-radius: 999px; font-size: 11px; padding: 0 6px; line-height: 18px; min-width: 18px; text-align: center; }
+.pilar { min-width: 0; }
+.pilar-n { color: hsl(var(--primary)); font-weight: 800; font-size: 22px; }
+.pilar h3 { margin: 4px 0 8px; font-size: 15px; font-weight: 600; }
+.pilar .lista { margin: 0; padding-left: 18px; font-size: 13px; color: hsl(var(--muted-foreground)); }

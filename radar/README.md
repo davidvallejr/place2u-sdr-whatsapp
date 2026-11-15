@@ -34,8 +34,25 @@ MOSTRAR_PROMPT=1 node radar.mjs --teste ...   # só mostra o prompt montado
 ## Arquivos
 `radar.mjs` motor · `persona.md` regras/voz · `conhecimento/` base · `transcrever.py` áudio · `ativar.sh` serviço · `br.place2u.radar.plist` launchd · `estado.json` memória · `log/` decisões · `agendamentos.md`.
 
-## Agendamento no CRM (13/11)
-Quando o lead confirma dia/hora, o radar: escolhe um closer de `CLOSERS` (.env; vazio = todos com papel closer) sem reunião pendente a ±45 min e com menos reuniões no dia → cria o evento no Google Agenda dele (`google-calendar-sync`) → insere `activities` (type meeting, responsible = closer, notes = resumo SPIN) → avisa `ALERTA_TELEFONE`. Manual: `node radar.mjs --agendar <conversa_id> 2026-11-17 15:00 "terça 17/11 às 15h" --resumo "..."`.
+## Agendamento no CRM (motor de 15/11)
+Quando o lead confirma dia e hora, o radar escolhe o vendedor, cria o evento no Google Agenda dele (`google-calendar-sync`), insere `activities` (type meeting, responsible = vendedor, notes = resumo SPIN), avisa o vendedor no WhatsApp e avisa `ALERTA_TELEFONE`.
+
+Regras (todas no `.env`, ver `.env.example`):
+- **Bloqueio** `REUNIAO_BLOQUEIO_MIN=40`: uma reunião às 10h00 bloqueia 9h40 e 10h20 da mesma pessoa. Vale o horário real da atividade no CRM, mesmo fora da grade de 20 min.
+- **Ordem** `CLOSERS_ORDEM=Luis Fernando+Amanda Augusto > Ricardo Gomes > Gabriela Rezende`: "+" é o mesmo nível, ">" é o próximo. Dentro do nível vai quem tem menos reuniões no dia, depois na semana, depois no total; no empate, quem recebeu reunião há mais tempo. O nível seguinte só entra quando o anterior está todo ocupado. Fora do horário comercial só recebe quem está em `CLOSERS_FORA`.
+- **Nunca gera conflito**: sem vendedor livre o radar lança CONFLITO, não marca e avisa o David. Ele nunca muda sozinho o horário combinado com o lead. No reagendamento, a reunião antiga só é cancelada depois de a nova existir.
+- **Aviso ao vendedor** `CLOSERS_TELEFONES`: uma mensagem quando ele recebe, perde ou tem uma reunião remarcada. A chave (atividade, tipo, vendedor, horário) é gravada em `avisos-vendedor.json` antes do envio, então nunca repete. Sai mesmo com a pausa de risco.
+- **Indisponibilidade** `CLOSERS_INDISPONIVEIS=Nome:AAAA-MM-DD, Nome:AAAA-MM-DD..AAAA-MM-DD`: relida a cada rodada, não precisa reiniciar.
+- **O CRM manda**: a cada rodada o radar confere as reuniões futuras de `estado.reunioes` com as atividades do CRM. Cancelada ou apagada lá: sai do estado e os lembretes param. Trocaram o vendedor ou o horário lá: o estado acompanha e o vendedor é avisado. Se a leitura falhar, nada muda. Na primeira vez só sincroniza, sem aviso retroativo.
+
+Comandos:
+- `node radar.mjs --agenda` (só leitura): regra em vigor, reuniões por vendedor, conflitos já existentes e próximos horários livres.
+- `node radar.mjs --indisponivel "Nome" AAAA-MM-DD [AAAA-MM-DD]`: mostra o plano (quem recebe cada reunião e quais precisam ser remarcadas). Com `--aplicar` no fim: troca os vendedores, avisa cada um e manda ao David a lista do que precisa remarcar. Depois ponha a pessoa em `CLOSERS_INDISPONIVEIS`.
+- `node radar.mjs --reatribuir <atividade_id> "Nome"`: recusa se o novo vendedor está ocupado no horário; `--forcar` troca assim mesmo.
+- `node radar.mjs --cancelar <atividade_id> "motivo"`: cancela no CRM e no Google e avisa o vendedor.
+- `node radar.mjs --agendar <conversa_id> 2026-11-17 15:00 "terça 17/11 às 15h" --resumo "..."`: grava `pedidos/agendar-<conversa>.json`; quem marca é o serviço, na rodada seguinte (resultado em `.feito.json`).
+- `node radar.mjs --lembretes-teste`: só simula os lembretes, não envia e não grava.
+- `node radar.mjs --autoteste-agenda`: teste offline das regras acima (sem rede, sem `.env`, sem `estado.json`).
 
 ## Retroalimentação, recortes e abordagem ativa (13/11)
 - `aprender()` (a cada hora; manual `--aprender`): cruza as decisões do log com o CRM (lead respondeu? reunião marcada?) e escreve `aprendizados.md` (cases/perfis/objeções com uso → resposta → reunião), injetado em todo prompt como viés.

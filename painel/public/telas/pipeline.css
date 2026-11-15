@@ -1,0 +1,5 @@
+/* Estilo da tela Pipeline Review (só esta tela). */
+.secao { margin: 26px 0 10px; font-size: 16px; font-weight: 700; }
+.analise { margin: 12px 0 18px; }
+.analise summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.fila-vazia { opacity: .6; }

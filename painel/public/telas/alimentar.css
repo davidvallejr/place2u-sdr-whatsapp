@@ -1,0 +1,6 @@
+/* Tela Alimentar: formulários por aba. Usa as classes .campos e .formulario de app.css. */
+.secao-titulo { margin: 26px 0 10px; font-size: 16px; font-weight: 600; }
+.formulario .campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px 16px; }
+.formulario .campo textarea { width: 100%; min-height: 96px; }
+.formulario .campo select, .formulario .campo input { width: 100%; }
+.formulario .botao { margin-top: 14px; }

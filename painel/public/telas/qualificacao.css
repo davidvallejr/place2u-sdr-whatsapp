@@ -1,0 +1,3 @@
+/* Tela Qualificação (ICP). Usa .grade, .filtros, .abas, .tabela do app.css. */
+.at-faixas { margin-bottom: 4px; }
+.at-lista-simples { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
