@@ -27,13 +27,32 @@ function recorteDe(motivo, valor) {
 }
 
 // ---------- CRM ----------
-async function crm() {
+let crmApi = null; // um login por execução
+async function crm() { // devolve o GET do CRM; .post e .uid servem para a nota na linha do tempo
+  if (crmApi) return crmApi;
   const base = ENV.CRM_URL || 'https://crm.place2u.com.br';
   const html = await (await fetch(base)).text(); const js = html.match(/assets\/index-[^"']+\.js/)[0]; const src = await (await fetch(base + '/' + js)).text();
   const key = src.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/)[0];
   const r = await fetch(base + '/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: key, 'content-type': 'application/json' }, body: JSON.stringify({ email: ENV.CRM_EMAIL, password: ENV.CRM_PASSWORD }) });
-  const tk = (await r.json()).access_token; if (!tk) throw new Error('login CRM falhou');
-  return async q => { const x = await fetch(base + '/rest/v1/' + q, { headers: { apikey: key, authorization: 'Bearer ' + tk } }); const d = await x.json(); if (!x.ok) throw new Error(q.slice(0, 60) + ' → ' + JSON.stringify(d).slice(0, 200)); return d; };
+  const j = await r.json(), tk = j.access_token; if (!tk) throw new Error('login CRM falhou');
+  crmApi = async q => { const x = await fetch(base + '/rest/v1/' + q, { headers: { apikey: key, authorization: 'Bearer ' + tk } }); const d = await x.json(); if (!x.ok) throw new Error(q.slice(0, 60) + ' → ' + JSON.stringify(d).slice(0, 200)); return d; };
+  crmApi.uid = j.user?.id;
+  crmApi.post = async (tabela, body) => { const x = await fetch(base + '/rest/v1/' + tabela, { method: 'POST', headers: { apikey: key, authorization: 'Bearer ' + tk, 'content-type': 'application/json', prefer: 'return=minimal' }, body: JSON.stringify(body) }); if (!x.ok) throw new Error(`${tabela} → ${x.status} ${(await x.text()).slice(0, 200)}`); };
+  return crmApi;
+}
+// o e-mail agendado fica na linha do tempo do CRM: '[E-mail] <campanha> agendada para <data>' no contato e no negócio perdido, uma vez por lead e campanha (controle em estado.notas_crm). Falha aqui nunca segura a campanha
+async function anotarCRM(nome, camp, lote) {
+  estado.notas_crm ||= {};
+  const k = l => `${l.email}|${nome}`, novos = lote.filter(l => l.contato_id && !estado.sincronizados[l.email]?.pulado && !estado.notas_crm[k(l)]); if (!novos.length) return;
+  const quando = String(camp.sdate || '').replace(/^(\d{4})-(\d\d)-(\d\d)[ T](\d\d:\d\d).*$/, '$3/$2/$1 às $4');
+  try {
+    const api = await crm(), feito = new Date().toISOString();
+    const nota = l => ({ user_id: api.uid, contact_id: l.contato_id, deal_id: l.deal_id || null, type: 'note', content: esc(`[E-mail] ${nome} agendada para ${quando}`) });
+    try { await api.post('interactions', novos.map(nota)); for (const l of novos) estado.notas_crm[k(l)] = feito; }
+    catch (e) { if (!/→ 4(00|09|22)/.test(String(e))) throw e; // rede, 5xx ou permissão: tenta de novo no próximo ciclo. Lote recusado por um registro (ex.: negócio apagado): grava um por um
+      for (const l of novos) { try { await api.post('interactions', nota(l)); estado.notas_crm[k(l)] = feito; } catch (e2) { if (/→ 4(00|09|22)/.test(String(e2))) estado.notas_crm[k(l)] = 'erro: ' + String(e2).slice(0, 100); } } }
+    salvar(); log({ ev: 'crm_notas_email', campanha: nome, notas: novos.filter(l => estado.notas_crm[k(l)] === feito).length, de: novos.length });
+  } catch (e) { salvar(); log({ ev: 'erro_crm_notas_email', campanha: nome, erro: String(e).slice(0, 200) }); }
 }
 async function montar() {
   const GET = await crm();
@@ -173,7 +192,8 @@ async function campanha(nome, listaId, exemplo) {
       for (const l of lote) { try { await sincronizar(l, lid); } catch (e) { const permanente = /^Error: sync:|→ 4\d\d/.test(String(e)); const n = permanente ? ((estado.falhas ||= {})[l.email] = (estado.falhas[l.email] || 0) + 1) : 0; if (n >= 2) { estado.sincronizados[l.email] = { pulado: 'erro', erro: String(e).slice(0, 120), t: new Date().toISOString() }; log({ ev: 'pulado_erro', email: l.email }); } else falhas++; salvar(); log({ ev: 'erro_sync', email: l.email, tentativa: n, erro: String(e).slice(0, 160) }); } }
       if (falhas) { log({ ev: 'lote_adiado', nome, falhas }); continue; } // campanha só quando o lote inteiro está na lista (senão quem entra depois do sdate nunca recebe)
       if (lote.every(l => estado.sincronizados[l.email]?.pulado)) { log({ ev: 'lote_vazio', nome }); continue; }
-      await campanha(nome, lid, lote.find(l => !estado.sincronizados[l.email]?.pulado) || lote[0]);
+      const camp = await campanha(nome, lid, lote.find(l => !estado.sincronizados[l.email]?.pulado) || lote[0]), sd = String(camp.sdate || '');
+      if (Date.parse(/[T].*[+-]\d\d:?\d\d$|Z$/.test(sd) ? sd : sd.replace(' ', 'T') + '-03:00') > Date.now()) await anotarCRM(nome, camp, lote); // só campanha ainda não enviada: campanha com data passada não ganha nota retroativa
     }
   }
   log({ ev: 'ciclo', sincronizados: Object.keys(estado.sincronizados).length, campanhas: Object.keys(estado.campanhas).length });

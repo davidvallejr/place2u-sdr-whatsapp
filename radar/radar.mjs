@@ -75,6 +75,9 @@ estado.risco ||= { nivel: null, motivo: '', desde: 0, limpo_desde: 0, retomadas:
 estado.erros_envio ||= [];
 estado.quedas ||= [];        // [{t, de, para}] transições de estado do número
 estado.fila_midia ||= [];    // cards/áudios esperando a vez no orçamento de envio
+estado.fila_confirmacao ||= []; // confirmações de reunião que o ritmo segurou: saem nas rodadas seguintes, uma por vez, até 30 min
+estado.crm_reg ||= {};       // chave do evento -> {t}: o que já foi gravado na linha do tempo do CRM (rodada repetida não grava duas vezes)
+for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 * 864e5) delete estado.crm_reg[k];
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo radar (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
@@ -152,9 +155,9 @@ const OPC = {
 // ---------- conhecimento ----------
 const CONH = path.join(HERE, 'conhecimento');
 const persona = fs.readFileSync(path.join(HERE, 'persona.md'), 'utf8').replace('{{REMETENTE}}', CFG.remetente);
-const baseConhecimento = ['pilares-de-prova.md', 'metodo-ponte.md', 'mapa-de-dores-e-desejos.md', 'banco-de-objecoes.md', 'historia-e-socios.md', 'metodologia.md', 'mensagens-prontas.md', 'playbooks.md', 'voz-david.md', 'onboarding.md']
+const baseConhecimento = ['pilares-de-prova.md', 'metodo-ponte.md', 'mapa-de-dores-e-desejos.md', 'banco-de-objecoes.md', 'historia-e-socios.md', 'metodologia.md', 'mensagens-prontas.md', 'playbooks.md', 'voz-david.md', 'copy-gatilhos-whatsapp.md', 'onboarding.md']
   .filter(f => fs.existsSync(path.join(CONH, f))).map(f => `\n\n<referencia arquivo="${f}">\n${fs.readFileSync(path.join(CONH, f), 'utf8')}\n</referencia>`).join('');
-const SYSTEM_FILE = path.join(HERE, '.system-prompt.md');
+const SYSTEM_FILE = path.join(HERE, MODO_MANUAL ? '.system-prompt.manual.md' : '.system-prompt.md'); // rodada manual (--simular, --uma...) usa arquivo próprio: o serviço lê o dele a cada resposta e só muda de prompt quando reinicia
 fs.writeFileSync(SYSTEM_FILE, persona + '\n\n# Base de conhecimento Place2u (fonte da verdade — não invente fora dela)' + baseConhecimento);
 
 const cases = fs.readFileSync(path.join(CONH, 'cases.tsv'), 'utf8').split('\n').filter(Boolean).map(l => {
@@ -290,10 +293,10 @@ async function contextoLead(conv) {
   try {
     const [c] = await GET(`contacts?select=name,email,organization_id,notes&id=eq.${conv.contact_id}`);
     if (c) { ctx.nome = c.name || ctx.nome; ctx.email = c.email; ctx.notas_contato = c.notes; ctx.organization_id = c.organization_id; }
-    const deals = await GET(`deals?select=id,title,value,status,responsible,stage_id,notes,created_at&contact_id=eq.${conv.contact_id}&order=updated_at.desc&limit=3`);
+    const deals = await GET(`deals?select=id,title,value,status,responsible,stage_id,notes,created_at&contact_id=eq.${conv.contact_id}&order=updated_at.desc&limit=20`);
     if (c?.organization_id) { const [o] = await GET(`organizations?select=name,segment,website,instagram,estimated_revenue,employee_count&id=eq.${c.organization_id}`); if (o) ctx.empresa = o; }
-    if (deals.length) {
-      const d = deals[0]; ctx.negocio_id = d.id; ctx.negocio = { titulo: d.title, status: d.status, closer: d.responsible, criado: d.created_at?.slice(0, 10), notas: d.notes };
+    if (deals.length) { // aberto primeiro; sem aberto, o mais recente (como antes): nunca move um negócio ganho só porque é mais antigo que um perdido
+      const d = deals.find(x => x.status === 'open') || deals[0]; ctx.negocio_id = d.id; ctx.negocio = { titulo: d.title, status: d.status, closer: d.responsible, criado: d.created_at?.slice(0, 10), notas: d.notes };
       ctx.outros_negocios = deals.filter(x => x.id !== d.id && (x.status === 'won' || x.status === 'open')).length;
       const [st] = await GET(`funnel_stages?select=name&id=eq.${d.stage_id}`); if (st) ctx.negocio.etapa = st.name;
       const cfv = await GET(`custom_field_values?select=field_id,value,custom_fields(name)&entity_id=eq.${d.id}`).catch(() => []);
@@ -460,6 +463,7 @@ function esperaHumana(ult) { // segundos que uma pessoa levaria para ler e pensa
 // ---------- enviar ----------
 async function enviar(conv, textos, tipo = 'resposta') {
   if (!podeEnviarAgora(tipo)) { const e = new Error('ritmo: aguardando a vez'); e.ritmo = true; throw e; }
+  if (!conv.contact_id) await garantirContato(conv).catch(e => log({ ev: 'erro_contato', conversa: conv.id, erro: String(e).slice(0, 150) })); // toda conversa em que o radar fala tem contato antes do envio; se o CRM falhar aqui, a mensagem sai assim mesmo
   if (conv.viaOutro) { // número da conversa fora do ar → vai pelo número ativo, como nova conversa no mesmo telefone
     const n = await numeroEnvio(); if (!n || n.id === conv.numero_id) { const e = new Error('número fora do ar'); e.ritmo = true; throw e; }
     for (const t of textos.slice(0, 1)) { let res; try { res = await FN('whatsapp-send', { numero_id: n.id, telefone: conv.telefone, contact_id: conv.contact_id || null, texto: t }); } catch (e) { contaErro(e, n.nome); throw e; } if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || conv.id, tipo); }
@@ -593,9 +597,9 @@ async function produtoAssessoria(canal) {
 }
 async function venderPacote(conv, ctx, r) { // assessoria (7 a 40 mil) e consultoria acima de 40 mil: só pacote de 6 a 12 meses, mínimo mensal, parcelas sem juros acima de 6 meses
   const v = r.venda; const e40 = v.oferta === 'consultoria_40k_pacote'; const meses = Math.round(+v.meses);
-  const fx = faixaDoLead(ctx); if (fx !== (e40 ? 'consultoria40k' : 'assessoria')) { log({ ev: 'venda_faixa_errada', conversa: conv.id, oferta: v.oferta, faixa: fx }); await alertar(`⚠️ Venda de ${conv.nome_contato} (${conv.telefone}) recusada: oferta ${v.oferta} não bate com a faixa dele. Confira: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); return ''; }
-  if (!(meses >= 6 && meses <= 12)) { log({ ev: 'venda_prazo_fora', conversa: conv.id, meses }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) pediu ${meses || '?'} meses. Pacote só de 6 a 12 meses: não gerei link. Confira: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); return ''; }
-  const contas = +v.contas; if (contas !== 1 && contas !== 2) { log({ ev: 'venda_contas_faltando', conversa: conv.id }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) quer pacote mas não ficou claro se é 1 ou 2 contas. Não gerei link. Confira: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); return ''; }
+  const fx = faixaDoLead(ctx); if (fx !== (e40 ? 'consultoria40k' : 'assessoria')) { log({ ev: 'venda_faixa_errada', conversa: conv.id, oferta: v.oferta, faixa: fx }); await alertar(`⚠️ Venda de ${conv.nome_contato} (${conv.telefone}) recusada: oferta ${v.oferta} não bate com a faixa dele. Confira: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); anotar(conv, `Venda recusada: a oferta ${v.oferta} não bate com a faixa de faturamento do lead. Nenhum link gerado.`, { chave: 'venda_recusada|' + diaSP() }); return ''; }
+  if (!(meses >= 6 && meses <= 12)) { log({ ev: 'venda_prazo_fora', conversa: conv.id, meses }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) pediu ${meses || '?'} meses. Pacote só de 6 a 12 meses: não gerei link. Confira: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); anotar(conv, `Venda recusada: pediu ${meses || '?'} meses e o pacote é só de 6 a 12. Nenhum link gerado.`, { chave: 'venda_prazo|' + diaSP() }); return ''; }
+  const contas = +v.contas; if (contas !== 1 && contas !== 2) { log({ ev: 'venda_contas_faltando', conversa: conv.id }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) quer pacote mas não ficou claro se é 1 ou 2 contas. Não gerei link. Confira: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); anotar(conv, 'Venda não gerada: faltou definir se o pacote é para 1 ou 2 contas.', { chave: 'venda_contas|' + diaSP() }); return ''; }
   const mensal = e40 ? (contas === 2 ? CFG.c40Min2 : CFG.c40Min1) : (contas === 2 ? CFG.assMin2 : CFG.assMin1);
   const total = mensal * meses; const parcelas = meses > 6 ? CFG.parcelasAcima6 : 1; const parcela = total / parcelas; const forma = parcelas > 1 ? 'Cartão de crédito' : 'Pix ou cartão à vista';
   const dealId = await garantirNegocio(conv, ctx);
@@ -671,6 +675,11 @@ function msgBoasVindasPago(conv, v) {
 async function cobrancas() { // acompanha os links gerados: pago → negócio ganho + aviso ao lead; expirado/cancelado → libera nova venda
   if (MODO_MANUAL || SIMULAR) return;
   for (const [cid, v] of Object.entries(estado.vendas || {})) {
+    if (!v.registrado && v.status === 'pending' && (v.enviado || !CFG.mpProducao || Date.now() - v.t > 10 * 60_000)) { // link gerado: vai para o contato e o negócio aqui, depois da resposta que leva o link (uma vez por venda; espera até 10 min o envio para a nota dizer se o lead recebeu)
+      v.registrado = true; salvar();
+      const [cv] = await GET(`whatsapp_conversas?select=id,telefone,contact_id&id=eq.${cid}`).catch(() => []);
+      if (cv) anotar(cv, `Link de pagamento gerado em ${new Date(v.t).toLocaleDateString('pt-BR', { timeZone: TZ })}: ${v.produto}, ${v.meses} mês(es), total R$ ${brl(v.total)}${v.parcelas > 1 ? ` em ${v.parcelas}x` : ''}. ${v.enviado ? 'Enviado ao lead, vale 7 dias.' : 'Ainda não enviado ao lead.'}`, { deal: v.deal });
+    }
     if (v.avisar) { // pagamento já registrado, aviso ao lead ainda não saiu (ritmo): tenta de novo
       const [conv] = await GET(`whatsapp_conversas?select=id,telefone,numero_id,contact_id,nome_contato&id=eq.${cid}`).catch(() => []);
       if (!conv) { v.avisar = false; salvar(); continue; }
@@ -682,26 +691,91 @@ async function cobrancas() { // acompanha os links gerados: pago → negócio ga
     const vencido = Date.now() - v.t > 8 * 86400e3 || (l?.expires_at && new Date(l.expires_at) < new Date());
     const st = !l ? (vencido ? 'expired' : 'pending') : l.status === 'paid' ? 'paid' : ['cancelled', 'canceled', 'expired', 'refunded'].includes(l.status) ? l.status : vencido ? 'expired' : 'pending'; // status desconhecido = ainda aguardando
     if (st === 'pending') continue;
+    const [cv] = await GET(`whatsapp_conversas?select=id,telefone,nome_contato,contact_id&id=eq.${cid}`).catch(() => []);
     if (st === 'paid') {
       v.status = 'paid'; v.avisar = true; salvar();
       await PATCH(`deals?id=eq.${v.deal}`, { status: 'won', won_at: new Date().toISOString() }).catch(e => log({ ev: 'erro_venda_ganho', erro: String(e).slice(0, 150) }));
-      const [cv] = await GET(`whatsapp_conversas?select=telefone,nome_contato&id=eq.${cid}`).catch(() => []);
       await alertar(`✅ PAGO: ${cv?.nome_contato || cid} (${cv?.telefone || ''}) — ${v.produto} ${v.meses} mês(es), R$ ${l.paid_amount} (${l.payment_method}${l.installments > 1 ? ' ' + l.installments + 'x' : ''}), fechado por ${CFG.assinatura}. Negócio: ${CFG.url}/deal/${v.deal}. CS: chamar o cliente ${quandoCSChama()}.`, CFG.alertaPago);
       await planilha({ tipo: 'venda_paga', telefone: cv?.telefone, nome: cv?.nome_contato, deal: v.deal, valor: l.paid_amount, forma: l.payment_method });
       log({ ev: 'venda_paga', conversa: cid, deal: v.deal, valor: l.paid_amount });
-    } else { log({ ev: 'venda_encerrada', conversa: cid, status: st }); delete estado.vendas[cid]; salvar(); } // expirado/cancelado: pode vender de novo
+      if (cv) anotar(cv, `✅ Pagamento confirmado: R$ ${l.paid_amount} (${l.payment_method}${l.installments > 1 ? ' ' + l.installments + 'x' : ''}), ${v.produto}. Negócio marcado como ganho; o Sucesso do Cliente chama o cliente ${quandoCSChama()}.`, { deal: v.deal }); // um registro só, mesmo com o alerta indo para mais de um telefone
+    } else { log({ ev: 'venda_encerrada', conversa: cid, status: st }); if (cv) anotar(cv, `Link de pagamento ${st === 'expired' ? 'expirou' : 'encerrado (' + st + ')'} sem pagamento: ${v.produto}. Liberado para nova oferta.`, { deal: v.deal }); delete estado.vendas[cid]; salvar(); } // expirado/cancelado: pode vender de novo
   }
+}
+// ---------- linha do tempo do CRM: o que o radar gera fica no contato e no negócio do cliente ----------
+// WhatsApp: o próprio CRM grava a transcrição (interação 'whatsapp') quando a conversa é encerrada; por isso aqui não há nota por mensagem, só a garantia do contato.
+const escHtml = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/\n/g, '<br>'); // o CRM mostra a nota como HTML cru: nada do lead entra sem escapar
+const hashTxt = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
+const PERFIL = { quente: 'quente', morno: 'morno', frio: 'frio', desqualificado: 'sem fit' };
+const telInterno = tel => [CFG.alerta, ...CFG.alertaPago].some(t => t && variantesTel(normTel(t)).some(v => variantesTel(normTel(tel)).includes(v))); // David e Ricardo: conversa de alerta nunca vira contato
+async function contatoPorTelefone(tel) { // contacts.phone não tem formato fixo (com/sem 55, com máscara): busca pelos 4 últimos dígitos e confere o número inteiro
+  const alvo = new Set(variantesTel(normTel(tel))), fim = digitos(tel).slice(-4); if (fim.length < 4) return null;
+  const cs = await GET(`contacts?select=id,phone,phone_secondary&or=(phone.ilike.*${fim}*,phone_secondary.ilike.*${fim}*)&order=updated_at.desc&limit=200`);
+  const iguais = cs.filter(c => [c.phone, c.phone_secondary].some(p => p && variantesTel(normTel(p)).some(v => alvo.has(v))));
+  if (iguais.length < 2) return iguais[0] || null;
+  const ds = await GET(`deals?select=contact_id&contact_id=in.(${iguais.map(c => c.id).join(',')})&status=in.(open,won)`); // duplicados: o contato com negócio aberto/ganho é o que o time trabalha; sem negócio, o mais recente
+  return iguais.find(c => ds.some(d => d.contact_id === c.id)) || iguais[0];
+}
+async function garantirContato(conv, nome, criar = true) { // acha o contato pelo telefone ou cria, e vincula a conversa; devolve o id (null para telefone interno). criar=false só procura
+  if (conv.contact_id || !conv.telefone || telInterno(conv.telefone)) return conv.contact_id || null;
+  let c = await contatoPorTelefone(conv.telefone);
+  if (!c && !criar) return null;
+  if (SIMULAR) { log({ ev: c ? 'crm_vincularia_contato' : 'crm_criaria_contato', conversa: conv.id }); conv.contact_id = c?.id || null; return conv.contact_id; }
+  const achado = !!c;
+  if (!c) [c] = await POST('contacts', { user_id: sessao.user_id, name: nome || conv.nome_contato || conv.telefone, phone: conv.telefone });
+  conv.contact_id = c.id; if (conv.id) await PATCH(`whatsapp_conversas?id=eq.${conv.id}`, { contact_id: c.id });
+  log({ ev: achado ? 'contato_vinculado' : 'contato_criado', conversa: conv.id, contact_id: c.id });
+  return c.id;
+}
+const vincularConversa = async (conversaId, contactId) => { if (conversaId && contactId && !SIMULAR) await PATCH(`whatsapp_conversas?id=eq.${conversaId}&contact_id=is.null`, { contact_id: contactId }).catch(e => log({ ev: 'erro_contato', conversa: conversaId, erro: String(e).slice(0, 150) })); }; // conversa que já existia sem contato: liga antes do envio proativo (não mexe em quem já tem vínculo)
+async function negocioAtivo(contactId) { // negócio aberto ou ganho mais recente do contato
+  const [d] = await GET(`deals?select=id,responsible&contact_id=eq.${contactId}&status=in.(open,won)&order=updated_at.desc&limit=1`); return d || null;
+}
+async function registrarNoCRM(conv, texto, { chave = null, deal } = {}) { // nota no contato e, se houver, no negócio aberto/ganho. Nunca derruba nem segura envio: erro vira log. Em --simular só mostra o que gravaria
+  try {
+    const k = chave && `${conv.id || conv.telefone}|${chave}`;
+    if (k && estado.crm_reg[k]) return false; // já gravado (rodada repetida, retentativa, alerta para mais de um telefone)
+    if (!conv.contact_id && !SIMULAR) { log({ ev: 'crm_registro_sem_contato', conversa: conv.id, nota: texto.slice(0, 80) }); return false; }
+    if (deal === undefined) deal = conv.contact_id ? (await negocioAtivo(conv.contact_id))?.id || null : null;
+    if (SIMULAR) { log({ ev: 'crm_registraria', tipo: 'nota', conversa: conv.id, contato: conv.contact_id || '(seria criado)', negocio: deal, nota: '🤖 Radar SDR · ' + texto }); return true; }
+    await POST('interactions', { user_id: sessao.user_id, contact_id: conv.contact_id, deal_id: deal, type: 'note', content: '🤖 Radar SDR · ' + escHtml(texto) }, 'return=minimal');
+    if (k) { estado.crm_reg[k] = { t: Date.now() }; salvar(); }
+    log({ ev: 'crm_registrado', conversa: conv.id, negocio: !!deal, nota: texto.slice(0, 120) });
+    return true;
+  } catch (e) { log({ ev: 'erro_crm_registro', conversa: conv.id, erro: String(e).slice(0, 200) }); return false; }
+}
+const depoisDosEnvios = []; // registros no CRM esperando os envios da vez: nada da linha do tempo passa na frente de uma mensagem
+const anotar = (conv, texto, opts) => { depoisDosEnvios.push(() => registrarNoCRM(conv, texto, opts)); };
+async function gravarNotas() { while (depoisDosEnvios.length) await depoisDosEnvios.shift()(); } // registrarNoCRM e registrarConversa nunca lançam
+async function registrarConversa(conv, ctx, r) { // roda depois dos envios da conversa: pedido de humano (nota + tarefa para alguém) ou briefing com a classificação (1 nota por conversa por dia, só se o texto mudou)
+  try {
+    const humano = r.acao === 'humano', resumo = (r.resumo || '').trim().slice(0, 900);
+    if (r.acao !== 'aguardar' && !conv.contact_id) await garantirContato(conv, ctx.nome); // pedido de humano sem resposta enviada também precisa de contato
+    const reu = estado.reunioes[conv.id], temReuniao = !!r.agendamento?.data || (reu && new Date(reu.quando) > new Date()); // com reunião por vir o briefing já está na atividade
+    const hoje = diaSP(), kb = conv.id + '|briefing', h = hashTxt(resumo), reg = estado.crm_reg[kb];
+    if (!humano && (!resumo || temReuniao || (reg && (reg.dia === hoje || reg.h === h)))) return;
+    const corpo = `Lead ${PERFIL[r.classificacao] || r.classificacao}${r.crm?.objecao ? ', objeção: ' + r.crm.objecao : ''}. ${resumo}`;
+    const neg = conv.contact_id ? await negocioAtivo(conv.contact_id) : null;
+    const notaOk = await registrarNoCRM(conv, humano ? `🙋 Pediu atendimento humano: ${r.motivo}\n${corpo}` : `Briefing da conversa\n${corpo}`, { chave: humano ? 'humano|' + hoje : null, deal: neg?.id || null });
+    if (!notaOk && !humano) return;
+    if (notaOk && !SIMULAR) { estado.crm_reg[kb] = { t: Date.now(), dia: hoje, h }; salvar(); }
+    if (!humano) return;
+    const kt = `${conv.id || conv.telefone}|tarefa-humano|${hoje}`; if (!SIMULAR && estado.crm_reg[kt]) return; // tarefa de hoje já criada: não duplica
+    const resp = neg?.responsible || (await closersDisponiveis(ajustarGrade(new Date())).catch(() => []))[0]?.name || (await carregarClosers()).comercial[0] || await nomeDoUsuario(); // responsável do negócio; sem ele, o closer da vez
+    const tarefa = { user_id: sessao.user_id, type: 'task', title: `Lead pediu atendimento humano: ${ctx.nome || conv.nome_contato || conv.telefone}`, date_time: new Date().toISOString(), responsible: resp, status: 'pending', deal_id: neg?.id || null, contact_id: conv.contact_id || null, organization_id: ctx.organization_id || null, notes: `🤖 Radar SDR (${CFG.assinatura}) · ${r.motivo}\n\n${corpo}\n\nConversa: ${CFG.url}/inbox` };
+    if (SIMULAR) { log({ ev: 'crm_registraria', tipo: 'tarefa', conversa: conv.id, responsavel: resp, negocio: tarefa.deal_id, titulo: tarefa.title, notas: tarefa.notes }); return; }
+    await POST('activities', tarefa, 'return=minimal'); estado.crm_reg[kt] = { t: Date.now() }; salvar(); log({ ev: 'crm_tarefa_humano', conversa: conv.id, responsavel: resp, negocio: !!tarefa.deal_id });
+  } catch (e) { log({ ev: 'erro_crm_registro', conversa: conv.id, erro: String(e).slice(0, 200) }); }
 }
 async function garantirNegocio(conv, ctx) {
   if (ctx.negocio_id) return ctx.negocio_id;
+  if (!conv.contact_id) { // conversa "sem contato vinculado": acha pelo telefone ou cria
+    if (!(await garantirContato(conv, ctx.nome))) throw new Error('conversa sem contato (telefone interno): negócio não criado');
+    Object.assign(ctx, await contextoLead(conv)); if (ctx.negocio_id) return ctx.negocio_id; // o contato já existia e pode ter negócio: não abre outro
+  }
   if (conv.contact_id) { // lead da Caixa ainda não convertido? converte pelo próprio CRM (mantém origem e campos)
     const [li] = await GET(`lead_inbox?select=id&contact_id=eq.${conv.contact_id}&status=eq.new&order=created_at.desc&limit=1`).catch(() => []);
     if (li) { for (const body of [{ leadId: li.id, stageId: CRM.etapaContato, title: ctx.empresa?.name || ctx.nome || conv.nome_contato || conv.telefone, contactId: conv.contact_id, organizationId: ctx.organization_id || null, value: 0, responsible: null, probability: 0 }, { leadId: li.id, stageId: CRM.etapaContato, title: ctx.nome || conv.nome_contato || conv.telefone, contactId: conv.contact_id }]) { try { const r = await FN('convert-lead-to-deal', body); const id = r?.deal_id || r?.dealId || r?.deal?.id || r?.id || r?.data?.id; if (id) { ctx.negocio_id = id; ctx.negocio = { etapa: 'Contato Estabelecido', status: 'open' }; log({ ev: 'lead_convertido', lead: li.id, deal: id }); return id; } log({ ev: 'conversao_sem_id', resposta: JSON.stringify(r).slice(0, 200) }); } catch (e) { log({ ev: 'erro_conversao', erro: String(e).slice(0, 150) }); } } }
-  }
-  if (!conv.contact_id) { // contato novo (conversa "sem contato vinculado")
-    const [c] = await POST('contacts', { user_id: sessao.user_id, name: ctx.nome || conv.nome_contato || conv.telefone, phone: conv.telefone });
-    conv.contact_id = c.id; await PATCH(`whatsapp_conversas?id=eq.${conv.id}`, { contact_id: c.id });
-    log({ ev: 'contato_criado', conversa: conv.id, contact_id: c.id });
   }
   const [d] = await POST('deals', { user_id: sessao.user_id, title: ctx.empresa?.name || ctx.nome || conv.nome_contato || conv.telefone, contact_id: conv.contact_id, organization_id: ctx.organization_id || null, stage_id: CRM.etapaContato, status: 'open', responsible: await nomeDoUsuario() });
   ctx.negocio_id = d.id; ctx.negocio = { titulo: d.title, etapa: 'Contato Estabelecido', status: 'open' };
@@ -790,11 +864,44 @@ async function agendarNoCRM(conv, ctx, ag, resumo) {
   return { closer, atividade: atv, quando };
 }
 
+// ---------- confirmação da reunião ao lead: tenta na hora; se o ritmo segurar, entra na fila e sai nas rodadas seguintes ----------
+const marcarConfirmada = dealId => dealId && POST('custom_field_values?on_conflict=entity_id,field_id', [{ user_id: sessao.user_id, entity: 'deal', entity_id: dealId, field_id: CRM.campos.status_reuniao, value: 'Confirmada' }], 'resolution=merge-duplicates,return=minimal').catch(() => {}); // status 'Confirmada' só quando a confirmação saiu para o lead
+async function confirmarReuniao(conv, atividade, texto, deal) { // devolve o que de fato aconteceu, para o alerta ao David dizer a verdade
+  try { await enviar(conv, [texto]); return 'enviada'; }
+  catch (e) {
+    if (e.ritmo && !MODO_MANUAL) { // a resposta ao lead acabou de sair, então o ritmo quase sempre segura esta 2ª mensagem (rodada manual não grava estado: a fila se perderia)
+      estado.fila_confirmacao = estado.fila_confirmacao.filter(x => x.conv.id !== conv.id); // remarcou: fica só a confirmação mais nova
+      estado.fila_confirmacao.push({ conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato, contact_id: conv.contact_id }, atividade, texto, t: Date.now(), deal }); salvar();
+      log({ ev: 'confirmacao_na_fila', conversa: conv.id }); return 'na fila, sai nos próximos minutos';
+    }
+    log({ ev: 'erro_confirmacao', conversa: conv.id, erro: String(e).slice(0, 150) }); return 'NÃO enviada (' + String(e).slice(0, 80) + ')';
+  }
+}
+async function drenarConfirmacoes() { // uma por rodada e só quando o ritmo libera (sem rajada); vale 30 min
+  if (MODO_MANUAL || !estado.fila_confirmacao.length) return; // rodada manual não mexe na fila do serviço
+  const item = estado.fila_confirmacao[0];
+  const vale = estado.reunioes[item.conv.id]?.atividade === item.atividade; // reunião cancelada ou remarcada depois: a confirmação antiga não sai
+  const perdeu = async motivo => {
+    log({ ev: 'confirmacao_descartada', conversa: item.conv.id, motivo });
+    if (!vale) return;
+    await alertar(`⚠️ A confirmação da reunião de ${item.conv.nome_contato || item.conv.telefone} não chegou ao lead (${motivo}). A reunião está criada no CRM; confirme com ele pelo Inbox: ${CFG.url}/inbox`);
+    anotar(item.conv, `Confirmação da reunião não foi enviada ao lead (${motivo}). A reunião segue criada.`, { chave: 'confirmacao_perdida|' + item.atividade });
+  };
+  if (!vale || Date.now() - item.t > 30 * 60_000) { estado.fila_confirmacao.shift(); salvar(); await perdeu(vale ? 'ritmo de envio ocupado por 30 min' : 'reunião mudou'); return; }
+  if (!podeEnviarAgora('resposta')) return;
+  let atv; try { [atv] = await GET(`activities?select=status&id=eq.${item.atividade}`); } catch { return; } // CRM fora do ar: espera a próxima rodada
+  if (!atv || atv.status !== 'pending') { estado.fila_confirmacao.shift(); salvar(); await perdeu('reunião cancelada no CRM'); return; } // cancelada direto no CRM: não confirma reunião que não existe mais
+  estado.fila_confirmacao.shift(); salvar(); // sai da fila antes do envio: se o processo cair aqui, nunca manda duas vezes
+  item.conv.viaOutro = !!(item.conv.numero_id && numerosEstado[item.conv.numero_id] && numerosEstado[item.conv.numero_id] !== 'open'); // número da conversa caiu: vai pelo ativo, como no tratar()
+  try { await enviar(item.conv, [item.texto]); log({ ev: 'confirmacao_enviada', conversa: item.conv.id, espera_s: Math.round((Date.now() - item.t) / 1000) }); await marcarConfirmada(item.deal); }
+  catch (e) { if (e.ritmo) { estado.fila_confirmacao.unshift(item); salvar(); } else await perdeu('erro no envio: ' + String(e).slice(0, 80)); }
+}
+
 const fmtFone = t => (t || '').replace(/^55(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3');
 function alertaAgendamento(conv, ctx, r, closerInfo) {
   const nome = ctx.nome || conv.nome_contato || conv.telefone;
   const empresa = ctx.empresa?.name ? ` — ${ctx.empresa.name}` : '';
-  const perfil = { quente: 'quente', morno: 'morno', frio: 'frio', desqualificado: 'sem fit' }[r.classificacao] || r.classificacao;
+  const perfil = PERFIL[r.classificacao] || r.classificacao;
   let resumo = (r.resumo || '').trim();
   if (resumo.length > 900) { const c = resumo.slice(0, 900); resumo = c.slice(0, Math.max(c.lastIndexOf('. '), 600) + 1); }
   return `🗓️ Reunião marcada — ${CFG.assinatura}\n\n*${nome}*${empresa} · ${fmtFone(conv.telefone)}\nQuando: ${r.agendamento.texto}\nCloser: ${closerInfo}\nPerfil: ${perfil}\n\n${resumo}\n\n${CFG.url}/inbox`;
@@ -808,7 +915,7 @@ async function tratar(conv, msgsPre) {
   if (SIMULAR && MSG_FAKE && conv.id === SO_UMA) msgs.push({ id: 'fake-' + Date.now(), direcao: 'entrada', tipo: 'texto', conteudo: MSG_FAKE, enviada_em: new Date(Date.now() - 600_000).toISOString() }); // harness: mensagem fingida do lead
   const ult = msgs[msgs.length - 1];
   if (!ult || ult.direcao !== 'entrada') { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', "!ult || ult.direcao !== 'entrada'".slice(0,80)); return; }
-  if (ult.tipo === 'texto' && (ult.conteudo || '').length < 120 && PARAR.test(ult.conteudo || '') && registrarOptOut(conv.telefone, ult.conteudo)) await alertar(`Parei de falar com ${conv.nome_contato || conv.telefone}: pediu para sair ("${String(ult.conteudo).slice(0, 80)}"). Se foi engano, dá para reativar tirando o telefone de optout no estado.json.`); // pediu para parar: nenhum envio proativo daqui em diante
+  if (ult.tipo === 'texto' && (ult.conteudo || '').length < 120 && PARAR.test(ult.conteudo || '') && registrarOptOut(conv.telefone, ult.conteudo)) { await alertar(`Parei de falar com ${conv.nome_contato || conv.telefone}: pediu para sair ("${String(ult.conteudo).slice(0, 80)}"). Se foi engano, dá para reativar tirando o telefone de optout no estado.json.`); anotar(conv, `Pediu para sair ("${String(ult.conteudo).slice(0, 80)}"): envios proativos parados.`, { chave: 'optout' }); } // pediu para parar: nenhum envio proativo daqui em diante
   if (optOutado(conv.telefone)) { estado.respondidas[conv.id] = ult.id; salvar(); log({ ev: 'optout_sem_resposta', conversa: conv.id }); return; }
   conv.viaOutro = !!(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open'); // número da conversa caiu: responde pelo ativo
   if (estado.respondidas[conv.id] === ult.id) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', 'estado.respondidas[conv.id] === ult.id'.slice(0,80)); return; } // esta mensagem do lead já foi tratada (responder OU aguardar)
@@ -824,6 +931,7 @@ async function tratar(conv, msgsPre) {
   const lim = podeEnviar(conv.id, 'resposta'); if (lim) { log({ ev: 'pulo_' + lim, conversa: conv.id }); return; }
 
   if (!TESTE) await transcrever(msgs);
+  if (!TESTE && !conv.contact_id) await garantirContato(conv, null, false).catch(e => log({ ev: 'erro_contato', conversa: conv.id, erro: String(e).slice(0, 150) })); // conversa sem vínculo: se o contato já existe (pelo telefone), entra no contexto; criar fica para a hora do envio
   const ctx = TESTE ? { nome: conv.nome_contato, telefone: conv.telefone } : await contextoLead(conv);
   const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const prompt = montarPrompt(conv, ctxPrompt, msgs);
   const daFila = leadDaFila(conv.telefone);
@@ -840,13 +948,13 @@ async function tratar(conv, msgsPre) {
       try { r = gerar(prompt + ' REGRA ABSOLUTA: a resposta anterior dizia que não conseguiu acessar/abrir algo ou se referia a si como IA. Reescreva SEM nenhuma menção a acesso, link que não abre, limitação sua ou ser IA. Se não leu a página, fale do que já sabe da conversa e peça o que falta (produto que mais vende, um print, o nome da loja) como quem vai olhar com calma.'); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e).slice(0, 200) }); return; }
       if ((r.mensagens || []).some(m => PROIBIDO.test(m))) r.mensagens = r.mensagens.map(m => m.replace(PROIBIDO, 'vou olhar com calma')); } }
   log({ ev: 'decisao', conversa: conv.id, nome: conv.nome_contato, acao: r.acao, classificacao: r.classificacao, motivo: r.motivo, agendamento: r.agendamento, venda: r.venda || undefined, resumo: r.resumo, objecao: r.objecao, case: r.case_usado, custo: r.custo, ms: r.ms, mensagens: r.mensagens, simulado: SIMULAR });
-  if (SIMULAR) { console.log(`\n=== ${conv.nome_contato} (${conv.telefone}) → ${r.acao} [${r.classificacao}] ${r.motivo}\n` + r.mensagens.map(m => '  » ' + m).join('\n') + '\n'); return r; }
-  if (r.acao === 'aguardar') { estado.respondidas[conv.id] = ult.id; salvar(); try { await atualizarCRM(conv, ctx, r); } catch (e) { log({ ev: 'erro_crm', conversa: conv.id, erro: String(e).slice(0, 200) }); } return r; }
+  if (SIMULAR) { console.log(`\n=== ${conv.nome_contato} (${conv.telefone}) → ${r.acao} [${r.classificacao}] ${r.motivo}\n` + r.mensagens.map(m => '  » ' + m).join('\n') + '\n'); depoisDosEnvios.push(() => registrarConversa(conv, ctx, r)); return r; } // simulação: o log mostra o que iria para a linha do tempo do CRM
+  if (r.acao === 'aguardar') { estado.respondidas[conv.id] = ult.id; salvar(); try { await atualizarCRM(conv, ctx, r); } catch (e) { log({ ev: 'erro_crm', conversa: conv.id, erro: String(e).slice(0, 200) }); } depoisDosEnvios.push(() => registrarConversa(conv, ctx, r)); return r; }
   let linkTxt = '', vendaAgora = false;
-  if (r.venda?.oferta && !vendaPermitida(ctx, r) && !estado.vendas?.[conv.id]) { log({ ev: 'venda_nao_permitida', conversa: conv.id, oferta: r.venda.oferta, faixa: faixaDoLead(ctx) }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) pediu a oferta ${r.venda.oferta} numa faixa que não é a dela (${faixaDoLead(ctx) || 'sem faturamento'}). Nada foi gerado. Confira: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); }
+  if (r.venda?.oferta && !vendaPermitida(ctx, r) && !estado.vendas?.[conv.id]) { log({ ev: 'venda_nao_permitida', conversa: conv.id, oferta: r.venda.oferta, faixa: faixaDoLead(ctx) }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) pediu a oferta ${r.venda.oferta} numa faixa que não é a dela (${faixaDoLead(ctx) || 'sem faturamento'}). Nada foi gerado. Confira: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); anotar(conv, `Venda recusada: pediu a oferta ${r.venda.oferta}, que não é da faixa de faturamento dele (${faixaDoLead(ctx) || 'sem faturamento informado'}). Nenhum link gerado.`, { chave: 'venda_recusada|' + diaSP() }); }
   if (r.venda?.oferta && r.classificacao !== 'quente') { log({ ev: 'venda_so_quente', conversa: conv.id, classificacao: r.classificacao }); r.venda = null; }
-  if (r.venda?.oferta && vendaPermitida(ctx, r) && !estado.vendas?.[conv.id] && MODO_MANUAL) { log({ ev: 'venda_so_pelo_servico', conversa: conv.id }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) fechou consultoria direta, mas o radar foi rodado à mão (--uma). Deixe o serviço responder ou gere o link no CRM: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); return r; }
-  if (r.venda?.oferta && vendaPermitida(ctx, r) && !estado.vendas?.[conv.id]) { try { linkTxt = await venderConsultoria(conv, ctx, r); vendaAgora = !!estado.vendas?.[conv.id]; } catch (e) { log({ ev: 'erro_venda', conversa: conv.id, erro: String(e).slice(0, 300) }); await alertar(`⚠️ Venda direta de ${conv.nome_contato} (${conv.telefone}) falhou ao gerar o link: ${String(e).slice(0, 120)}. Deal: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); } }
+  if (r.venda?.oferta && vendaPermitida(ctx, r) && !estado.vendas?.[conv.id] && MODO_MANUAL) { log({ ev: 'venda_so_pelo_servico', conversa: conv.id }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) fechou consultoria direta, mas o radar foi rodado à mão (--uma). Deixe o serviço responder ou gere o link no CRM: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); anotar(conv, 'Lead quis fechar numa rodada manual do radar: link de pagamento não gerado. Gerar pelo serviço ou no CRM.', { chave: 'venda_manual|' + diaSP() }); return r; }
+  if (r.venda?.oferta && vendaPermitida(ctx, r) && !estado.vendas?.[conv.id]) { try { linkTxt = await venderConsultoria(conv, ctx, r); vendaAgora = !!estado.vendas?.[conv.id]; } catch (e) { log({ ev: 'erro_venda', conversa: conv.id, erro: String(e).slice(0, 300) }); await alertar(`⚠️ Venda direta de ${conv.nome_contato} (${conv.telefone}) falhou ao gerar o link: ${String(e).slice(0, 120)}. Deal: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); anotar(conv, `Falha ao gerar o link de pagamento (${String(e).slice(0, 120)}). Gerar manualmente.`, { chave: 'venda_falha|' + diaSP() }); } }
   { const v = estado.vendas?.[conv.id]; if (!linkTxt && v && !v.enviado && v.status === 'pending' && CFG.mpProducao && !MODO_MANUAL && Date.now() - v.t < 8 * 86400e3) linkTxt = textoLink(v); } // link gerado numa rodada em que o envio falhou: vai na resposta seguinte
   if (r.mensagens?.length) {
     const txts = r.mensagens.map(s => s.trim()).filter(Boolean);
@@ -861,6 +969,7 @@ async function tratar(conv, msgsPre) {
   estado.respondidas[conv.id] = ult.id; salvar();
   if (vendaAgora && r.crm) { r.crm.justificativa_produto = null; r.crm.proximos_passos = null; r.crm.produto_ideal = null; } // o que a venda gravou no CRM prevalece
   try { await atualizarCRM(conv, ctx, r); } catch (e) { log({ ev: 'erro_crm', conversa: conv.id, erro: String(e).slice(0, 200) }); }
+  depoisDosEnvios.push(() => registrarConversa(conv, ctx, r)); // linha do tempo do CRM (pedido de humano com tarefa, ou briefing do dia): grava quando os envios desta conversa terminarem
   if (r.acao === 'humano') { await alertar(`🙋 ${CFG.assinatura} pede humano — ${conv.nome_contato} (${conv.telefone}): ${r.motivo}`); if (daFila) await planilha({ tipo: 'humano', telefone: conv.telefone, id_crm: daFila['ID CRM'], mensagem: r.motivo, quem: CFG.assinatura, status: 'humano' }); }
   { const novas = msgs.filter(m => m.direcao === 'entrada' && new Date(m.enviada_em) > new Date(estado.conv_sync?.[conv.id] || 0));
     const linhas = novas.map(m => ({ quando: m.enviada_em, quem: 'lead', texto: m.conteudo || estado.transcricoes[m.id] || '[' + m.tipo + ']' }));
@@ -878,13 +987,14 @@ async function tratar(conv, msgsPre) {
     estado.agendados[conv.id] = r.agendamento.data + ' ' + r.agendamento.hora; salvar();
     let info = '';
     try { const a = await agendarNoCRM(conv, ctx, r.agendamento, r.resumo); info = `${a.closer.name}${a.atividade?.google_synced ? ', já na agenda do Google' : ' (sem Google Agenda — confira)'}`;
-      // confirmação pelo sistema: agenda criada → avisa o lead que está confirmado
+      // a reunião existe daqui em diante: os lembretes (estado.reunioes) não dependem da confirmação; o status 'Confirmada' sai só quando a confirmação sai
       const primeiro = (ctx.nome || conv.nome_contato || '').split(' ')[0];
       const quando = new Date(a.quando).toLocaleString('pt-BR', { timeZone: TZ, weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-      await enviar(conv, [`Confirmado${primeiro ? ', ' + primeiro : ''}: ${quando}, com ${a.closer.name.split(' ')[0]}, nosso especialista. Você recebe o convite com o link da reunião; se surgir qualquer imprevisto, me avisa por aqui que a gente reorganiza.`]);
-      try { const dealId = ctx.negocio_id; if (dealId) await POST('custom_field_values?on_conflict=entity_id,field_id', [{ user_id: sessao.user_id, entity: 'deal', entity_id: dealId, field_id: CRM.campos.status_reuniao, value: 'Confirmada' }], 'resolution=merge-duplicates,return=minimal'); } catch {}
+      const confirmacao = await confirmarReuniao(conv, a.atividade?.id, `Confirmado${primeiro ? ', ' + primeiro : ''}: ${quando}, com ${a.closer.name.split(' ')[0]}, nosso especialista. Você recebe o convite com o link da reunião; se surgir qualquer imprevisto, me avisa por aqui que a gente reorganiza.`, ctx.negocio_id);
+      info += ' · confirmação ao lead: ' + confirmacao; if (confirmacao === 'enviada') await marcarConfirmada(ctx.negocio_id);
+      anotar(conv, `🗓️ Reunião marcada: ${quando}, com ${a.closer.name}. A atividade está na agenda do closer.`, { chave: 'reuniao|' + estado.agendados[conv.id] });
     }
-    catch (e) { log({ ev: 'erro_agendar_crm', conversa: conv.id, erro: String(e) }); info = '⚠️ não consegui criar a atividade no CRM: ' + String(e).slice(0, 120); }
+    catch (e) { log({ ev: 'erro_agendar_crm', conversa: conv.id, erro: String(e) }); info = '⚠️ não consegui criar a atividade no CRM: ' + String(e).slice(0, 120); anotar(conv, `⚠️ Lead combinou reunião (${r.agendamento.texto}), mas a atividade não foi criada no CRM: ${String(e).slice(0, 120)}. Criar manualmente.`, { chave: 'reuniao_falha|' + estado.agendados[conv.id] }); }
     fs.appendFileSync(path.join(HERE, 'agendamentos.md'), `- ${new Date().toISOString().slice(0, 16)} · ${conv.nome_contato} (${conv.telefone}) · ${r.agendamento.texto} (${r.agendamento.data} ${r.agendamento.hora})${info} · ${r.classificacao}\n`);
     await alertar(alertaAgendamento(conv, ctx, r, info));
     if (daFila) await planilha({ tipo: 'reuniao', telefone: conv.telefone, id_crm: daFila['ID CRM'], mensagem: r.agendamento.texto + ' · ' + info, obs: 'reunião ' + r.agendamento.data + ' ' + r.agendamento.hora, quem: CFG.assinatura, status: 'reunião' });
@@ -995,6 +1105,8 @@ async function disparar(max) {
       log({ ev: 'abordagem', nome: lead.Nome, telefone: tel, acao: r.acao, case: r.case_usado, mensagens: r.mensagens, simulado: SIMULAR });
       if (SIMULAR) { console.log(`\n=== ABORDAGEM ${lead.Nome} (${lead.Empresa}, ${tel})\n` + r.mensagens.map(m => '  » ' + m).join('\n')); cota--; continue; }
       if (r.acao !== 'responder' || !r.mensagens?.length) continue;
+      if (!contact_id) contact_id = await garantirContato({ telefone: tel, nome_contato: lead.Nome }).catch(() => null); // perdido sem contato no CRM: acha pelo telefone ou cria antes do primeiro envio
+      await vincularConversa(existe[0]?.id, contact_id);
       let conversaId = null;
       for (const t of r.mensagens.slice(0, 1)) {
         let res; try { res = await FN('whatsapp-send', conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: tel, contact_id, texto: t }); } catch (e) { contaErro(e, numero.nome);  throw e; }
@@ -1036,17 +1148,17 @@ async function reverificarInscrito(lead) {
   if (lead.contact_id) {
     if ((await GET(`whatsapp_conversas?select=id&contact_id=eq.${lead.contact_id}&limit=1`)).length) return 'conversa';
     if ((await GET(`deals?select=id&contact_id=eq.${lead.contact_id}&limit=1`)).length) return 'negocio';
-    if ((await GET(`activities?select=id&contact_id=eq.${lead.contact_id}&limit=1`)).length) return 'atividade';
+    if ((await GET(`activities?select=id&contact_id=eq.${lead.contact_id}&status=eq.done&limit=1`)).length) return 'atividade_concluida'; // tarefa pendente (criada na entrada do lead) não é contato
   }
   const [li] = await GET(`lead_inbox?select=status,converted_deal_id&id=eq.${lead.lead_id}`);
   if (!li || li.status !== 'new' || li.converted_deal_id) return 'lead_mudou';
-  if ((await GET(`activities?select=id&lead_inbox_id=eq.${lead.lead_id}&limit=1`)).length) return 'atividade';
+  if ((await GET(`activities?select=id&lead_inbox_id=eq.${lead.lead_id}&status=eq.done&limit=1`)).length) return 'atividade_concluida';
   return null;
 }
 async function inscritosElegiveis() {
   const desde = new Date(Date.now() - CFG.inscDias * 864e5).toISOString();
   const leads = await GET(`lead_inbox?select=id,title,status,created_at,contact_id,converted_deal_id,source,channel,tags,notes&status=eq.new&created_at=gte.${desde}&order=created_at.desc&limit=1000`);
-  const st = { cadastrados_novos: leads.length, sem_contato_cadastrado: 0, telefone_invalido: 0, ja_convertido: 0, opt_out: 0, telefone_repetido: 0, com_conversa: 0, com_negocio: 0, com_atividade: 0, ja_contatado_radar: 0 };
+  const st = { cadastrados_novos: leads.length, sem_contato_cadastrado: 0, telefone_invalido: 0, ja_convertido: 0, opt_out: 0, telefone_repetido: 0, com_conversa: 0, com_negocio: 0, com_atividade_concluida: 0, com_atividade_so_pendente: 0, ja_contatado_radar: 0 }; // só pendente não exclui: é só contagem
   const contatos = {};
   for (const ch of chunks([...new Set(leads.map(l => l.contact_id).filter(Boolean))], 80)) for (const c of await GET(`contacts?select=id,name,phone,tags,notes&id=in.(${ch.join(',')})`)) contatos[c.id] = c;
   // opt-out vale para o telefone inteiro: se qualquer cadastro dessa pessoa tiver a marca, nenhum dos cadastros entra
@@ -1063,23 +1175,24 @@ async function inscritosElegiveis() {
     vs.forEach(v => vistos.add(v));
     cand.push({ lead_id: l.id, contact_id: l.contact_id, nome: c.name || l.title || '', tel, cadastro: l.created_at, origem: l.source || l.channel || '' });
   }
-  // histórico no CRM separado por tipo: conversa (telefone ou contato), negócio, atividade (do contato ou do lead)
-  const telsConv = new Set(), conv = new Set(), negocio = new Set(), atv = new Set();
+  // histórico no CRM separado por tipo: conversa (telefone ou contato), negócio, atividade concluída ou só pendente (do contato ou do lead)
+  const telsConv = new Set(), conv = new Set(), negocio = new Set(), atv = new Set(), atvPend = new Set();
   for (const ch of chunks(cand.flatMap(x => variantesTel(x.tel)), 60)) for (const cv of await GET(`whatsapp_conversas?select=telefone,contact_id&telefone=in.(${ch.join(',')})`)) { telsConv.add(digitos(cv.telefone)); if (cv.contact_id) conv.add(cv.contact_id); }
   for (const ch of chunks([...new Set(cand.map(x => x.contact_id))], 80)) {
     for (const r of await GET(`whatsapp_conversas?select=contact_id&contact_id=in.(${ch.join(',')})`)) conv.add(r.contact_id);
     for (const r of await GET(`deals?select=contact_id&contact_id=in.(${ch.join(',')})`)) negocio.add(r.contact_id);
-    for (const r of await GET(`activities?select=contact_id&contact_id=in.(${ch.join(',')})`)) atv.add(r.contact_id);
+    for (const r of await GET(`activities?select=contact_id,status&contact_id=in.(${ch.join(',')})`)) (r.status === 'done' ? atv : atvPend).add(r.contact_id);
   }
-  for (const ch of chunks(cand.map(x => x.lead_id), 80)) for (const r of await GET(`activities?select=lead_inbox_id&lead_inbox_id=in.(${ch.join(',')})`)) atv.add(r.lead_inbox_id);
+  for (const ch of chunks(cand.map(x => x.lead_id), 80)) for (const r of await GET(`activities?select=lead_inbox_id,status&lead_inbox_id=in.(${ch.join(',')})`)) (r.status === 'done' ? atv : atvPend).add(r.lead_inbox_id);
   const elegiveis = [];
   for (const x of cand) {
     if (variantesTel(x.tel).some(v => telsConv.has(v)) || conv.has(x.contact_id)) { st.com_conversa++; continue; }
     if (negocio.has(x.contact_id)) { st.com_negocio++; continue; }
-    if (atv.has(x.contact_id) || atv.has(x.lead_id)) { st.com_atividade++; continue; }
+    if (atv.has(x.contact_id) || atv.has(x.lead_id)) { st.com_atividade_concluida++; continue; }
     const jaRadar = variantesTel(x.tel).some(v => estado.disparos[v]) || !!estado.boasvindas[x.lead_id]
       || Object.values(estado.disparo_inscritos).some(d => d.agenda.some(s => s.lead.tel === x.tel && ['enviado', 'enviando', 'erro'].includes(s.status)));
     if (jaRadar) { st.ja_contatado_radar++; continue; }
+    if (atvPend.has(x.contact_id) || atvPend.has(x.lead_id)) st.com_atividade_so_pendente++; // tarefa pendente não é contato: segue elegível (contagem dentro dos elegíveis)
     elegiveis.push(x);
   }
   st.elegiveis = elegiveis.length;
@@ -1102,7 +1215,7 @@ function horariosDoDia(n) { // minutos do dia (SP) entre 9h e 17h59: intervalo e
 }
 function montarPlano(elegiveis, sn, dia) {
   const sorteado = sorteio(CFG.inscMin, CFG.inscMax);
-  const aquecendo = sn ? !!sn.aquecendo : true; // sem leitura do número (CRM fora): trata como aquecendo
+  const aquecendo = sn ? !!sn.aquecendoFrio : true; // idade do NUMERO_FRIO; sem leitura do número (CRM fora): trata como aquecendo
   const alvo = aquecendo ? CFG.inscMin + Math.floor((sorteado - CFG.inscMin) / 2) : sorteado; // aquecimento tira só o excedente: nunca abaixo de DISPARO_INSCRITOS_MIN
   const escolhidos = elegiveis.slice(0, alvo); // mais recentes primeiro
   const reserva = elegiveis.slice(escolhidos.length, escolhidos.length + 40); // substitutos para horário perdido ou lead reprovado na checagem
@@ -1121,7 +1234,7 @@ async function simularInscritos(dia) { // node radar.mjs --disparo-inscritos-sim
   const sn = await sinaisDeRisco().catch(() => null);
   const plano = montarPlano(elegiveis, sn, dia);
   const diaSem = new Date(`${dia}T12:00:00-03:00`).getDay();
-  console.log(JSON.stringify({ dia, numero_frio: CFG.numeroFrio || '(vazio: frio desligado)', teto_frio_dia: tetoFrioDia(), ...stats }, null, 1));
+  console.log(JSON.stringify({ dia, numero_frio: CFG.numeroFrio || '(vazio: frio desligado)', aquecimento_lido_de: sn?.numeroFrio || '(número frio não encontrado)', idade_numero_frio_dias: sn?.idadeDiasFrio ?? null, teto_frio_dia: tetoFrioDia(), ...stats }, null, 1));
   console.log(`alvo do dia: ${plano.alvo} · elegíveis: ${plano.disponiveis} · a enviar: ${plano.agenda.length} · aquecendo: ${plano.aquecendo}${diaSem === 0 || diaSem === 6 ? ' · fim de semana: a rotina real não envia' : ''}`);
   for (const s of plano.agenda) {
     const g = textoInscrito(s.lead);
@@ -1214,7 +1327,7 @@ async function diagnosticoRisco(aposQueda = false) {
 
 // ---------- fila de mídia (cards/áudio) consumida no ritmo do orçamento ----------
 async function drenarFilaMidia() {
-  if (!estado.fila_midia.length || !podeEnviarAgora()) return;
+  if (MODO_MANUAL || !estado.fila_midia.length || !podeEnviarAgora()) return; // rodada manual (--simular, --uma) não envia o que está na fila do serviço
   const item = estado.fila_midia.shift(); salvar();
   try {
     if (item.tipo === 'card') { await enviarCard(item.conv, item.r); }
@@ -1235,6 +1348,8 @@ async function sinaisDeRisco() {
   const ns = await GET('whatsapp_numeros?select=id,nome,estado,ativo,created_at,atualizado_em&ativo=eq.true');
   numerosEstado = Object.fromEntries(ns.map(x => [x.id, x.estado]));
   const num = ns.find(x => norm(x.nome) === norm(CFG.numeroNome)) || ns[0];
+  const frio = ns.find(x => norm(x.nome) === norm(CFG.numeroFrio)); // o disparo frio aquece pelo número frio, não pelo número das respostas
+  const idadeFrio = frio ? (Date.now() - new Date(frio.created_at)) / 864e5 : null;
   const desde = new Date(Date.now() - 2 * 3600_000).toISOString(), corte = Date.now() - CFG.riscoEntregaMin * 60_000;
   const msgs = await GET(`whatsapp_mensagens?select=wa_id,status,enviada_em&direcao=eq.saida&enviado_por=eq.${sessao.user_id}&enviada_em=gte.${desde}&order=enviada_em.desc&limit=200`);
   const minhas = msgs.filter(m => estado.meus_wa[m.wa_id] || CFG.loginExclusivo).filter(m => new Date(m.enviada_em) < corte);
@@ -1242,7 +1357,7 @@ async function sinaisDeRisco() {
   const falhas = minhas.filter(m => /erro|falha|fail/i.test(m.status || ''));
   estado.erros_envio = estado.erros_envio.filter(x => Date.now() - (x.t ?? x) < 30 * 60_000);
   const idadeDias = num ? (Date.now() - new Date(num.created_at)) / 864e5 : 99;
-  return { numero: num?.nome, estadoNumero: num?.estado, numeroAberto: num?.estado === 'open', numeroAtualizado: num?.atualizado_em, amostra: minhas.length, naoEntregues: naoEntregues.length, taxaNaoEntrega: minhas.length ? naoEntregues.length / minhas.length : 0, falhas: falhas.length, errosEnvio30min: estado.erros_envio.filter(x => !x.numero || x.numero === num?.nome).length, errosEnvioTodos: estado.erros_envio.length, idadeDias: Math.round(idadeDias * 10) / 10, aquecendo: idadeDias < CFG.warmupDias };
+  return { numero: num?.nome, estadoNumero: num?.estado, numeroAberto: num?.estado === 'open', numeroAtualizado: num?.atualizado_em, amostra: minhas.length, naoEntregues: naoEntregues.length, taxaNaoEntrega: minhas.length ? naoEntregues.length / minhas.length : 0, falhas: falhas.length, errosEnvio30min: estado.erros_envio.filter(x => !x.numero || x.numero === num?.nome).length, errosEnvioTodos: estado.erros_envio.length, idadeDias: Math.round(idadeDias * 10) / 10, aquecendo: idadeDias < CFG.warmupDias, numeroFrio: frio?.nome || null, idadeDiasFrio: frio ? Math.round(idadeFrio * 10) / 10 : null, aquecendoFrio: frio ? idadeFrio < CFG.warmupDias : true }; // número frio não achado: trata como aquecendo
 }
 async function gerirRisco() {
   let sn; try { sn = await sinaisDeRisco(); } catch (e) { log({ ev: 'erro_risco', erro: String(e).slice(0, 150) }); return estado.risco.nivel; }
@@ -1275,7 +1390,7 @@ async function gerirRisco() {
   if (!r.nivel && fs.existsSync(path.join(HERE, 'PAUSADO-RISCO'))) { r.nivel = 'total'; r.motivo = 'pausa manual (arquivo PAUSADO-RISCO)'; } // ponytail: criar o arquivo à mão também pausa
   return r.nivel;
 }
-function loteAquecido(lote, sn) { return sn?.aquecendo ? Math.max(1, Math.floor(lote / 2)) : lote; }
+function loteAquecido(lote, sn) { return sn?.aquecendoFrio ? Math.max(1, Math.floor(lote / 2)) : lote; } // lote da abordagem fria: idade do número frio
 
 // ---------- frente: boas-vindas a lead novo da Caixa de Leads (direto ao ponto, em minutos) ----------
 function dadosDasNotas(notas) { // "Nicho: X | Faturamento: Y | Marketplaces: Z | Equipe: W"
@@ -1316,7 +1431,7 @@ async function boasVindas() {
       log({ ev: 'boasvindas', lead: lead.id, nome: ctx.nome, empresa: ctx.empresa, telefone: telFull, responsavel: lead.responsible, mensagens: r.mensagens, simulado: simBV });
       if (simBV) { console.log(`\n=== BOAS-VINDAS ${ctx.nome} (${ctx.empresa}, ${telFull}, há ${Math.round(idadeMin)} min)\n` + r.mensagens.map(m => '  » ' + m).join('\n')); continue; }
       if (r.acao !== 'responder' || !r.mensagens?.length) continue;
-      let conversaId = conv[0]?.id || null;
+      let conversaId = conv[0]?.id || null; await vincularConversa(conversaId, ct.id);
       for (const t of r.mensagens.slice(0, 1)) {
         let res; try { res = await FN('whatsapp-send', conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: telFull, contact_id: ct.id, texto: t }); } catch (e) { contaErro(e, numero.nome); throw e; }
         conversaId = res?.conversa_id || conversaId; if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(conversaId);
@@ -1431,8 +1546,10 @@ async function abordagem40k(max) {
       if (sim) { console.log(`\n=== AIDA 40k+ ${lead.Nome} (${lead.Empresa}, ${lead.Faturamento}, ${tel})\n` + r.mensagens.map(m => '  » ' + m).join('\n')); enviados++; continue; }
       if (r.acao !== 'responder' || !r.mensagens?.length) continue;
       let conversaId = existe[0]?.id || null;
+      const contactId = d?.contact_id || await garantirContato({ telefone: tel, nome_contato: lead.Nome }).catch(() => null); // sem negócio no CRM: acha o contato pelo telefone ou cria antes do primeiro envio
+      await vincularConversa(conversaId, contactId);
       for (const t of r.mensagens.slice(0, 1)) {
-        let res; try { res = await FN('whatsapp-send', conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: tel, contact_id: d?.contact_id || null, texto: t }); } catch (e) { contaErro(e, numero.nome); throw e; }
+        let res; try { res = await FN('whatsapp-send', conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: tel, contact_id: contactId, texto: t }); } catch (e) { contaErro(e, numero.nome); throw e; }
         conversaId = res?.conversa_id || conversaId; if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(conversaId);
       }
       estado.disparos[tel] = { t: new Date().toISOString(), conversa_id: conversaId, nome: lead.Nome, fila: '40k' }; estado.envios.push({ t: Date.now(), conversa_id: conversaId }); enviados++; salvar();
@@ -1490,12 +1607,14 @@ async function rodada() {
   if (nivelRisco === 'total') { log({ ev: 'pulo_risco_total', motivo: estado.risco.motivo }); return; } // observa, não envia nada
   let convs = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem,ultima_mensagem_em,aguardando_resposta_desde&status=eq.aberta&aguardando_resposta_desde=not.is.null&order=aguardando_resposta_desde.asc&limit=100`);
   if (SO_UMA) convs = SIMULAR && MSG_FAKE ? await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem,ultima_mensagem_em,aguardando_resposta_desde&id=eq.${SO_UMA}`) : convs.filter(c => c.id === SO_UMA);
-  for (const c of convs) { try { await tratar(c); } catch (e) { if (!e.ritmo) log({ ev: 'erro_conversa', conversa: c.id, erro: String(e) }); } }
+  try { await drenarConfirmacoes(); } catch (e) { log({ ev: 'erro_confirmacao', erro: String(e).slice(0, 150) }); } // antes das respostas: confirmação de reunião tem a vez
+  for (const c of convs) { try { await tratar(c); } catch (e) { if (!e.ritmo) log({ ev: 'erro_conversa', conversa: c.id, erro: String(e) }); } await gravarNotas(); } // notas do CRM só depois dos envios da conversa
   await drenarFilaMidia();
   await boasVindas();
   await lembretes();
   try { await pedidosManuais(); } catch (e) { log({ ev: 'erro_pedidos', erro: String(e).slice(0, 150) }); }
   try { await cobrancas(); } catch (e) { log({ ev: 'erro_cobrancas', erro: String(e).slice(0, 150) }); }
+  await gravarNotas();
   try { await disparoInscritos(nivelRisco); } catch (e) { log({ ev: 'erro_inscritos', erro: String(e).slice(0, 150) }); }
   if (!nivelRisco && fs.existsSync(FILA40K) && Date.now() - (estado.ultimo_lote_40k || 0) >= CFG.fila40kIntervaloMin * 60_000) { const antes = Object.keys(estado.disparos).length; await abordagem40k(CFG.fila40kLote); if (Object.keys(estado.disparos).length > antes) { estado.ultimo_lote_40k = Date.now(); salvar(); } }
   await followups();

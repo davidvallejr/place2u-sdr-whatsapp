@@ -120,6 +120,38 @@ async function registrar(l, status) {
   return logFile;
 }
 const dormir = ms => new Promise(r => setTimeout(r, ms));
+// ---- registro no CRM: depois de cada envio, nota '[WhatsApp SDR] ...' no contato achado pelo telefone (e no negócio aberto/ganho dele). Não cria contato: sem vínculo fica só no log local ----
+let crmApi = null;
+async function crm() { // um login por execução, com as credenciais do radar (radar/.env)
+  if (crmApi) return crmApi;
+  const env = Object.fromEntries(fs.readFileSync(new URL('./radar/.env', import.meta.url), 'utf8').split('\n').filter(l => l.includes('=') && !l.trim().startsWith('#')).map(l => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()]));
+  const base = env.CRM_URL || 'https://crm.place2u.com.br';
+  const src = await (await fetch(base + (await (await fetch(base + '/')).text()).match(/\/assets\/index-[^"']+\.js/)[0])).text();
+  const key = src.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/)[0];
+  const j = await (await fetch(base + '/auth/v1/token?grant_type=password', { method: 'POST', headers: { apikey: key, 'content-type': 'application/json' }, body: JSON.stringify({ email: env.CRM_EMAIL, password: env.CRM_PASSWORD }) })).json();
+  if (!j.access_token) throw new Error('login CRM falhou');
+  const H = { apikey: key, authorization: 'Bearer ' + j.access_token, 'content-type': 'application/json' };
+  return crmApi = {
+    uid: j.user.id,
+    get: async q => { const x = await fetch(base + '/rest/v1/' + q, { headers: H }); if (!x.ok) throw new Error('CRM ' + x.status); return x.json(); },
+    post: async (tabela, body) => { const x = await fetch(base + '/rest/v1/' + tabela, { method: 'POST', headers: { ...H, prefer: 'return=minimal' }, body: JSON.stringify(body) }); if (!x.ok) throw new Error('CRM ' + x.status + ' ' + (await x.text()).slice(0, 120)); },
+  };
+}
+const variantesTel = t => { const d = soDigitos(t), n = d.length === 10 || d.length === 11 ? '55' + d : d, m = n.match(/^55(\d\d)9?(\d{8})$/); return m ? [`55${m[1]}${m[2]}`, `55${m[1]}9${m[2]}`] : [n]; }; // com e sem o nono dígito; o CRM guarda telefone em vários formatos
+const escHtml = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/\n/g, '<br>'); // a nota aparece como HTML na tela do CRM
+async function notaCRM(l) { // nunca lança: o resultado vai para o console junto com o envio
+  try {
+    const api = await crm(), alvo = new Set(variantesTel(l.tel)), fim = l.tel.slice(-4);
+    const cs = await api.get(`contacts?select=id,phone,phone_secondary&or=(phone.ilike.*${fim}*,phone_secondary.ilike.*${fim}*)&order=updated_at.desc&limit=200`);
+    const iguais = cs.filter(c => [c.phone, c.phone_secondary].some(p => p && variantesTel(p).some(v => alvo.has(v))));
+    const ds = iguais.length ? await api.get(`deals?select=id,contact_id&contact_id=in.(${iguais.map(x => x.id).join(',')})&status=in.(open,won)&order=updated_at.desc`) : []; // duplicados: a nota vai para o contato com negócio aberto/ganho (o que o time trabalha); sem negócio, o mais recente
+    const c = iguais.find(x => ds.some(y => y.contact_id === x.id)) || iguais[0];
+    if (!c) { fs.appendFileSync('crm-sem-vinculo.log', `${new Date().toISOString()}\tlinha ${l.linha}\t${l.tel}\tenvio sem contato no CRM: não foi para a linha do tempo\n`); return 'sem vínculo (não há contato com esse telefone)'; }
+    const d = ds.find(y => y.contact_id === c.id);
+    await api.post('interactions', { user_id: api.uid, contact_id: c.id, deal_id: d?.id || null, type: 'note', content: escHtml(`[WhatsApp SDR] ${l.sdr || CONTA} enviou pelo WhatsApp Web (tentativa ${l.tentativa}/3):\n${l.msg}`) });
+    return 'nota no contato' + (d ? ' e no negócio' : '');
+  } catch (e) { return 'não registrado: ' + String(e.message || e).slice(0, 80); }
+}
 
 client.on('ready', async () => {
   console.log('WhatsApp conectado. Iniciando envios…\n');
@@ -132,7 +164,8 @@ client.on('ready', async () => {
       else { await client.sendMessage(id._serialized, l.msg); ok++; }
     } catch (e) { status = 'erro: ' + (e.message || e).toString().replace(/[\n,]/g, ' ').slice(0, 80); }
     const onde = await registrar(l, status);
-    console.log(`linha ${l.linha} · tentativa ${l.tentativa} · ${l.nome} · ${status} · registrado em ${onde}`);
+    const noCRM = status === 'enviado' ? await notaCRM(l) : 'sem envio, sem nota';
+    console.log(`linha ${l.linha} · tentativa ${l.tentativa} · ${l.nome} · ${status} · registrado em ${onde} · CRM: ${noCRM}`);
     const espera = (MIN_S + Math.random() * (MAX_S - MIN_S)) * 1000; // ponytail: intervalo aleatório = anti-bloqueio básico
     await dormir(espera);
   }

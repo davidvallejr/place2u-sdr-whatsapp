@@ -2,7 +2,7 @@
 radar/.env
 .env
 radar/estado.json
-radar/.system-prompt.md
+radar/.system-prompt*.md
 # ambientes e binários
 node_modules/
 inbox/venv/
@@ -32,3 +32,7 @@ radar/log/
 radar/recortes/
 email-bf/log/
 pedidos/*.feito.json
+
+# painel SDR David: dados locais e imagens de referência (têm nome de lead)
+painel/dados/
+painel/docs/ref/
