@@ -3,6 +3,7 @@
 import * as ui from '../lib/ui.mjs';
 import * as radar from '../lib/radar.mjs';
 import * as L from '../lib/telas/pipeline-vendas.mjs';
+import * as VR from '../lib/telas/vendas-radar.mjs';
 
 const ESTADO = { pending: 'Aguardando pagamento', paid: 'Pago', expired: 'Expirado', cancelled: 'Cancelado' };
 const OFERTAS = [
@@ -10,6 +11,49 @@ const OFERTAS = [
   { faixa: 'R$ 7 a 40 mil (assessoria)', oferta: 'Mínimo mensal R$ 3.000 (1 conta) ou R$ 4.200 (2 contas)', regra: 'Pelo WhatsApp só pacote de 6 a 12 meses. 10x sem juros acima de 6 meses.' },
   { faixa: 'Acima de R$ 40 mil (consultoria)', oferta: 'R$ 3.300 (1 conta) ou R$ 4.500 (2 contas)', regra: 'Preço só em último caso, com âncora 40% maior.' },
 ];
+
+const STATUS_NEG = { won: ['Ganho', 'ok'], open: ['Em negociação', 'morno'], lost: ['Perdido', 'erro'] };
+/** Bloco "Vendas do SDR David": o que saiu de venda das reuniões que o radar marcou. Não derruba o resto da tela se o CRM falhar. */
+function blocoDavid() {
+  return ui.bloco('Vendas do SDR David', async () => {
+    const A = await VR.carregar(), T = A.totais;
+    const linkNeg = l => ui.h`<a href="${L.linkNegocio(l.negocioId)}" target="_blank" rel="noopener noreferrer">${l.titulo}</a>`;
+    const colunas = [
+      { rotulo: 'Negócio', valor: linkNeg },
+      { rotulo: 'Closer', valor: l => l.closer },
+      { rotulo: 'Reunião', valor: l => l.reuniao ? ui.fmtDataHora(new Date(l.reuniao)) : '—' },
+      { rotulo: 'Situação', valor: l => ui.selo(...(STATUS_NEG[l.status] || [l.status, 'neutro'])) },
+      { rotulo: 'Valor', valor: l => ui.brl(l.valor) },
+    ];
+    return ui.h`
+      ${ui.grade(4, [
+        ui.kpi({ rotulo: 'Vendido (reuniões do David)', valor: ui.brl(T.valor), como: `soma do valor dos negócios ganhos no CRM que vieram de reunião marcada pelo SDR David: o negócio da própria reunião ou um negócio novo do mesmo contato aberto depois de a reunião ser marcada. Ganho antes da reunião não conta. Janela: reuniões dos últimos ${VR.JANELA_DIAS} dias em diante.`, icone: 'dinheiro', destaque: true, sub: `${ui.num(T.vendas)} venda(s)` }),
+        ui.kpi({ rotulo: 'Ticket médio', valor: ui.brl(T.ticket), como: 'valor vendido dividido pelo número de vendas acima.', icone: 'cartao' }),
+        ui.kpi({ rotulo: 'Reunião → venda', valor: ui.pct(T.vendas, T.realizadas), como: `vendas divididas pelas reuniões do David que já aconteceram (${ui.num(T.realizadas)}), sem contar não comparecimento (${ui.num(T.noShow)}) e canceladas. Ainda por acontecer: ${ui.num(T.futuras)}.`, icone: 'alvo' }),
+        ui.kpi({ rotulo: 'Em negociação', valor: ui.brl(T.emNegociacao), como: `valor dos negócios ainda abertos que vieram de reunião do David (${ui.num(A.abertas.length)}). Tempo mediano da reunião até o ganho: ${T.diasMediana == null ? '—' : T.diasMediana + ' dia(s)'}.`, icone: 'funil' }),
+      ])}
+      ${ui.cartao('Por closer', ui.h`${ui.tabela([
+        { rotulo: 'Closer', valor: c => c.closer },
+        { rotulo: 'Reuniões do David', valor: c => ui.num(c.reunioes) },
+        { rotulo: 'Realizadas', valor: c => ui.num(c.realizadas) },
+        { rotulo: 'Não compareceu', valor: c => ui.num(c.noShow) },
+        { rotulo: 'Vendas', valor: c => ui.num(c.vendas) },
+        { rotulo: 'Vendido', valor: c => ui.brl(c.valor) },
+        { rotulo: 'Conversão', valor: c => ui.pct(c.vendas, c.realizadas) },
+        { rotulo: 'Abertas', valor: c => ui.num(c.abertas) },
+        { rotulo: 'Perdidas', valor: c => ui.num(c.perdidas) },
+      ], A.porCloser, { vazio: 'Nenhuma reunião do SDR David no CRM ainda.' })}
+      ${ui.comoContamos('reuniões: atividades do tipo reunião no CRM marcadas pelo David (nota "Agendado por…" ou registro do radar), sem as canceladas, agrupadas pelo responsável da reunião. Vendas e valor: pelo responsável do negócio ganho.')}`)}
+      ${ui.cartao('Vendas fechadas', ui.h`${ui.tabela([
+        ...colunas.filter(c => c.rotulo !== 'Situação'),
+        { rotulo: 'Ganho em', valor: l => l.ganhoEm ? ui.fmtData(new Date(l.ganhoEm)) : '—' },
+        { rotulo: 'Dias até a venda', valor: l => l.diasAteVenda ?? '—' },
+        { rotulo: 'Produto', valor: l => l.produtos.join(', ') || '—' },
+      ], A.vendas, { vazio: 'Nenhum negócio ganho ainda a partir das reuniões do David.' })}`, { sub: `${ui.num(A.vendas.length)} · ${ui.brl(T.valor)}` })}
+      ${ui.cartao('Em negociação e perdidas', ui.h`${ui.tabela([...colunas, { rotulo: 'Resultado da reunião', valor: l => l.reuniaoResultado || '—' }], [...A.abertas, ...A.perdidas], { vazio: 'Nada em aberto.' })}
+      ${A.semNegocio.length ? ui.aviso(`${A.semNegocio.length} reunião(ões) do David sem negócio no CRM (nem pelo contato): não dá para saber se viraram venda.`, 'alerta') : ''}`, { sub: `${ui.num(A.abertas.length)} abertas · ${ui.num(A.perdidas.length)} perdidas` })}`;
+  });
+}
 
 export async function tela(ctx) {
   const pagos = [], vendas = Object.entries(radar.estado().vendas || {});
@@ -64,5 +108,5 @@ export async function tela(ctx) {
       ${ui.cartao('Vendas em andamento do radar', ui.vazio(`${vendas.length} venda(s) guardada(s) no radar; a lista do CRM voltou com erro.`))}
       ${ui.cartao('Ofertas por faixa de faturamento', ui.tabela([{ rotulo: 'Faixa de faturamento', valor: o => o.faixa }, { rotulo: 'Oferta', valor: o => o.oferta }, { rotulo: 'Regra', valor: o => o.regra }], OFERTAS))}`;
   }
-  return { titulo: 'Vendas e pagamentos', html: ui.h`${ui.cabecalho({ titulo: 'Vendas e pagamentos', sub: 'Links de pagamento do CRM, vendas em andamento do radar, ofertas por faixa e quem recebe o aviso.' })}${corpo}` };
+  return { titulo: 'Vendas e pagamentos', html: ui.h`${ui.cabecalho({ titulo: 'Vendas e pagamentos', sub: 'O que saiu de venda das reuniões do SDR David, links de pagamento do CRM, vendas em andamento do radar e ofertas por faixa.' })}${await blocoDavid()}${corpo}` };
 }
