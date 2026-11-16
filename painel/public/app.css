@@ -230,3 +230,31 @@ a.item.ativo { border-color: hsl(var(--primary) / 0.6); background: hsl(var(--pr
 /* ----- coluna "Como contamos" em tabela e texto de política (telas novas) ----- */
 .como-celula { font-size: 12.5px; line-height: 17px; color: hsl(var(--muted-foreground)); }
 .politica { font-size: 13px; line-height: 20px; }
+
+/* ----- Central (dados da planilha) ----- */
+.fonte-central { margin: -6px 0 14px; } .fonte-central a { text-decoration: underline; }
+.tabela-rolar { overflow-x: auto; }
+table.agenda-central { width: 100%; border-collapse: separate; border-spacing: 3px; table-layout: fixed; min-width: 860px; }
+table.agenda-central th { font-size: 12px; font-weight: 600; text-align: left; padding: 4px 6px; color: hsl(var(--muted-foreground)); }
+table.agenda-central thead th.agendavel { color: hsl(var(--titulo)); }
+table.agenda-central tbody th { width: 56px; vertical-align: top; }
+table.agenda-central td { vertical-align: top; padding: 3px; border-radius: 7px; min-height: 34px; height: 38px; background: hsl(var(--muted) / .45); }
+table.agenda-central td.cel-livre { background: hsl(142 60% 45% / .10); }
+table.agenda-central td.cel-passado { background: hsl(var(--muted) / .2); opacity: .55; }
+table.agenda-central td.cel-conflito { background: hsl(var(--destructive) / .18); }
+.livre { color: hsl(142 55% 38%); font-size: 12px; font-weight: 600; } html.dark .livre { color: hsl(142 60% 60%); }
+.chip { border-left: 4px solid hsl(var(--border)); background: hsl(var(--card)); border-radius: 6px; padding: 3px 6px; margin-bottom: 3px; font-size: 12px; line-height: 16px; box-shadow: 0 1px 2px hsl(0 0% 0% / .08); overflow: hidden; }
+.chip b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: hsl(var(--titulo)); }
+.chip small { display: block; color: hsl(var(--muted-foreground)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip.st-no_show { opacity: .6; text-decoration: line-through; } .chip.st-cancelada { opacity: .45; }
+.fx0 { border-left-color: hsl(210 10% 60%) !important; } .fx1 { border-left-color: hsl(200 80% 50%) !important; } .fx2 { border-left-color: hsl(150 60% 42%) !important; }
+.fx3 { border-left-color: hsl(45 95% 50%) !important; } .fx4 { border-left-color: hsl(25 95% 55%) !important; } .fx5 { border-left-color: hsl(330 80% 55%) !important; } .fxn { border-left-color: hsl(var(--border)) !important; }
+.legenda-central { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 4px 0 14px; font-size: 12px; }
+.chip-leg { border-left: 4px solid; padding: 1px 7px; border-radius: 4px; background: hsl(var(--card)); }
+.hoje-central { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; } .hoje-central h3 { margin-bottom: 6px; }
+.alertas-central { margin: 0; padding-left: 4px; list-style: none; display: grid; gap: 8px; }
+.livres-central { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; } .livres-central li { display: flex; gap: 10px; } .livres-central b { width: 48px; flex: none; }
+.funil-central { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+.lead-funil { border-bottom: 1px solid hsl(var(--border)); padding: 7px 0; display: grid; gap: 2px; } .lead-funil:last-child { border: 0; } .lead-funil small { color: hsl(var(--muted-foreground)); }
+.form-central { margin: 4px 0 14px; gap: 14px; } .sel-central { font-size: 13px; } .sel-central select { margin-left: 4px; background: hsl(var(--card)); color: inherit; border: 1px solid hsl(var(--border)); border-radius: 6px; padding: 3px 6px; }
+.ocup { white-space: nowrap; font-size: 12.5px; }

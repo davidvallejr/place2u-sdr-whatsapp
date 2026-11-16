@@ -1,8 +1,13 @@
 // Tabela única de rotas: o servidor registra as telas daqui e a barra lateral é desenhada daqui.
 // post: true libera POST de formulário na rota (só a tela Alimentar).
-export const GRUPOS = ['Operação', 'Comercial', 'Direção', 'Empresa'];
+export const GRUPOS = ['Central', 'Operação', 'Comercial', 'Direção', 'Empresa'];
 export const ROTAS = [
-  { rota: '/', titulo: 'Visão geral', grupo: 'Operação', icone: 'casa', arquivo: 'telas/visao-geral.mjs' },
+  { rota: '/', titulo: 'Central de comando', grupo: 'Central', icone: 'casa', arquivo: 'telas/central.mjs' },
+  { rota: '/central/agenda', titulo: 'Agenda dos closers', grupo: 'Central', icone: 'calendario', arquivo: 'telas/central-agenda.mjs' },
+  { rota: '/central/reunioes', titulo: 'Reuniões', grupo: 'Central', icone: 'lista', arquivo: 'telas/central-reunioes.mjs' },
+  { rota: '/central/funil', titulo: 'Funil por etapa', grupo: 'Central', icone: 'funil', arquivo: 'telas/central-funil.mjs' },
+  { rota: '/central/david', titulo: 'Resultados do SDR David', grupo: 'Central', icone: 'raio', arquivo: 'telas/central-david.mjs' },
+  { rota: '/visao-geral', titulo: 'Visão geral do radar', grupo: 'Operação', icone: 'pulso', arquivo: 'telas/visao-geral.mjs' },
   { rota: '/atendimento', titulo: 'Atendimento 24/7', grupo: 'Operação', icone: 'chat', arquivo: 'telas/atendimento.mjs' },
   { rota: '/qualificacao', titulo: 'Qualificação (ICP)', grupo: 'Operação', icone: 'alvo', arquivo: 'telas/qualificacao.mjs' },
   { rota: '/objecoes', titulo: 'Objeções', grupo: 'Operação', icone: 'escudo', arquivo: 'telas/objecoes.mjs' },
