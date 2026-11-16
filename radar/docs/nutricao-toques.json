@@ -1,0 +1,187 @@
+{
+ "toques": [
+  {
+   "n": 1,
+   "id": "retomada",
+   "nome": "Retomada do ponto exato",
+   "gatilho": "afinidade + compromisso e consistência",
+   "objetivo": "Mostrar que ele foi ouvido: voltar ao que ele disse (dor, objetivo) e abrir a conversa sem cobrar.",
+   "usar_quando": "Sempre o primeiro toque. Precisa de dor ou objetivo no CRM; sem eles, trocar por pergunta aberta da situação.",
+   "exige_busca_na_web": false,
+   "exige_case": false,
+   "exemplo_falado": "Tu tinha comentado de [dor do CRM] na operação de [nicho]. De lá pra cá isso mudou, melhorou, piorou ou segue igual?"
+  },
+  {
+   "n": 2,
+   "id": "pergunta_rotina",
+   "nome": "Pergunta sobre a rotina dele",
+   "gatilho": "compromisso e consistência + curiosidade",
+   "objetivo": "Fazer o lead falar da própria situação, pequena resposta que vira hábito de responder.",
+   "usar_quando": "Quando faltar campo no CRM (equipe, margem, produto principal, link da loja). Uma lacuna por toque.",
+   "exige_busca_na_web": false,
+   "exige_case": false,
+   "exemplo_falado": "[Nome], uma curiosidade minha, de quem já operou conta própria. Quando tu cadastra um produto novo no [canal], quem cuida disso aí, tu mesmo ou tem alguém do time? Pergunto porque isso muda bastante o jeito que a gente conseguiria te ajudar, e eu prefiro entender antes de sugerir qualquer coisa."
+  },
+  {
+   "n": 3,
+   "id": "noticia_canal",
+   "nome": "Novidade do canal dele",
+   "gatilho": "autoridade + curiosidade",
+   "objetivo": "Entregar algo que ele não sabia e que mexe com a venda dele, com fonte.",
+   "usar_quando": "Canal do CRM definido (ML, Shopee, Amazon ou TikTok). O sistema busca na web uma novidade recente do canal, com fonte e data. Sem fonte, não envia.",
+   "exige_busca_na_web": true,
+   "exige_case": false,
+   "exemplo_falado": "Saiu uma novidade no [canal] que mexe com quem vende [nicho]: [fato em UMA frase curta, com fonte e data, trazido pelo sistema]. Na tua conta isso já apareceu de algum jeito, ou ainda não chegou aí?"
+  },
+  {
+   "n": 4,
+   "id": "dica_pratica",
+   "nome": "Dica aplicável hoje",
+   "gatilho": "reciprocidade",
+   "objetivo": "Dar valor concreto antes de pedir qualquer coisa: algo que ele aplica em 10 minutos.",
+   "usar_quando": "Quando houver dor ou produto no CRM que permita uma dica real (título, foto, kit, frete, Ads). Sem dado, usar dica geral do canal.",
+   "exige_busca_na_web": false,
+   "exige_case": false,
+   "exemplo_falado": "[Nome], uma dica rápida pra tu testar hoje, sem custo: abre o teu anúncio principal de [produto] e confere se a primeira foto mostra o produto sozinho, em fundo limpo, bem de perto. Parece besteira, mas pesa na hora do clique. Se tu testar, me conta depois o que mudou?"
+  },
+  {
+   "n": 5,
+   "id": "case_nicho",
+   "nome": "Case de cliente parecido",
+   "gatilho": "prova social",
+   "objetivo": "Mostrar que alguém no cenário dele já saiu do lugar, no formato situação, ação, número.",
+   "usar_quando": "Só se o sistema trouxer case real do mesmo nicho ou do mesmo canal, com número. Sem case, pular. Nunca inventar época nem número.",
+   "exige_busca_na_web": false,
+   "exige_case": true,
+   "exemplo_falado": "Um cliente nosso de [nicho], no [canal], estava com [situação do case]. A gente atuou em [ação do case] e chegou em [número do case]. Cada conta é uma conta, mas o caminho é parecido com o teu. Qual parte disso mais se parece com o que tu vive hoje?"
+  },
+  {
+   "n": 6,
+   "id": "quebra_objecao",
+   "nome": "Resposta à dúvida dele",
+   "gatilho": "aversão à perda + autoridade",
+   "objetivo": "Desarmar a objeção registrada com um fato ou uma pergunta, sem discutir nem repetir argumento.",
+   "usar_quando": "Só se existir objeção registrada no CRM. Se já usou esse eixo, mudar o ângulo (de preço para o custo de não resolver).",
+   "exige_busca_na_web": false,
+   "exige_case": false,
+   "exemplo_falado": "[Nome], tu falou que [objeção do CRM] e eu achei justo, de verdade. Pensando nisso, me diz uma coisa: se essa dúvida não existisse, o que mais te seguraria hoje? Pergunto porque às vezes o que trava não é o que a gente acha, e se for outra coisa eu consigo te ajudar com isso antes."
+  },
+  {
+   "n": 7,
+   "id": "checkin_humano",
+   "nome": "Check-in humano, sem vender",
+   "gatilho": "afinidade",
+   "objetivo": "Mostrar que a gente liga pra ele, não só pra venda. Não pedir nada, não falar de produto.",
+   "usar_quando": "Depois de 2 ou 3 toques com valor. Só cita sazonalidade se vier do CRM ou de fonte buscada.",
+   "exige_busca_na_web": false,
+   "exige_case": false,
+   "exemplo_falado": "Passando só pra saber como foi a tua semana na operação. Não é sobre proposta nem sobre venda. Deu pra respirar um pouco ou tá puxado?"
+  },
+  {
+   "n": 8,
+   "id": "microcompromisso",
+   "nome": "Raio-x rápido",
+   "gatilho": "compromisso e consistência + reciprocidade",
+   "objetivo": "Conseguir um sim pequeno: autorização para a gente olhar a loja e devolver um diagnóstico curto.",
+   "usar_quando": "Quando há link da loja ou do anúncio no CRM, ou ele aceita mandar. Só prometer o que o sistema consegue ver.",
+   "exige_busca_na_web": false,
+   "exige_case": false,
+   "exemplo_falado": "Me manda o link da tua loja no [canal] que eu olho de fora e te devolvo o que eu enxergar, em texto curto?"
+  },
+  {
+   "n": 9,
+   "id": "sazonalidade",
+   "nome": "Data que pesa pro nicho",
+   "gatilho": "aversão à perda + escassez real",
+   "objetivo": "Ligar o tempo real do calendário (Black Friday 27/11, data do nicho) ao que ele deixa de vender.",
+   "usar_quando": "Só até 27/11 (Black Friday). Depois disso o toque é pulado.",
+   "exige_busca_na_web": false,
+   "exige_case": false,
+   "exemplo_falado": "A Black Friday é dia 27. O que tu já pensou pra essa data na tua loja?",
+   "valido_ate": "2026-11-27"
+  },
+  {
+   "n": 10,
+   "id": "bastidores",
+   "nome": "Bastidores do trabalho",
+   "gatilho": "afinidade + autoridade",
+   "objetivo": "Humanizar a Place2u: mostrar como o especialista pensa, sem cliente nem número inventado.",
+   "usar_quando": "Quando o lead ainda não viu como a gente trabalha, ou quando estiver frio e precisar de um toque leve.",
+   "exige_busca_na_web": false,
+   "exige_case": false,
+   "exemplo_falado": "Um bastidor do nosso trabalho: quando a gente pega uma conta nova, começa pelo diagnóstico da conta e só depois monta o plano de ação. Sem diagnóstico, qualquer plano é chute. Tu já fez um diagnóstico assim da tua conta, ou ainda não?"
+  },
+  {
+   "n": 11,
+   "id": "pergunta_decisao_quem",
+   "nome": "Quem mais entra na conversa",
+   "gatilho": "compromisso e consistência",
+   "objetivo": "Descobrir quem decide e convidar com naturalidade, sem soar como cobrança.",
+   "usar_quando": "Quando o CRM não deixa claro se tem sócio ou quem decide, ou se há sinal de que depende de outra pessoa.",
+   "exige_busca_na_web": false,
+   "exige_case": false,
+   "exemplo_falado": "Essa decisão de estruturar o marketplace é só tua ou tem sócio junto?"
+  },
+  {
+   "n": 12,
+   "id": "curiosidade_dado",
+   "nome": "Dado do mercado dele",
+   "gatilho": "curiosidade + autoridade",
+   "objetivo": "Abrir um loop de curiosidade com um número do canal ou do nicho, com fonte.",
+   "usar_quando": "Nicho definido no CRM. O sistema busca na web um dado de mercado do nicho ou canal, com fonte e data. Sem fonte, não envia.",
+   "exige_busca_na_web": true,
+   "exige_case": false,
+   "exemplo_falado": "[Nome], achei um dado que lembra o teu mercado: [dado de [nicho] ou do [canal], com fonte e data, trazido pelo sistema]. Fiquei curioso se bate com o que tu vê no dia a dia. Na tua conta, esse movimento aparece ou o teu cliente se comporta diferente?"
+  },
+  {
+   "n": 13,
+   "id": "decisao_suave",
+   "nome": "Pergunta de decisão suave",
+   "gatilho": "compromisso e consistência",
+   "objetivo": "Medir temperatura com honestidade: onde ele está na decisão, sem empurrar pro sim.",
+   "usar_quando": "Depois de pelo menos 5 toques, se o lead respondeu mais de uma vez com conteúdo. Nunca falar valor nem pressionar.",
+   "exige_busca_na_web": false,
+   "exige_case": false,
+   "exemplo_falado": "Numa escala de zero a dez, quanto esse assunto tá na tua prioridade hoje? Pode ser sincero, qualquer nota me ajuda a entender."
+  },
+  {
+   "n": 14,
+   "id": "custo_de_esperar",
+   "nome": "Custo de esperar e agenda real",
+   "gatilho": "aversão à perda + escassez real",
+   "objetivo": "Mostrar o que ele deixa na mesa e lembrar que a agenda do especialista é limitada, de verdade.",
+   "usar_quando": "Só se existir dor registrada no CRM. Sem convite para reunião e sem escassez.",
+   "exige_busca_na_web": false,
+   "exige_case": false,
+   "exemplo_falado": "Tu comentou de [dor do CRM]. Se isso seguir como tá até o fim do ano, o que pesa mais pra ti: a venda que fica pra trás ou o teu tempo apagando incêndio?"
+  },
+  {
+   "n": 15,
+   "id": "porta_aberta",
+   "nome": "Porta aberta",
+   "gatilho": "afinidade + reciprocidade",
+   "objetivo": "Encerrar com respeito. Exceção à regra da pergunta única: este toque NÃO termina em pergunta. Depois dele, silêncio.",
+   "usar_quando": "Último toque da régua, ou quando o lead mostrou sinais de desinteresse. Depois dele, silêncio total.",
+   "exige_busca_na_web": false,
+   "exige_case": false,
+   "exemplo_falado": "Vou parar de te chamar por aqui pra não te incomodar. A porta fica aberta: se o marketplace voltar a ser prioridade, é só mandar um oi. Valeu pelo papo, estamos juntos."
+  }
+ ],
+ "cadencia_dias": [
+  2,
+  4,
+  5,
+  5,
+  6,
+  7,
+  7,
+  8,
+  9,
+  10,
+  10,
+  12,
+  14,
+  14,
+  21
+ ]
+}

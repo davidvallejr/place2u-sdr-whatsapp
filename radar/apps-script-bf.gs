@@ -35,6 +35,41 @@ function doPost(e) {
     }
     return ContentService.createTextOutput('{"ok":true}').setMimeType(ContentService.MimeType.JSON);
   }
+  if (ev.tipo === 'agenda') { // aba REUNIÕES AGENDADAS: modo 'substituir' recomeça a tabela, 'acrescentar' continua o lote
+    var ag = aba(ss, 'REUNIÕES AGENDADAS', ev.cabecalho);
+    var larg = ev.cabecalho.length;
+    if (ev.modo === 'substituir') {
+      if (ag.getLastRow() > 1) ag.getRange(2, 1, ag.getLastRow() - 1, larg).clearContent();
+      ag.getRange(1, 1, 1, larg).setValues([ev.cabecalho]).setFontWeight('bold'); ag.setFrozenRows(1);
+    }
+    if (ev.linhas && ev.linhas.length) {
+      var ini = Math.max(ag.getLastRow(), 1) + 1;
+      ag.getRange(ini, 4, ev.linhas.length, 1).setNumberFormat('@'); // telefone como texto
+      ag.getRange(ini, 1, ev.linhas.length, larg).setValues(ev.linhas);
+    }
+    return ContentService.createTextOutput('{"ok":true}').setMimeType(ContentService.MimeType.JSON);
+  }
+  if (ev.tipo === 'ler') { // devolve o que está escrito numa aba (o radar compara com o que ele mesmo escreveu)
+    var sh = ss.getSheetByName(ev.nome);
+    return ContentService.createTextOutput(JSON.stringify({ ok: true, valores: sh ? sh.getDataRange().getDisplayValues() : [] })).setMimeType(ContentService.MimeType.JSON);
+  }
+  if (ev.tipo === 'aba') { // qualquer aba: valores (matriz), fundos (cores), larguras, linhas congeladas; modo 'substituir' limpa antes, 'acrescentar' continua
+    var ab = ss.getSheetByName(ev.nome) || ss.insertSheet(ev.nome);
+    var v = ev.valores || [], ini = 1;
+    if (ev.modo === 'acrescentar') ini = Math.max(ab.getLastRow(), 0) + 1; else { ab.clear(); ab.clearFormats(); }
+    if (v.length) {
+      var w = v[0].length, rg = ab.getRange(ini, 1, v.length, w);
+      (ev.textoCols || []).forEach(function (c) { ab.getRange(ini, c, v.length, 1).setNumberFormat('@'); });
+      rg.setValues(v); if (ev.fundos) rg.setBackgrounds(ev.fundos);
+      rg.setWrapStrategy(SpreadsheetApp.WrapStrategy.WRAP).setVerticalAlignment('top');
+    }
+    if (ev.modo !== 'acrescentar') {
+      (ev.larguras || []).forEach(function (l, i) { ab.setColumnWidth(i + 1, l); });
+      if (ev.congelarLinhas) ab.setFrozenRows(ev.congelarLinhas);
+      (ev.negritoLinhas || []).forEach(function (l) { ab.getRange(l, 1, 1, ab.getMaxColumns()).setFontWeight('bold'); });
+    }
+    return ContentService.createTextOutput('{"ok":true}').setMimeType(ContentService.MimeType.JSON);
+  }
   var leads = ss.getSheetByName(ABA_LEADS), reg = ss.getSheetByName(ABA_REG);
   var n = leads.getLastRow();
   var ids = leads.getRange(2, COL_ID, n - 1, 1).getValues(), tels = leads.getRange(2, COL_TEL, n - 1, 1).getValues();

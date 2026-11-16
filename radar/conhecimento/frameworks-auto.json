@@ -1,0 +1,82 @@
+[
+ {
+  "arquivo": "fwa-comecar-do-zero.md",
+  "regex": "(nunca vendi|\\bdo zero|nao sei (por onde|como) comecar|nao entendo (nada )?(de )?marketplace|iniciante|acabei de (subir|abrir)|so (vendo )?(no|pelo) (instagram|whatsapp))"
+ },
+ {
+  "arquivo": "fwa-anuncio-sem-conversao.md",
+  "regex": "(nao aparece|sem visibilidade|pouca visita|poucas visitas|pouca conversao|nao converte|poucas vendas|nao vende|nao sai nada|anuncio (amador|fraco))"
+ },
+ {
+  "arquivo": "fwa-preco-sem-margem.md",
+  "regex": "(zero a zero|sem margem|margem (baixa|apertada)|nao sobra|prejuizo|formacao de preco|guerra de preco|frete (caro|alto)|aumento (o )?(preco|valor))"
+ },
+ {
+  "arquivo": "fwa-ads-sem-retorno.md",
+  "regex": "(anuncios? pago|queima(ndo)? (de )?verba|invisto em ads|ads (me )?(quebra|come)|pausei (a )?campanha|dependo de ads|sem retorno (do|de) ads)"
+ },
+ {
+  "arquivo": "fwa-tempo-equipe-terceirizar.md",
+  "regex": "(sem tempo|nao tenho tempo|faco tudo sozinh|terceirizar|delegar|quem cuide|sem equipe|equipe (pequena|sobrecarregada)|correria)"
+ },
+ {
+  "arquivo": "fwa-dependencia-canal-queda-faturamento.md",
+  "regex": "(faturamento (caiu|menor|baixo)|vendas? (caindo|presenciais)|despencou|dependencia|so (vendo )?(na|no|pela) (loja|rua)|recuperar (o )?faturamento)"
+ },
+ {
+  "arquivo": "fwa-escala-travada-canal-produto.md",
+  "regex": "(escalar|vendas? por dia|inconsistente|estagnad[oa]|nao cresce|vale a pena entrar|poucos produtos)"
+ },
+ {
+  "arquivo": "fwa-desconfianca-decisao.md",
+  "regex": "(ja contratei|contratei (tres|quatro|varias)|nao tive retorno|golpe|desconfi|resultados? concret|sem caixa|sem dinheiro|meu socio|minha esposa|meu esposo|depois do natal|fim de ano)"
+ },
+ {
+  "arquivo": "fwb-cobertura-reposicao.md",
+  "regex": "(estoque (acabou|zerou|sobrando|baixo)|acabou o produto|falta (de )?produto|fornecedor (demora|atrasa)|compra de estoque|quanto (comprar|repor))"
+ },
+ {
+  "arquivo": "fwb-lucro-por-pedido.md",
+  "regex": "(lucro real|quanto (eu )?lucro|nao sei (meu )?lucro|vendo muito e (nao|falta)|dinheiro (nao )?(sobra|some)|caixa (zerad|negativ)|conta de lucro)"
+ },
+ {
+  "arquivo": "fwb-curva-abc-margem.md",
+  "regex": "(curva abc|produto campeao|mais vendido|qual produto (vale|empurrar|cortar)|produto que (mais )?vende|tiro? (de )?linha)"
+ },
+ {
+  "arquivo": "fwb-medir-antes-depois.md",
+  "regex": "(como (saber|medir)|se funcionou|funcionou\\?|mudei (o )?(titulo|foto|preco|anuncio)|testei (e|mas)|nao sei se (deu|foi))"
+ },
+ {
+  "arquivo": "fwb-foco-pouco-e-ordem.md",
+  "regex": "(por onde comecar|muita coisa|nao sei o que priorizar|prioridade|bagunca|desorganizad|tudo ao mesmo tempo)"
+ },
+ {
+  "arquivo": "fwb-full-estoque-parado.md",
+  "regex": "(\\bfull\\b|fulfillment|estoque parado|encalhad[oa]|produto parado|nao gira)"
+ },
+ {
+  "arquivo": "fwd-ciclo-de-caixa.md",
+  "regex": "(prazo (de )?(recebimento|pagamento)|quando (o )?(ml|mercado livre|shopee) (libera|paga)|demora (pra|para) (receber|liberar)|liberacao (do )?(dinheiro|pagamento))"
+ },
+ {
+  "arquivo": "fwd-gargalo-ao-escalar.md",
+  "regex": "(crescer sem quebrar|escalar sem|nao (dou|dei) conta de (entregar|atender)|se eu vender mais|dobrar (as )?vendas)"
+ },
+ {
+  "arquivo": "fwd-reinvestimento.md",
+  "regex": "(reinvest|onde (eu )?invisto|investir (o )?lucro|vale mais (estoque|ads)|colocar dinheiro (no|em))"
+ },
+ {
+  "arquivo": "fwd-estado-da-conta.md",
+  "regex": "(vendas (cairam|caindo|despencaram)|minha conta (caiu|esta caindo)|queda (nas|de) vendas|vendas (estagnaram|pararam))"
+ },
+ {
+  "arquivo": "fwd-conversao-benchmark.md",
+  "regex": "(taxa de conversao|conversao (baixa|caiu)|converte pouco|vende pouco apesar)"
+ },
+ {
+  "arquivo": "fwd-ritmo-e-tendencia.md",
+  "regex": "(quanto (eu )?vendo por dia|media de vendas|vendas por dia|ritmo de venda)"
+ }
+]

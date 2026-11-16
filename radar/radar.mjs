@@ -8,15 +8,16 @@
 //   node radar.mjs --uma <id>      # só uma conversa (com --simular para testar)
 //   node radar.mjs --teste arquivo.json  # offline: usa conversas exportadas (inbox/sem-resposta.json)
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > -1 ? process.argv[i + 1] : d; };
 const flag = k => process.argv.includes(k);
-const AUTOTESTE = flag('--autoteste-agenda') || flag('--autoteste-conhecimento'); // offline: não lê .env nem estado.json, não grava nada e sai antes do login
-const SIMULAR = flag('--simular') || flag('--teste') || flag('--lembretes-teste'); // --lembretes-teste só simula: nunca envia
+const AUTOTESTE = flag('--autoteste-agenda') || flag('--autoteste-conhecimento') || flag('--autoteste-funil'); // offline: não lê .env nem estado.json, não grava nada e sai antes do login
+const SIMULAR = flag('--simular') || flag('--teste') || flag('--lembretes-teste') || flag('--funil-simular'); // --lembretes-teste só simula: nunca envia
 const SO_UMA = arg('--uma', '');
 const MSG_FAKE = arg('--mensagem', ''); // só em --simular --uma: finge que o lead acabou de mandar este texto
 const TESTE = arg('--teste', '');
@@ -36,6 +37,7 @@ function lerEnv() {
 const env = AUTOTESTE ? {} : lerEnv();
 const CFG = {
   consultoriaDireta: (env.CONSULTORIA_DIRETA || 'sim') !== 'nao', mpProducao: env.MP_PRODUCAO === 'sim',
+  funilAtivo: env.FUNIL_ATIVO === 'sim', funilMaxDia: +env.FUNIL_MAX_DIA || 6, // retomarFunil: desligada por padrão; teto de envios por dia
   campanhaAtiva: env.CAMPANHA_ATIVA === 'sim', campanhaLevasDia: +env.CAMPANHA_LEVAS_DIA || 2, // reengajar: desligada por padrão; máx. de levas de 7 por dia
   assMin1: +(env.ASSESSORIA_MIN_1_CONTA || 3000), assMin2: +(env.ASSESSORIA_MIN_2_CONTAS || 4200), // assessoria 7 a 40 mil: minimo mensal
   c40Min1: +(env.CONSULTORIA_40K_1_CONTA || 3300), c40Min2: +(env.CONSULTORIA_40K_2_CONTAS || 4500), // consultoria acima de 40 mil: minimo + 300
@@ -45,21 +47,32 @@ const CFG = {
   remetente: env.REMETENTE || 'David, fundador da Place2u', assinatura: env.ASSINATURA || 'David do Valle via WhatsApp',
   alerta: (env.ALERTA_TELEFONE || '').replace(/\D/g, ''), alertaPago: (env.ALERTA_PAGO_TELEFONES || env.ALERTA_TELEFONE || '').split(',').map(t => t.replace(/\D/g, '')).filter(Boolean),
   esperaS: +env.ESPERA_S || 120, esperaMinS: +env.ESPERA_MIN_S || 60, esperaMaxS: +env.ESPERA_MAX_S || 240, gapMinS: +env.ENVIO_GAP_MIN_S || 90, gapMaxS: +env.ENVIO_GAP_MAX_S || 180, maxHoraNumero: +env.MAX_MSG_HORA_NUMERO || 12, humanoMin: +env.HUMANO_MIN || 10,
-  hIni: env.HORA_INICIO !== undefined && env.HORA_INICIO !== '' ? +env.HORA_INICIO : 8, hFim: env.HORA_FIM !== undefined && env.HORA_FIM !== '' ? +env.HORA_FIM : 21, hFimFds: +env.HORA_FIM_FDS || 0, campanhaFds: env.CAMPANHA_FDS === 'sim', // 0 é válido (24h)
+  hIni: env.HORA_INICIO !== undefined && env.HORA_INICIO !== '' ? +env.HORA_INICIO : 6, hFim: env.HORA_FIM !== undefined && env.HORA_FIM !== '' ? +env.HORA_FIM : 21, hFimFds: +env.HORA_FIM_FDS || 0, campanhaFds: env.CAMPANHA_FDS === 'sim', // 0 é válido (24h)
+  imagemIA: env.IMAGEM_IA === 'sim', openaiKey: env.OPENAI_API_KEY || '', imagemModelo: env.IMAGEM_IA_MODELO || 'gpt-image-1', imagemMaxDia: +env.IMAGEM_IA_MAX_DIA || 10, // imagens geradas pela IA (ChatGPT) com marca d'água Place2u: desligado por padrão
+  ensino: env.ENSINO !== 'nao', ensinoMaxDia: +env.ENSINO_MAX_DIA || 60, posReuniao: env.POS_REUNIAO !== 'nao', posReuniaoMaxDia: +env.POS_REUNIAO_MAX_DIA || 8, // acompanhamento educativo pós-reunião (ligado por padrão; POS_REUNIAO=nao desliga)
+  funilNovasDia: +env.FUNIL_NOVAS_DIA || 3, // negociações sem conversa no CRM: aberturas por dia
+  corrigirAgenda: env.CORRIGIR_AGENDA !== 'nao', // realoca conflitos e pede OK do closer fora do expediente (só lead quente)
+  nutricao: env.NUTRICAO !== 'nao', nutricaoMaxDia: +env.NUTRICAO_MAX_DIA || 6, // acompanhamento em áudio de quem está em negociação (até 15 toques)
+  aceiteCloser: env.ACEITE_CLOSER !== 'nao', // pergunta ao closer se ele faz cada reunião (SIM/NÃO); NÃO passa para o próximo
+  emailMarketing: env.EMAIL_MARKETING === 'sim', emailMaxDia: +env.EMAIL_MAX_DIA || 20, emailLote: +env.EMAIL_LOTE || 50, // e-mail personalizado pelas réguas do ActiveCampaign (começa desligado)
+  cardAgenda: env.CARD_AGENDA !== 'nao', // card de agenda (reunião marcada / novo horário) feito por código
   maxHora: +env.MAX_POR_HORA || 40, maxConvDia: +env.MAX_POR_CONVERSA_DIA || 5,
   webhookBF: env.SHEET_WEBHOOK_BF || '',
+  audioConf: env.AUDIO_CONFIRMACAO === 'sim', audioBV: env.AUDIO_BOASVINDAS === 'sim', // áudios de confirmação e de boas-vindas só saem depois da aprovação do David
   audio: (env.AUDIO_VOZ || 'nao') === 'sim', audioMaxDia: +env.AUDIO_MAX_CONVERSA_DIA || 2,
   modelo: env.MODELO || 'opus', intervaloS: +env.INTERVALO_S || 30, loginExclusivo: (env.LOGIN_EXCLUSIVO || 'sim') !== 'nao',
   fila40kLote: +env.FILA40K_LOTE || 5, fila40kIntervaloMin: +env.FILA40K_INTERVALO_MIN || 15, fila40kDiasSemContato: +env.FILA40K_DIAS_SEM_CONTATO || 14,
+  numeroReserva: (env.NUMERO_RESERVA || '').split(',').map(x => x.trim()).filter(Boolean), numeroFrioReserva: (env.NUMERO_FRIO_RESERVA || '').split(',').map(x => x.trim()).filter(Boolean), // reserva: assume quando o principal sai de 'open'
   numeroFrio: env.NUMERO_FRIO || '', disparoHora: +env.DISPARO_POR_HORA || 0, disparoDia: +env.DISPARO_MAX_DIA || 20, disparoLote: +env.DISPARO_LOTE || 1, disparoIntervaloMin: +env.DISPARO_INTERVALO_MIN || 5, numeroNome: env.NUMERO_NOME || 'Conexao 2 - sdr',
   inscMin: +env.DISPARO_INSCRITOS_MIN || 5, inscMax: +env.DISPARO_INSCRITOS_MAX || 10, inscDias: +env.DISPARO_INSCRITOS_DIAS || 90, inscGapMin: +env.DISPARO_INSCRITOS_GAP_MIN || 25, inscGapMax: +env.DISPARO_INSCRITOS_GAP_MAX || 75, // disparo diário de inscritos
   riscoEntregaMin: +env.RISCO_ENTREGA_MIN || 10, riscoFrio: +env.RISCO_LIMITE_FRIO || 0.5, riscoTotal: +env.RISCO_LIMITE_TOTAL || 0.8, riscoCooldownMin: +env.RISCO_COOLDOWN_MIN || 60, warmupDias: +env.WARMUP_DIAS || 7,
-  boasVindas: (env.BOASVINDAS || 'sim') !== 'nao', bvAtrasoMin: +env.BOASVINDAS_ATRASO_MIN || 3, bvHoraIni: +env.BOASVINDAS_HORA_INI || 7, bvHoraFim: +env.BOASVINDAS_HORA_FIM || 23,
+  boasVindas: (env.BOASVINDAS || 'sim') !== 'nao', bvAtrasoMin: +env.BOASVINDAS_ATRASO_MIN || 3, bvHoraIni: +env.BOASVINDAS_HORA_INI || 6, bvHoraFim: +env.BOASVINDAS_HORA_FIM || 23,
   followupH: +env.FOLLOWUP_H || 20, maxFollowups: +env.MAX_FOLLOWUPS || 2, followupHumanoH: +env.FOLLOWUP_HUMANO_H || 4, followupLote: +env.FOLLOWUP_LOTE || 3, tickMin: +env.VARREDURA_MIN || 15, bvLote: +env.BOASVINDAS_LOTE || 3,
   // agenda: ordem de prioridade ("+" = mesmo nível, ">" = próximo nível), quem atende fora do horário comercial, bloqueio em volta de cada reunião e WhatsApp de cada vendedor
   ordem: lerOrdem(env.CLOSERS_ORDEM || 'Luis Fernando+Amanda Augusto > Ricardo Gomes > Gabriela Rezende'),
   closersFora: (env.CLOSERS_FORA || 'Amanda Augusto, Luis Fernando').split(',').map(normNome).filter(Boolean),
-  bloqueioMin: +env.REUNIAO_BLOQUEIO_MIN || 40,
+  bloqueioMin: +env.REUNIAO_BLOQUEIO_MIN || 1,
+  closerFonesAlt: lerFones(env.CLOSERS_TELEFONES_ALT || (AUTOTESTE ? 'Amanda Augusto:5511999990009' : '')), // segundo número do closer (usado quando ele não responde no principal)
   closerFones: lerFones(env.CLOSERS_TELEFONES || (AUTOTESTE ? 'Amanda Augusto:5511999990001, Luis Fernando:5511999990002, Ricardo Gomes:5511999990003, Gabriela Rezende:5511999990004' : '')) /* telefones reais só no .env */,
 };
 const TZ = 'America/Sao_Paulo';
@@ -81,15 +94,17 @@ estado.optout ||= {};        // telefone (55+DDD+número) -> {t, texto}: pediu p
 estado.meus_wa ||= {};
 estado.risco ||= { nivel: null, motivo: '', desde: 0, limpo_desde: 0, retomadas: {} };
 estado.erros_envio ||= [];
+estado.aprovacoes ||= {};     // pedidos de OK ao closer para reunião fora do expediente, por conversa
 estado.quedas ||= [];        // [{t, de, para}] transições de estado do número
 estado.fila_midia ||= [];    // cards/áudios esperando a vez no orçamento de envio
 estado.fila_confirmacao ||= []; // confirmações de reunião que o ritmo segurou: saem nas rodadas seguintes, uma por vez, até 30 min
+estado.funil ||= {};         // deal_id -> {n, t, conversa_id, etapa, status, resp, nome, aviso}: régua de retomada do funil (no máx. 2 toques)
 estado.crm_reg ||= {};       // chave do evento -> {t}: o que já foi gravado na linha do tempo do CRM (rodada repetida não grava duas vezes)
 for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 * 864e5) delete estado.crm_reg[k];
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo radar (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--saude', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--saude', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 const salvar = () => { if (MODO_MANUAL) return; fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1)); }; // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
 const LOG = path.join(HERE, 'log');
@@ -193,7 +208,7 @@ const SINONIMOS = {
 const palavras = s => new Set(norm(s).split(/[^a-z0-9]+/).filter(w => w.length > 2 && !GENERICAS.has(w)));
 function temas(pl) { const t = new Set(); for (const [k, ws] of Object.entries(SINONIMOS)) if (ws.some(w => pl.has(w))) t.add(k); return t; }
 function escolherCases(textoLead, dadosCRM, canalLead, n = 4) {
-  const pl = palavras(textoLead), pc = palavras(dadosCRM), tl = temas(new Set([...pl, ...pc]));
+  const pl = palavras(textoLead), pc = palavras(dadosCRM), tl = temas(new Set([...pl, ...pc])), falaAds = /\bads\b|\broas\b|\bacos\b|campanha|anuncio pago|trafego pago|impress|clique/i.test(norm(String(textoLead || '')));
   return cases.map(c => {
     let s = 0;
     const pcase = palavras(c.categoria + ' ' + c.nicho);
@@ -201,16 +216,17 @@ function escolherCases(textoLead, dadosCRM, canalLead, n = 4) {
     for (const t of temas(pcase)) if (tl.has(t)) s += 3;
     if (canalLead && norm(c.canal).includes(norm(canalLead))) s += 2;
     if (/\d/.test(c.conquista)) s += 1; // case com número vale mais
+    if (falaAds && /\broas\b|\bacos\b|\btacos\b|\bads\b/i.test(c.conquista)) s += 3; // lead que fala de Ads: prefere case com resultado de Ads (ROAS, ACOS, TACOS)
     return { c, s };
   }).sort((a, b) => b.s - a.s || (b.c.data > a.c.data ? 1 : -1)).slice(0, n).map(x => x.c);
 }
 
 // ---------- horários sugeridos (próximos dias úteis, 10h e 15h) ----------
-const SLOT_MIN = 20, GRADE_INI = 9 * 60, GRADE_FIM = 18 * 60; // reuniões a cada 20 min, 09:00 até 17:40 (última), seg–sex
+const SLOT_MIN = 60, GRADE_INI = 9 * 60, GRADE_FIM = 20 * 60, COMERCIAL_FIM = 19 * 60; // reuniões em horas inteiras: 09, 10, 11, 13, 14, 15, 16, 17, 18 e 19 (sem 12h), seg–sex; sem intervalo entre elas
 const chaveSlot = d => { const l = new Date(d.toLocaleString('en-US', { timeZone: TZ })); return `${l.getFullYear()}-${String(l.getMonth() + 1).padStart(2, '0')}-${String(l.getDate()).padStart(2, '0')} ${String(l.getHours()).padStart(2, '0')}:${String(l.getMinutes()).padStart(2, '0')}`; };
-function ajustarGrade(quando) { // encaixa um horário na grade de 20 min (arredonda para o slot mais próximo)
+function ajustarGrade(quando) { // encaixa um horário na grade de horas inteiras (arredonda para a hora mais próxima; 12h vai para 13h)
   const l = new Date(quando.toLocaleString('en-US', { timeZone: TZ })); const m = l.getHours() * 60 + l.getMinutes();
-  const alvo = Math.max(GRADE_INI, Math.min(GRADE_FIM - SLOT_MIN, Math.round(m / SLOT_MIN) * SLOT_MIN));
+  let alvo = Math.max(GRADE_INI, Math.min(GRADE_FIM - SLOT_MIN, Math.round(m / SLOT_MIN) * SLOT_MIN)); if (alvo === 12 * 60) alvo = 13 * 60; // não há reunião às 12h
   return new Date(quando.getTime() + (alvo - m) * 60_000);
 }
 // ---------- agenda: regras puras (sem rede e sem estado; quem testa é --autoteste-agenda) ----------
@@ -221,7 +237,7 @@ function lerIndisponiveis(txt) { // "Nome:AAAA-MM-DD, Nome:AAAA-MM-DD..AAAA-MM-D
   return (txt || '').split(',').map(x => x.match(/^\s*(.+?)\s*:\s*(\d{4}-\d{2}-\d{2})(?:\s*\.\.\s*(\d{4}-\d{2}-\d{2}))?\s*$/)).filter(Boolean).map(m => ({ nome: normNome(m[1]), de: m[2], ate: m[3] || m[2] }));
 }
 function foraNoDia(nome, quando, indisp) { const d = diaSP(quando), n = normNome(nome); return indisp.some(x => x.nome === n && d >= x.de && d <= x.ate); }
-// ocupado: tem reunião a menos de bloqueioMin do horário (com 40, a das 10h00 bloqueia 9h40 e 10h20 e libera 10h40) ou está indisponível no dia
+// ocupado: tem reunião a menos de bloqueioMin do horário (com 20, a das 10h00 bloqueia 9h41 a 10h19 e libera 9h40 e 10h20) ou está indisponível no dia
 function ocupado(nome, quando, oc, { bloqueioMin, indisp = [] }) { const t = +new Date(quando); return (oc[nome] || []).some(x => Math.abs(x - t) < bloqueioMin * 60_000) || foraNoDia(nome, t, indisp); }
 function semReuniao(oc, nome, quando) { // cópia da agenda sem UMA reunião (a que está sendo remarcada)
   const t = +new Date(quando), l = [...(oc[nome] || [])], i = l.indexOf(t); if (i > -1) l.splice(i, 1); return { ...oc, [nome]: l };
@@ -265,7 +281,7 @@ function indisponiveis() { // CLOSERS_INDISPONIVEIS é relida do .env no máximo
   return indispCache.lista;
 }
 const regraAgenda = () => ({ bloqueioMin: CFG.bloqueioMin, indisp: indisponiveis(), ultima: agendaCache.ultima });
-const poolDoHorario = quando => { const l = new Date(quando.toLocaleString('en-US', { timeZone: TZ })); const dow = l.getDay(), hm = l.getHours() * 60 + l.getMinutes(); return { comercial: dow >= 1 && dow <= 5 && hm >= GRADE_INI && hm < GRADE_FIM }; };
+const poolDoHorario = quando => { const l = new Date(quando.toLocaleString('en-US', { timeZone: TZ })); const dow = l.getDay(), hm = l.getHours() * 60 + l.getMinutes(); return { comercial: dow >= 1 && dow <= 5 && hm >= GRADE_INI && hm < COMERCIAL_FIM }; };
 function livresNoSlot(quando, oc, nomes) { const r = regraAgenda(); return nomes.filter(n => !ocupado(n, quando, oc, r)); }
 let nomesClosers = { t: 0, comercial: [], fora: [], todos: [] }; // nomes como estão no CRM (list-users)
 async function carregarClosers() {
@@ -286,7 +302,7 @@ async function proximosSlotsLivres(n = 2, aPartirDe = new Date(), espalhar = tru
   let ultimoDia = '';
   for (let i = 0; i < 400 && out.length < n; i++, t = new Date(t.getTime() + SLOT_MIN * 60_000)) {
     const l = new Date(t.toLocaleString('en-US', { timeZone: TZ })); const hm = l.getHours() * 60 + l.getMinutes();
-    if (l.getDay() === 0 || l.getDay() === 6 || hm < GRADE_INI || hm >= GRADE_FIM) continue;
+    if (l.getDay() === 0 || l.getDay() === 6 || hm < GRADE_INI || hm >= COMERCIAL_FIM || l.getHours() === 12) continue; // só horário comercial é oferecido; 19h em diante e fim de semana dependem do OK do closer
     if (!livresNoSlot(t, oc, cl.comercial).length && !livresNoSlot(t, oc, cl.fora).length) continue;
     const dia = chaveSlot(t).slice(0, 10); if (espalhar && dia === ultimoDia) continue; // um horário por dia, dias diferentes
     const hoje = chaveSlot(new Date()).slice(0, 10), amanha = chaveSlot(new Date(Date.now() + 864e5)).slice(0, 10);
@@ -359,6 +375,7 @@ async function contextoLead(conv) {
       const d = deals.find(x => x.status === 'open') || deals[0]; ctx.negocio_id = d.id; ctx.negocio = { titulo: d.title, status: d.status, closer: d.responsible, criado: d.created_at?.slice(0, 10), notas: d.notes };
       ctx.outros_negocios = deals.filter(x => x.id !== d.id && (x.status === 'won' || x.status === 'open')).length;
       const [st] = await GET(`funnel_stages?select=name&id=eq.${d.stage_id}`); if (st) ctx.negocio.etapa = st.name;
+      try { const [a] = await GET(`activities?select=id,date_time,responsible&contact_id=eq.${conv.contact_id}&type=eq.meeting&status=eq.pending&date_time=gte.${new Date().toISOString()}&order=date_time.asc&limit=1`); if (a) ctx.reuniao_ja_marcada = { quando: quandoTxt(a.date_time), com: a.responsible, atividade_id: a.id }; } catch {} // o modelo sabe que ele já tem reunião (marcada por qualquer SDR)
       const cfv = await GET(`custom_field_values?select=field_id,value,custom_fields(name)&entity_id=eq.${d.id}`).catch(() => []);
       ctx.campos_raw = cfv; ctx.campos = {};
       for (const v of cfv) if (v.value && v.custom_fields?.name) ctx.campos[v.custom_fields.name] = v.value;
@@ -376,7 +393,7 @@ const SCHEMA = JSON.stringify({
     mensagens: { type: 'array', items: { type: 'string' }, maxItems: 1, description: 'UMA mensagem (até ~500 caracteres) com a ideia inteira; nunca duas' },
     classificacao: { type: 'string', enum: ['quente', 'morno', 'frio', 'desqualificado', 'indefinido'] },
     motivo: { type: 'string' },
-    agendamento: { type: ['object', 'null'], additionalProperties: false, properties: { data: { type: 'string', description: 'YYYY-MM-DD' }, hora: { type: 'string', description: 'HH:MM (24h, horário de Brasília)' }, texto: { type: 'string', description: 'como ficou combinado, ex. terça 17/11 às 15h' } }, required: ['data', 'hora', 'texto'], description: 'preencher SOMENTE quando o lead confirmou dia e hora' },
+    agendamento: { type: ['object', 'null'], additionalProperties: false, properties: { data: { type: 'string', description: 'YYYY-MM-DD' }, hora: { type: 'string', description: 'HH:MM (24h, horário de Brasília)' }, texto: { type: 'string', description: 'como ficou combinado, ex. terça 17/11 às 15h' }, motivo_remarcacao: { type: ['string', 'null'], description: 'SÓ quando o lead já tinha reunião marcada e está MUDANDO o horário: o motivo em poucas palavras (ex.: compromisso de trabalho, imprevisto, ajuste de agenda da Place2u, não conseguiu no horário). Primeira marcação: null' } }, required: ['data', 'hora', 'texto', 'motivo_remarcacao'], description: 'preencher SOMENTE quando o lead confirmou dia e hora' },
     crm: { type: 'object', additionalProperties: false, description: 'campos do negócio no CRM, preenchidos com o que a conversa já revelou (SPIN). null no que ainda não se sabe', properties: {
       dor: { type: ['string', 'null'], description: 'a dor principal nas palavras do lead, 1-2 frases' },
       objetivos: { type: ['string', 'null'], description: 'o que ele quer alcançar, 1-2 frases' },
@@ -394,18 +411,25 @@ const SCHEMA = JSON.stringify({
     resumo: { type: 'string', description: 'briefing para o closer, 4-6 frases em prosa corrida na voz do David (sem rótulos como SITUAÇÃO:/PROBLEMA:): quem é, o que vende e onde, números que deu, o que trava, o que ele quer, objeções ou alertas de escopo, e o que o closer deve levar pra reunião' },
     objecao: { type: ['string', 'null'], description: 'tag obj-* se houve objeção' },
     case_usado: { type: ['string', 'null'], description: 'nome do cliente do case citado, exatamente como na lista' },
-    audio_texto: { type: ['string', 'null'], description: 'SÓ quando valer um áudio (lead mandou áudio, quebra de objeção ou confirmação): o MESMO conteúdo da resposta reescrito como fala natural de 15 a 40 s — sem siglas, sem parênteses, números por extenso, frases curtas. Senão null' },
+    audio_texto: { type: ['string', 'null'], description: 'o MESMO conteúdo da resposta dito como o David FALA no WhatsApp, 12 a 40 segundos (35 a 100 palavras): informal e corrido, com "tu" (não "você"), "pra" (não "para"), "tá", "tô", "aí", "né", "beleza?", "tá bom?", "estamos juntos", frases curtas e soltas, sem português de redação, sem link, sem emoji, sem sigla solta. Pode abrir com "Oi, tudo bem? David do Valle aqui, da Place2u." no primeiro contato. USE na maioria das respostas em que a conversa já engrenou; só texto fica chato. Deixe null só em respostas de uma linha ou quando houver link/número para copiar' },
     venda: { type: ['object', 'null'], additionalProperties: false, description: 'SÓ quando o lead é QUENTE e disse claramente qual oferta quer fechar. Direta (até 7 mil): teste_1_mes ou pacote_4_meses. Assessoria (7 a 40 mil) e consultoria acima de 40 mil: assessoria_pacote ou consultoria_40k_pacote, com meses de 6 a 12 e contas 1 ou 2. null em qualquer outro caso', properties: { oferta: { type: 'string', enum: ['teste_1_mes', 'pacote_4_meses', 'assessoria_pacote', 'consultoria_40k_pacote'] }, meses: { type: ['integer', 'null'], description: 'so para pacote: 6 a 12' }, contas: { type: ['integer', 'null'], enum: [1, 2, null], description: 'quantas contas ou marketplaces: 1 ou 2' } }, required: ['oferta', 'meses', 'contas'] },
+    nivel_posreuniao: { type: ['string', 'null'], enum: ['N0', 'N1', 'N2', 'N3', 'desconhecido', null], description: 'SÓ no modo pós-reunião: nível de conhecimento do lead (N0 sem noção, N1 vende mas não sabe precificar, N2 operador com dúvida pontual, N3 técnico) ou desconhecido; senão null' },
+    reuniao_confirmada: { type: ['boolean', 'null'], description: 'true SÓ quando o lead JÁ tem reunião marcada (reuniao_ja_marcada nos dados) e acabou de confirmar que vai (👍, confirmado, sim, combinado, estarei lá). Nesse caso a resposta é UMA linha curta, sem pergunta; senão null' },
+    mentoria_grupo: { type: ['string', 'null'], enum: ['ofertada', 'quer', null], description: 'SÓ no fluxo da Mentoria em Grupo (R$ 997, lead de baixa consciência e dinheiro muito curto): ofertada = você apresentou a mentoria nesta resposta; quer = o lead disse que quer entrar. Senão null' },
+    tipo_toque: { type: ['string', 'null'], description: 'SÓ no modo ACOMPANHAMENTO EM ÁUDIO: o id do tipo de toque que você usou (da lista oferecida); senão null' },
+    fonte_noticia: { type: ['string', 'null'], description: 'URL da fonte, SÓ quando a mensagem cita notícia ou dado de mercado; senão null' },
+    pausa: { type: ['object', 'null'], additionalProperties: false, description: 'SÓ quando o lead der a entender que está ocupado, sem tempo, dirigindo, em reunião ou pediu para falar depois: horas de espera até você voltar a chamar (2 a 72) e o motivo. A mensagem é UMA frase curta e gentil dizendo quando você volta. Senão null', properties: { horas: { type: 'number' }, motivo: { type: 'string' } }, required: ['horas', 'motivo'] },
+    imagem_ia: { type: ['object', 'null'], additionalProperties: false, description: 'SÓ em momento de alto impacto: pede uma imagem gerada pela IA. anuncio = exemplo de imagem de anúncio de alta conversão do produto/nicho dele (quando duvida da qualidade das imagens); fluxo = fluxo desenhado do processo (máx. 5 etapas); lembrete = card visual com a informação-chave que o lead precisa lembrar (dia e hora da reunião, o próximo passo combinado, os 3 pontos que ele disse que quer resolver), só com dados do CRM ou da conversa; framework = diagrama simples do framework da micro-aula que você acabou de explicar (funil de Ads impressão→clique→venda, formação de preço, matriz BCG ou Ansoff, ciclo financeiro, P.L.A.C.E., AIDA), com no máximo 5 rótulos curtos e a etapa dele destacada, sem números; atencao = imagem de impacto que ilustra uma ideia (o custo de esperar, a vitrine que não converte) para prender a atenção no fechamento. Senão null', properties: { tipo: { type: 'string', enum: ['anuncio', 'fluxo', 'lembrete', 'atencao', 'framework'] }, pedido: { type: 'string', description: 'descrição visual da imagem em português: produto/nicho do lead, cena, estilo; para fluxo, as etapas em ordem. Sem números inventados e sem prometer resultado' }, legenda: { type: 'string', description: 'uma frase curta que acompanha a imagem' } }, required: ['tipo', 'pedido', 'legenda'] },
     card_numero: { type: ['string', 'null'], description: 'se citou um case com número forte, o número em até 22 caracteres para virar imagem (ex.: "R$ 2 mil → R$ 38 mil", "+322% em 1 mês"); senão null' },
   },
-  required: ['acao', 'mensagens', 'classificacao', 'motivo', 'agendamento', 'objecao', 'case_usado', 'card_numero', 'audio_texto', 'crm', 'resumo', 'venda'],
+  required: ['acao', 'mensagens', 'classificacao', 'motivo', 'agendamento', 'objecao', 'case_usado', 'card_numero', 'imagem_ia', 'tipo_toque', 'fonte_noticia', 'pausa', 'mentoria_grupo', 'reuniao_confirmada', 'nivel_posreuniao', 'audio_texto', 'crm', 'resumo', 'venda'],
 });
 const ROTULOS = { dor: 'DOR (o que trava)', objetivos: 'Objetivos', produto_ideal: 'Produto ideal (Assessoria/Consultoria/Place Prime)', justificativa_produto: 'Justificativa do produto', nicho: 'Nicho em que atua', faturamento: 'Faturamento mensal (faixa)', marketplace_escolhido: 'Marketplace escolhido', ja_vende: 'Já vende em quais marketplaces', link_loja: 'Link da loja', funcionarios: 'Quantos funcionários', objecao: 'Objeção' };
 function camposVazios(ctx) {
   const nomes = { dor: 'DOR', objetivos: 'Objetivos', produto_ideal: 'Produto Ideal', justificativa_produto: 'Justificativa do Produto', nicho: 'Nicho em que atua', faturamento: 'Faturamento mensal?', marketplace_escolhido: 'Marketplace escolhido', ja_vende: 'Já vende nos marketplaces? Se sim, quais?', link_loja: 'Link da loja', funcionarios: 'Quantos funcionários tem na empresa?', objecao: 'Objeção' };
   const c = ctx.campos || {}; return Object.entries(nomes).filter(([, n]) => !String(c[n] || '').trim()).map(([k]) => ROTULOS[k]);
 }
-function montarPrompt(conv, ctx, msgs, extra = '') {
+function montarPrompt(conv, ctx, msgs, extra = '', enxuto = false) { // enxuto (retomada do funil): sem horários livres, Black Friday nem consultoria direta
   const transcript = msgs.map(m => {
     const quem = m.direcao === 'entrada' ? 'LEAD' : (ehMinha(m) ? 'VOCÊ' : 'PLACE2U (humano)');
     let txt = m.conteudo || '';
@@ -422,12 +446,20 @@ function montarPrompt(conv, ctx, msgs, extra = '') {
   const canais = [['Shopee', conta(/shopee|shopi|chopi|chupita/gi)], ['Mercado Livre', conta(/mercado ?livre|mercado ?olivo|\bml\b/gi)], ['Amazon', conta(/amazon/gi)], ['TikTok', conta(/tiktok/gi)]].sort((a, b) => b[1] - a[1]);
   const canal = canais[0][1] > 0 ? canais[0][0] : (ctx.campos?.['Marketplace escolhido'] || '');
   const cs = escolherCases(textoTodos, dadosCRM, canal);
-  const lbf = estado.vendas?.[conv.id]?.status === 'paid' ? null : (leadDaFila(conv.telefone) || leadDoEmailBF(conv.telefone));
-  const bf = ofertaBF(lbf) + (lbf?.origem === 'email-bf' ? `\nEste lead recebeu o e-mail de Black Friday e foi ELE quem chamou no WhatsApp (negócio anterior perdido: ${lbf['Motivo da perda'] || 'sem motivo registrado'}). Reconheça a condição pelo nome, sem reexplicar tudo, faça 1 pergunta sobre como está a operação hoje e leve pra conversa de 15 min com o especialista.` : '');
+  const lbf = enxuto || estado.vendas?.[conv.id]?.status === 'paid' ? null : (leadDaFila(conv.telefone) || leadDoEmailBF(conv.telefone));
+  const bf = enxuto ? '' : ofertaBF(lbf) + (lbf?.origem === 'email-bf' ? `\nEste lead recebeu o e-mail de Black Friday e foi ELE quem chamou no WhatsApp (negócio anterior perdido: ${lbf['Motivo da perda'] || 'sem motivo registrado'}). Reconheça a condição pelo nome, sem reexplicar tudo, faça 1 pergunta sobre como está a operação hoje e leve pra conversa de 15 min com o especialista.` : '');
   const ancoraUsada = !!estado.ancora[conv.id];
-  const direta = blocoDireta(ctx, conv.id); const faixaTxt = blocoFaixa(ctx, conv.id);
-  const conhTxt = blocoConhecimento(ctx, canal, msgs.filter(m => m.direcao === 'entrada').slice(-3).map(m => m.conteudo || estado.transcricoes[m.id] || '').join(' '), !!estado.agendados[conv.id]); // só as 3 últimas falas do lead: assunto antigo não fica preso no prompt
-  return `## Dados do lead (CRM)\n${JSON.stringify(ctx, null, 1)}\n\n## Conversa (mais antiga → mais recente; horário de Brasília)\n${transcript}\n\n## Cases disponíveis para esta conversa (use no máximo 1, no formato situação → ação → número)\n${cs.map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}, ${c.produto || ''}${c.tempo ? ', ' + c.tempo : ''}): ${c.conquista}`).join('\n')}\n\n## Horários livres (use os que batem com o que ele pediu; dois no máximo por mensagem; se ele já escolheu um, preencha agendamento)\n${horariosParaPrompt()}\n\n## Campos do CRM ainda vazios (preencha pelo bloco crm quando souber; a próxima pergunta deve buscar um deles, em ordem de importância)\n${camposVazios(ctx).map(x => '- ' + x).join('\n') || '- nenhum'}\n\n${bf ? bf + '\n\n' : ''}${direta ? direta.trim() + '\n\n' : ''}${faixaTxt ? faixaTxt.trim() + '\n\n' : ''}${conhTxt}${aprendizadosTxt}\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')} (${['domingo','segunda','terça','quarta','quinta','sexta','sábado'][agoraSP().getDay()]}). Se o lead confirmou dia e hora — inclusive com um simples 'ok', 'pode ser', 'confirmado' ou 👍 a um horário que você ofereceu — preencha agendamento com a data em YYYY-MM-DD (calcule a partir de hoje) e hora HH:MM, e faça uma pergunta de preenchimento na mesma resposta. Preencha o bloco crm com tudo que a conversa já revelou; os campos que destravam o negócio no CRM são DOR, Objetivos e Produto Ideal (com justificativa) — se algum estiver vazio, a sua próxima pergunta deve buscá-lo de forma natural (SPIN), sem interrogatório. ${ancoraUsada ? 'A piada dos 50 mil JÁ foi usada nesta conversa — não repita.' : ''}\n${extra || 'A última mensagem é do LEAD e está sem resposta. Decida a ação e, se for responder, escreva de 1 a 3 mensagens curtas como ' + CFG.remetente + ', sem assinar.'}${conv.viaOutro ? ' AVISO: o número por onde você falava com ele caiu; esta resposta sai de outro número seu. Comece com uma frase curta avisando que está respondendo por este número pra ele não ficar sem retorno.' : ''}${estado.agendados[conv.id] ? ' Reunião JÁ marcada (' + estado.agendados[conv.id] + '): não reagende nem repita confirmação; responda ao que ele disse e, se houver campo vazio importante, faça UMA pergunta natural para preenchê-lo.' : ''} Responda só o JSON.`;
+  const direta = enxuto ? null : blocoDireta(ctx, conv.id); const faixaTxt = enxuto ? null : blocoFaixa(ctx, conv.id);
+  const conhTxt = blocoConhecimento(ctx, canal, msgs.filter(m => m.direcao === 'entrada').slice(-3).map(m => m.conteudo || estado.transcricoes[m.id] || '').join(' '), !!estado.agendados[conv.id], conv.id); // só as 3 últimas falas do lead: assunto antigo não fica preso no prompt
+  return `## Dados do lead (CRM)\n${JSON.stringify(ctx, null, 1)}\n\n## Conversa (mais antiga → mais recente; horário de Brasília)\n${transcript}\n\n## Cases disponíveis para esta conversa (use no máximo 1, no formato situação → ação → número)\n${cs.map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}, ${c.produto || ''}${c.tempo ? ', ' + c.tempo : ''}): ${c.conquista}`).join('\n')}\n\n${enxuto ? '' : `## Horários livres (use os que batem com o que ele pediu; dois no máximo por mensagem; se ele já escolheu um, preencha agendamento). Se os dados do lead trazem reuniao_ja_marcada e ele pede para mudar o horário, é uma REMARCAÇÃO: a lista abaixo já é a agenda livre real dos closers; ofereça até dois horários dela que respeitem o que ele pediu e, quando ele escolher, preencha agendamento (o horário antigo é liberado sozinho para outra pessoa). Nunca confirme horário que não esteja na lista\n${horariosParaPrompt()}\n\n`}## Campos do CRM ainda vazios (preencha pelo bloco crm quando souber; a próxima pergunta deve buscar um deles, em ordem de importância)\n${camposVazios(ctx).map(x => '- ' + x).join('\n') || '- nenhum'}\n\n${bf ? bf + '\n\n' : ''}${direta ? direta.trim() + '\n\n' : ''}${faixaTxt ? faixaTxt.trim() + '\n\n' : ''}${conhTxt}${aprendizadosTxt}\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')} (${['domingo','segunda','terça','quarta','quinta','sexta','sábado'][agoraSP().getDay()]}). Se o lead confirmou dia e hora — inclusive com um simples 'ok', 'pode ser', 'confirmado' ou 👍 a um horário que você ofereceu — preencha agendamento com a data em YYYY-MM-DD (calcule a partir de hoje) e hora HH:MM, e faça uma pergunta de preenchimento na mesma resposta. Preencha o bloco crm com tudo que a conversa já revelou; os campos que destravam o negócio no CRM são DOR, Objetivos e Produto Ideal (com justificativa) — se algum estiver vazio, a sua próxima pergunta deve buscá-lo de forma natural (SPIN), sem interrogatório. ${ancoraUsada ? 'A piada dos 50 mil JÁ foi usada nesta conversa — não repita.' : ''}\n${extra || 'A última mensagem é do LEAD e está sem resposta. Decida a ação e, se for responder, escreva de 1 a 3 mensagens curtas como ' + CFG.remetente + ', sem assinar.'}${conv.viaOutro ? ' AVISO: o número por onde você falava com ele caiu; esta resposta sai de outro número seu. Comece com uma frase curta avisando que está respondendo por este número pra ele não ficar sem retorno.' : ''}${estado.agendados[conv.id] ? ' Reunião JÁ marcada (' + estado.agendados[conv.id] + '): não reagende nem repita confirmação; responda ao que ele disse e, se houver campo vazio importante, faça UMA pergunta natural para preenchê-lo.' : ''} Responda só o JSON.`;
+}
+function gerarComBuscaA(prompt) { // igual a gerarComBusca, mas assíncrona: vários e-mails em paralelo sem travar o resto do radar
+  return new Promise((ok, falha) => {
+    const f = spawn('claude', ['-p', '--model', CFG.modelo, '--output-format', 'json', '--no-session-persistence', '--tools', 'WebSearch', '--allowedTools', 'WebSearch', '--json-schema', SCHEMA_NUTRICAO, '--system-prompt-file', SYSTEM_FILE, prompt], { cwd: HERE }); let so = '', se = '';
+    const t = setTimeout(() => { f.kill(); falha(new Error('claude -p (busca) timeout')); }, 300_000);
+    f.stdout.on('data', d => { so += d; }); f.stderr.on('data', d => { se += d; }); f.on('error', e => { clearTimeout(t); falha(e); });
+    f.on('close', () => { clearTimeout(t); try { const out = JSON.parse(so); if (out.is_error) throw new Error('claude -p: ' + out.result); const j = out.structured_output || (typeof out.result === 'string' ? JSON.parse(out.result.replace(/^```json|```$/g, '')) : out.result); if (j && Array.isArray(j.mensagens)) j.mensagens = j.mensagens.map(semTravessao); ok(j); } catch (e) { falha(new Error('claude -p (busca) sem JSON: ' + (se || so).slice(0, 200) + ' ' + e.message)); } });
+  });
 }
 function gerarComBusca(prompt) { // mesma persona, com WebSearch liberado: só para a cadência de consciência (fatos com fonte)
   const r = spawnSync('claude', ['-p', '--model', CFG.modelo, '--output-format', 'json', '--no-session-persistence', '--tools', 'WebSearch', '--allowedTools', 'WebSearch', '--json-schema', SCHEMA_NUTRICAO, '--system-prompt-file', SYSTEM_FILE, prompt], { encoding: 'utf8', timeout: 300_000, maxBuffer: 20e6, cwd: HERE });
@@ -476,42 +508,152 @@ async function enviarCard(conv, r) {
   estado.cards[conv.id] = c.cliente; salvar();
 }
 
+
+// ---------- imagem gerada pela IA (ChatGPT / OpenAI) com marca d'água Place2u ----------
+const IMAGENS_IA = path.join(HERE, 'imagens-ia'); fs.mkdirSync(IMAGENS_IA, { recursive: true });
+estado.imagens_ia ||= { dia: '', n: 0, conversas: {} };
+const ESTILO_IMAGEM = { framework: 'Diagrama didático limpo em português do Brasil, estilo consultoria: fundo escuro (#1A1613), formas e setas em laranja (#FF6A00), letras claras, grandes e legíveis. No máximo 5 blocos, cada um com rótulo de 1 a 3 palavras, escritos EXATAMENTE como no pedido, com acentos corretos. Um bloco destacado quando o pedido indicar. Sem números, sem percentuais, sem logotipos, sem pessoas, sem texto pequeno.', lembrete: 'Card visual de lembrete em português: fundo escuro (#1A1613), detalhes em laranja (#FF6A00), letras claras e grandes, no máximo 3 linhas de texto curto e legível, layout limpo de peça de comunicação. Use SOMENTE as informações dadas no pedido; não invente números, datas, nomes nem logos de terceiros.', atencao: 'Imagem de impacto visual, ilustração limpa e profissional (metáfora simples), com no máximo 5 palavras de texto em português, em tons escuros com detalhes em laranja (#FF6A00). Sem números, sem prometer resultado, sem logos de terceiros.', anuncio: 'Imagem de anúncio de marketplace brasileiro de altíssima conversão: produto em destaque, iluminação de estúdio, fundo limpo, composição profissional, 1 a 3 palavras de texto no máximo, em português. Sem logos de terceiros, sem preços, sem números de resultado.', fluxo: 'Diagrama de fluxo desenhado à mão, limpo e legível, em português, com no máximo 5 etapas ligadas por setas, textos curtos. Fundo escuro (#1A1613), detalhes em laranja (#FF6A00), letras claras. Sem logos de terceiros.' };
+async function gerarImagemIA(tipo, pedido) { // devolve o caminho do PNG já com marca d'água, ou null
+  if (!CFG.openaiKey) { log({ ev: 'imagem_ia_sem_chave' }); return null; }
+  const hoje = diaSP(Date.now()); if (estado.imagens_ia.dia !== hoje) estado.imagens_ia = { ...estado.imagens_ia, dia: hoje, n: 0 };
+  if (estado.imagens_ia.n >= CFG.imagemMaxDia) { log({ ev: 'imagem_ia_teto_dia' }); return null; }
+  const corpo = { model: CFG.imagemModelo, prompt: `${ESTILO_IMAGEM[tipo] || ESTILO_IMAGEM.anuncio}\n\n${pedido}`.slice(0, 3800), size: '1024x1024', n: 1 };
+  if (/^dall-e/.test(CFG.imagemModelo)) corpo.response_format = 'b64_json';
+  const r = await fetch('https://api.openai.com/v1/images/generations', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + CFG.openaiKey }, body: JSON.stringify(corpo) });
+  if (!r.ok) { log({ ev: 'erro_imagem_ia', status: r.status, erro: (await r.text()).replace(CFG.openaiKey, '***').slice(0, 250) }); return null; } // a chave nunca vai para o log
+  const b64 = (await r.json())?.data?.[0]?.b64_json; if (!b64) { log({ ev: 'erro_imagem_ia', erro: 'resposta sem imagem' }); return null; }
+  const base = path.join(IMAGENS_IA, `${tipo}-${Date.now()}`), bruto = base + '-bruto.png', final = base + '.png';
+  fs.writeFileSync(bruto, Buffer.from(b64, 'base64'));
+  const py = spawnSync(PY, ['-I', path.join(HERE, 'marca.py'), bruto, final], { encoding: 'utf8', timeout: 60_000 });
+  if (py.status !== 0) { log({ ev: 'erro_marca_dagua', erro: (py.stderr || '').slice(-200) }); return null; }
+  estado.imagens_ia.n++; salvar(); log({ ev: 'imagem_ia_gerada', tipo, arquivo: path.basename(final) }); return final;
+}
+const IMG_FW = { // um diagrama fixo por framework (gerado uma vez e reaproveitado: mesma imagem para todos, sem erro de texto novo a cada envio)
+  'fw-ads-diagnostico.md': ['Onde o anúncio trava', "Funil vertical de 3 degraus com o diagnóstico ao lado de cada um. Degrau 1 'Poucas impressões' → 'Título e palavras-chave'. Degrau 2 'Muitas impressões, poucos cliques' → 'Imagem de capa'. Degrau 3 'Muitos cliques, poucas vendas' → 'Oferta e preço'. Título no topo: 'Onde o anúncio trava'."],
+  'fwa-anuncio-sem-conversao.md': ['Onde o anúncio trava', "Funil vertical de 3 degraus com o diagnóstico ao lado de cada um. Degrau 1 'Poucas impressões' → 'Título e palavras-chave'. Degrau 2 'Muitas impressões, poucos cliques' → 'Imagem de capa'. Degrau 3 'Muitos cliques, poucas vendas' → 'Oferta e preço'. Título no topo: 'Onde o anúncio trava'."],
+  'fwa-ads-sem-retorno.md': ['Onde o anúncio trava', "Funil vertical de 3 degraus com o diagnóstico ao lado de cada um. Degrau 1 'Poucas impressões' → 'Título e palavras-chave'. Degrau 2 'Muitas impressões, poucos cliques' → 'Imagem de capa'. Degrau 3 'Muitos cliques, poucas vendas' → 'Oferta e preço'. Título no topo: 'Onde o anúncio trava'."],
+  'fw-precificacao.md': ['O que sai do teu preço', "Barra horizontal dividida em 5 blocos em sequência, da esquerda para a direita: 'Custo', 'Comissão', 'Frete', 'Imposto', 'Margem' (o bloco 'Margem' destacado). Título no topo: 'O que sai do teu preço'."],
+  'fwa-preco-sem-margem.md': ['O que sai do teu preço', "Barra horizontal dividida em 5 blocos em sequência, da esquerda para a direita: 'Custo', 'Comissão', 'Frete', 'Imposto', 'Margem' (o bloco 'Margem' destacado). Título no topo: 'O que sai do teu preço'."],
+  'fwb-lucro-por-pedido.md': ['Lucro por pedido', "Escada descendente de 5 degraus: 'Receita', 'Custo', 'Comissão', 'Frete e Ads', 'Lucro' (o último degrau 'Lucro' destacado). Título no topo: 'Lucro por pedido'."],
+  'fwc-roas-equilibrio.md': ['ROAS de equilíbrio', "Régua horizontal com três marcos da esquerda para a direita: 'Prejuízo', 'Equilíbrio', 'Alvo' (o marco 'Alvo' destacado). Abaixo, em letras menores e legíveis: 'Equilíbrio = 1 ÷ margem'. Título no topo: 'ROAS de equilíbrio'."],
+  'fwc-ads-roas-funil-orcamento.md': ['Funil do ROAS', "Funil vertical de 3 níveis: topo 'ROAS menor: alcance', meio 'ROAS médio: equilíbrio', fundo 'ROAS maior: lucro'. Título no topo: 'Funil do ROAS'."],
+  'fwb-curva-abc-margem.md': ['Curva ABC × margem', "Matriz 2 por 2. Eixo vertical 'Vende muito' em cima e 'Vende pouco' embaixo; eixo horizontal 'Margem alta' à esquerda e 'Margem baixa' à direita. Quadrantes: 'Estrela', 'Abacaxi disfarçado', 'Interrogação', 'Abacaxi'. Título no topo: 'Curva ABC × margem'."],
+  'fw-estrategia-crescimento.md': ['Onde crescer', "Matriz 2 por 2 de crescimento. Quadrantes: 'Vender mais do mesmo', 'Novo canal', 'Novo produto', 'Diversificar'. Título no topo: 'Onde crescer'."],
+  'fwb-cobertura-reposicao.md': ['Cobertura de estoque', "Linha do tempo horizontal com 3 marcos: 'Estoque hoje', 'Ponto de reposição' (destacado), 'Ruptura'. Abaixo, em letras legíveis: 'Cobertura = estoque ÷ vendas por dia'. Título no topo: 'Cobertura de estoque'."],
+  'fw-ciclos-operacao.md': ['Ciclo do caixa', "Ciclo circular com 4 etapas ligadas por setas: 'Comprar', 'Estocar', 'Vender', 'Receber'. No centro: 'Caixa'. Título no topo: 'Ciclo do caixa'."],
+  'fwb-full-estoque-parado.md': ['Estoque parado é caixa travado', "Dois blocos lado a lado: 'Estoque que gira' com seta para 'Caixa livre', e 'Parado há 60 dias' (destacado) com seta para 'Caixa travado'. Título no topo: 'Estoque parado'."],
+  'fwb-medir-antes-depois.md': ['Antes × depois', "Duas colunas lado a lado: 'Anúncio que mudou' e 'Anúncios parecidos sem mudança', cada uma com 'Antes' e 'Depois', e uma seta de comparação entre elas. Título no topo: 'Funcionou mesmo?'."],
+  'fwb-foco-pouco-e-ordem.md': ['Poucas ações, na ordem certa', "Pirâmide de 3 níveis: topo 'Poucas ações de alto impacto' (destacado), meio 'Ações médias', base 'O resto espera'. Título no topo: 'Foco'."],
+  'fw-metodo-place-aida.md': ['Método P.L.A.C.E.', "Cinco blocos em sequência ligados por setas: 'Pesquisa', 'Layout', 'Aceleração', 'Coleta', 'Escala'. Título no topo: 'Método P.L.A.C.E.'."],
+  'fw-pesquisa-mercado.md': ['Antes de anunciar', "Quatro blocos em sequência ligados por setas: 'Demanda', 'Concorrência', 'Preço', 'Decisão' (destacado). Título no topo: 'Pesquisa de mercado'."],
+  'fw-posicionamento-autoridade.md': ['Como a gente pensa', "Quatro blocos em sequência ligados por setas: 'Consumidor', 'Estratégia', 'Anúncio', 'Métricas'. Título no topo: 'Gestão aplicada ao marketplace'."],
+  'fwa-comecar-do-zero.md': ['Por onde começar', "Quatro degraus subindo: 'Pesquisa', 'Preço', 'Anúncio', 'Ads'. Título no topo: 'Por onde começar'."],
+  'fwd-ritmo-e-tendencia.md': ['Ritmo de venda', "Três blocos em sequência ligados por setas: 'Vendas em 28 dias', 'dividido por 28', 'Vendas por dia' (destacado). Abaixo, em letras legíveis: 'Compare com os últimos 14 dias'. Título no topo: 'Ritmo de venda'."],
+  'fwd-gargalo-ao-escalar.md': ['Gargalo ao escalar', "Quatro degraus subindo, em ordem: 'Prazo do fornecedor', 'Estoque', 'Caixa', 'Ads'. Abaixo, em letras legíveis: 'Resolve de baixo pra cima'. Título no topo: 'Antes de crescer'."],
+  'fwd-reinvestimento.md': ['Onde reinvestir', "Dois caminhos saindo de um bloco 'Caixa do mês': um para 'Estoque' e outro para 'Ads', ambos chegando em 'Onde rende mais?' (destacado). Abaixo, em letras legíveis: 'Nunca mais do que o caixa gerou'. Título no topo: 'Onde reinvestir'."],
+  'fwd-ads-entrar-escalar-reduzir.md': ['Ads: entrar, escalar, reduzir', "Três blocos lado a lado: 'Entrar' com a nota 'verba pequena', 'Escalar' com a nota 'aos poucos, confere em 7 e 14 dias' (destacado) e 'Reduzir' com a nota 'sem retorno'. Título no topo: 'Ads: o passo certo'."],
+  'fwd-estado-da-conta.md': ['Estado da conta', "Três blocos lado a lado: 'Crescimento', 'Estagnação', 'Queda'. Abaixo, em letras legíveis: 'Últimos 14 dias contra os 14 anteriores'. Título no topo: 'Como está a tua conta'."],
+  'fwd-conversao-benchmark.md': ['Conversão', "Dois blocos lado a lado: 'Teu melhor anúncio' (referência) e 'Anúncio com gap'. Abaixo, três sinais em linha: 'Preço', 'Frete grátis', 'Fotos'. Título no topo: 'Compare com a tua própria conta'."],
+  'fwd-ciclo-de-caixa.md': ['Ciclo de caixa', "Equação em blocos: 'Dias de estoque' mais 'Prazo de recebimento' menos 'Prazo de pagamento' igual a 'Ciclo de caixa' (destacado). Título no topo: 'Ciclo de caixa'."],
+  'fwa-escala-travada-canal-produto.md': ['Onde crescer', "Matriz 2 por 2 de crescimento. Quadrantes: 'Vender mais do mesmo', 'Novo canal', 'Novo produto', 'Diversificar'. Título no topo: 'Onde crescer'."],
+};
+async function imagemDoFramework(arqFw) { // devolve o PNG em cache do framework; gera na primeira vez
+  const d = IMG_FW[arqFw]; if (!d) return null; const dir = path.join(HERE, 'imagens-ia', 'fw'), alvo = path.join(dir, d[0].normalize('NFD').replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase() + '.png');
+  if (fs.existsSync(alvo)) return alvo; const novo = await gerarImagemIA('framework', d[1]); if (!novo) return null; fs.mkdirSync(dir, { recursive: true }); fs.copyFileSync(novo, alvo); return alvo;
+}
+async function enviarImagemIA(conv, ia) { // no máximo 2 por conversa
+  if (!CFG.imagemIA || (!ia?.pedido && !ia?.fw) || !podeImagem(conv.id)) return; // 1 por dia, junto com os cards
+  const arq = ia.fw ? await imagemDoFramework(ia.fw) : await gerarImagemIA(ia.tipo, ia.pedido); if (!arq) return;
+  await enviarMidia(conv.id, arq, (ia.legenda || '').slice(0, 300));
+  estado.imagens_ia.conversas[conv.id] = (estado.imagens_ia.conversas[conv.id] || 0) + 1; marcarImagem(conv.id);
+}
+
+// ---------- áudio na voz do David acompanha o texto (só texto fica chato) ----------
+function enfileirarAudio(conv, texto, r = null) { // enfileira o áudio da mesma mensagem; o dreno envia no ritmo, depois do texto
+  if (!CFG.audio || !conv?.id) return;
+  const fala = String(r?.audio_texto || texto || '').replace(/https?:\/\/\S+/g, '').replace(/[*_~`]/g, '').trim();
+  if (fala.split(/\s+/).length < 14 || fala.length > 600) return; // curto demais (<5 s) ou longo demais (>60 s) não vira áudio
+  estado.fila_midia.push({ tipo: 'audio', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, texto: fala, t: Date.now() }); salvar();
+}
+
 // ---------- nota de voz na voz do David (local) ----------
 const VOZ = path.join(HERE, 'voz'); const PYVOZ = path.join(VOZ, 'venv', 'bin', 'python');
 estado.audios ||= {}; // conversa_id -> [timestamps]
 function similaridade(a, b) { const A = new Set(palavras(a)), B = new Set(palavras(b)); let i = 0; for (const w of A) if (B.has(w)) i++; return A.size ? i / A.size : 0; }
+function spawnA(cmd, args, { timeout = 240_000 } = {}) { // como spawnSync, mas sem travar o radar enquanto a voz é gerada (leva minutos)
+  return new Promise(resolve => { let out = '', err = '', t; const c = spawn(cmd, args); t = setTimeout(() => { c.kill('SIGKILL'); }, timeout);
+    c.stdout.on('data', d => { out += d; }); c.stderr.on('data', d => { err += d; });
+    c.on('close', code => { clearTimeout(t); resolve({ status: code, stdout: out, stderr: err }); }); c.on('error', e => { clearTimeout(t); resolve({ status: 1, stdout: '', stderr: String(e) }); }); });
+}
+
+// ---------- pronúncia: o motor de voz lê em inglês; escreve como se fala em português só para o áudio (o texto continua igual) ----------
+const PRONUNCIA = [ // [padrão, como falar]; ajustável: PRONUNCIA_PLACE2U e PRONUNCIA_DAVID no .env
+  [/\bPlace\s?2\s?u\b/gi, env.PRONUNCIA_PLACE2U || 'Plêis'], [/\bPlace\b/g, env.PRONUNCIA_PLACE2U || 'Plêis'], [/\bDavid\b/g, env.PRONUNCIA_DAVID || 'Deividi'],
+  [/\bShopee\b/gi, 'Chopi'], [/\bTikTok\b/gi, 'Tique toque'], [/\bAds\b/g, 'Édis'], [/\bROAS\b/g, 'Rôas'], [/\bACOS\b/g, 'Ácos'], [/\bFull\b/g, 'Fúl'], [/\bCRM\b/g, 'Cê erre ême'], [/\bERP\b/g, 'É erre pê'], [/\bSKU\b/g, 'Ésse cá u'], [/\bBlack Friday\b/gi, 'Blék Fraidei'], [/\bCyber Monday\b/gi, 'Saiber Mândei'],
+];
+// fala do David: "tu", "pra", "tá", "tô", sem português de redação (o áudio tem que soar como ele fala)
+const coloquial = t => String(t || '')
+  .replace(/\bcom você\b/gi, 'contigo').replace(/\b(para|pra) você\b/gi, 'pra tu').replace(/(^|[.!?]\s+|,\s+)[Vv]ocê\b/g, (m, a) => a + 'tu').replace(/\b(que|se|e|como|quando|porque|só|já) você\b/gi, (m, a) => a + ' tu')
+  .replace(/\bpara\b/gi, m => m[0] === 'P' ? 'Pra' : 'pra').replace(/\bestá\b/gi, m => m[0] === 'E' ? 'Tá' : 'tá').replace(/\bestou\b/gi, m => m[0] === 'E' ? 'Tô' : 'tô').replace(/\bpelo\b/g, 'pelo');
+const falarPt = t => PRONUNCIA.reduce((x, [re, to]) => x.replace(re, to), coloquial(t));
+let audioOcupado = false; // uma geração de voz por vez, em segundo plano
 async function enviarAudio(conv, texto) {
   if (!CFG.audio || !texto || !fs.existsSync(PYVOZ) || !fs.existsSync(path.join(VOZ, 'referencia.ogg'))) return false;
   const hoje = (estado.audios[conv.id] || []).filter(t => Date.now() - t < 864e5);
   if (hoje.length >= CFG.audioMaxDia) return false;
   const arq = path.join(VOZ, 'out', conv.id.slice(0, 8) + '-' + Date.now() + '.ogg'); fs.mkdirSync(path.join(VOZ, 'out'), { recursive: true });
-  const g = spawnSync(PYVOZ, ['-I', path.join(VOZ, 'falar.py'), texto, arq], { encoding: 'utf8', timeout: 240_000 });
+  const falado = falarPt(texto);
+  const g = await spawnA(PYVOZ, ['-I', path.join(VOZ, 'falar.py'), falado, arq], { timeout: 480_000 });
   let j; try { j = JSON.parse(g.stdout.trim().split('\n').pop()); } catch { log({ ev: 'erro_audio', erro: (g.stderr || g.stdout).slice(-300) }); return false; }
   if (!j.ok || j.segundos < 5 || j.segundos > 60) { log({ ev: 'erro_audio', erro: j.erro || ('duração ' + j.segundos) }); return false; }
   // QA: transcreve de volta e compara com o texto
-  const t = spawnSync(PY, ['-I', path.join(HERE, 'transcrever.py'), arq], { encoding: 'utf8', timeout: 180_000 });
+  const t = await spawnA(PY, ['-I', path.join(HERE, 'transcrever.py'), arq], { timeout: 240_000 });
   let ouvido = ''; try { ouvido = Object.values(JSON.parse(t.stdout.trim().split('\n').pop()))[0] || ''; } catch {}
-  const sim = similaridade(texto, ouvido);
+  const sim = Math.max(similaridade(falado.replace(/\[pausa\]/g, ' '), ouvido), similaridade(texto.replace(/\[pausa\]/g, ' '), ouvido)); // a transcrição pode voltar com a grafia falada ou com a original
   if (sim < 0.6) { log({ ev: 'audio_reprovado', conversa: conv.id, similaridade: Math.round(sim * 100) / 100, ouvido: ouvido.slice(0, 200) }); return false; }
   const b64 = fs.readFileSync(arq).toString('base64');
-  const r = await FN('whatsapp-send', { conversa_id: conv.id, texto: '', midia: { base64: `data:audio/ogg;base64,${b64}`, nome: path.basename(arq), tipo: 'audio', mime: 'audio/ogg' } });
+  const r = await crm({ conversa_id: conv.id, texto: '', midia: { base64: `data:audio/ogg;base64,${b64}`, nome: path.basename(arq), tipo: 'audio', mime: 'audio/ogg' } });
   if (r?.wa_id) estado.meus_wa[r.wa_id] = 1; marcarEnvio(conv.id);
   (estado.audios[conv.id] ||= []).push(Date.now()); salvar();
-  log({ ev: 'audio_enviado', conversa: conv.id, segundos: j.segundos, similaridade: Math.round(sim * 100) / 100, device: j.device });
+  log({ ev: 'audio_enviado', conversa: conv.id, segundos: j.segundos, similaridade: Math.round(sim * 100) / 100, device: j.device, palavras_por_s: Math.round(10 * falado.split(/\s+/).length / Math.max(j.segundos, 1)) / 10 }); // o David fala de 2,2 a 4,2 palavras por segundo
   return true;
 }
 
 // ---------- ritmo humano: orçamento global de envio ----------
 const reduzido = () => estado.risco?.reduzido_ate && Date.now() < estado.risco.reduzido_ate; // após queda: metade do ritmo por 24h
+// resposta a lead que escreveu: vale das 7h às 23h, todos os dias (o lead iniciou a conversa; não é envio proativo)
+const janelaResposta = (d = agoraSP()) => d.getHours() >= CFG.hIni && d.getHours() < 23;
 const janelaEm = (d, c = CFG) => { const fds = d.getDay() === 0 || d.getDay() === 6, h = d.getHours(); return h >= c.hIni && h < (fds && c.hFimFds ? c.hFimFds : c.hFim); }; // d: horário de São Paulo
 function podeEnviarAgora(tipo = 'proativo') { // resposta a lead: teto próprio e intervalo menor; proativo (boas-vindas, abordagem, lembrete, follow-up, mídia): teto do número
   if (MODO_MANUAL && !process.argv.includes('--uma')) return true;
-  if (!janelaEm(agoraSP())) return false; // fora da janela: nada sai, a fila espera a manhã
+  if (!janelaEm(agoraSP()) && !(tipo === 'resposta' && janelaResposta())) return false; // fora da janela: nada sai, a fila espera a manhã; resposta ao lead que escreveu segue das 7h às 23h
   const h = Date.now() - 3600_000, ultHora = estado.envios.filter(e => e.t > h);
   const fator = reduzido() ? 0.5 : 1;
+  if (tipo === 'midia') return Date.now() >= (estado.proximo_envio_em || 0) - CFG.gapMinS * 500; // imagem, card e áudio acompanham um texto que já saiu
+  if (tipo === 'feedback') { if (ultHora.filter(e => e.tipo === 'feedback').length >= 10) return false; return Date.now() >= (estado.proximo_envio_em || 0); } // pergunta de como foi a reunião: cota própria
+  if (tipo === 'ensino') { if (ultHora.filter(e => e.tipo === 'ensino').length >= 16) return false; return Date.now() >= (estado.proximo_envio_em || 0); } // cadência de ensino: cota própria (8 por hora no total, 4 por número), respeitando o intervalo entre envios
   if (tipo === 'resposta') { if (ultHora.filter(e => e.tipo === 'resposta').length >= Math.floor(CFG.maxHoraNumero * 1.5 * fator)) return false; return Date.now() >= (estado.proximo_envio_em || 0) - CFG.gapMinS * 500; }
-  if (ultHora.length >= Math.floor(CFG.maxHoraNumero * fator)) return false;
+  const nums = Math.max(1, 1 + CFG.numeroReserva.length); // principal + reservas abertos (hoje: o do David e o da Julia): o teto por hora vale por número
+  if (ultHora.length >= Math.floor(CFG.maxHoraNumero * fator * nums)) return false;
   return Date.now() >= (estado.proximo_envio_em || 0);
+}
+// ---------- ponto único de envio ao CRM: uma fila serial, 1 mensagem a cada intervalo do orçamento (vale para todos os fluxos) ----------
+let filaCRM = Promise.resolve();
+function crm(body) {
+  const p = filaCRM.then(async () => {
+    const espera = (estado.proximo_envio_em || 0) - Date.now();
+    if (espera > 600_000) { const e = new Error("ritmo: fila de envio longa"); e.ritmo = true; throw e; }
+    if (espera > 0 && !AUTOTESTE) await new Promise(r => setTimeout(r, espera + Math.random() * 3000)); // o autoteste não espera o intervalo entre mensagens
+    estado.proximo_envio_em = Date.now() + (CFG.gapMinS + Math.random() * (CFG.gapMaxS - CFG.gapMinS)) * (reduzido() ? 2 : 1) * 1000; // reserva o intervalo antes de enviar
+    if (body.numero_id) ((estado.envios_num ||= {})[body.numero_id] ||= []).push(Date.now()); // conta por número (conversa nova)
+    return FN("whatsapp-send", body);
+  });
+  filaCRM = p.catch(() => {});
+  return p;
+}
+function podeEnviarNumero(id) { // teto por hora de cada número (o frio não disputa o teto do principal)
+  const h = Date.now() - 3600_000, l = ((estado.envios_num ||= {})[id] || []).filter(t => t > h); estado.envios_num[id] = l;
+  return l.length < Math.floor(CFG.maxHoraNumero * (reduzido() ? 0.5 : 1));
 }
 function marcarEnvio(conversaId, tipo = 'proativo') {
   const gap = (CFG.gapMinS + Math.random() * (CFG.gapMaxS - CFG.gapMinS)) * (reduzido() ? 2 : 1);
@@ -523,19 +665,37 @@ function esperaHumana(ult) { // segundos que uma pessoa levaria para ler e pensa
   return base[0] + (h % 1000) / 1000 * (base[1] - base[0]);
 }
 
+// ---------- nome do cliente: nunca errar ----------
+// Prioridade: o nome com que a conversa/contato do WhatsApp já é tratado (quem o time falou) > nome do contato do CRM > nome do formulário. Nome de vendedor/closer nunca abre a mensagem do lead.
+const nomeValido = n => !!n && /\p{L}{2}/u.test(n) && !/^\+?[\d\s()\-]+$/.test(n) && !/sem contato|desconhecid|vinculad/i.test(n);
+const primeiroNomeDe = n => (String(n || '').trim().split(/\s+/)[0] || '');
+function nomesDoTime() { return new Set([...Object.keys(CFG.closerFones || {}), ...Object.keys(CFG.closerFonesAlt || {}), ...(CFG.ordem || []).flat(), 'david', 'luis', 'amanda', 'ricardo', 'gabriela', 'rayssa', 'julia', 'camila'].map(n => norm(primeiroNomeDe(n)))); }
+function corrigirSaudacao(texto, nome, alternativos = []) { // se a mensagem abre com o nome de alguém do time (ou com o nome errado do formulário), troca pelo nome certo do cliente
+  const certo = primeiroNomeDe(nome); if (!nomeValido(certo) || !texto) return texto;
+  const m = String(texto).match(/^(\p{L}+)(\s*[,!:.])/u); if (!m) return texto;
+  const w = norm(m[1]); if (w === norm(certo)) return texto;
+  const errados = nomesDoTime(); for (const a of alternativos) if (nomeValido(a)) errados.add(norm(primeiroNomeDe(a)));
+  if (!errados.has(w)) return texto;
+  log({ ev: 'nome_corrigido', de: m[1], para: certo });
+  return certo + String(texto).slice(m[1].length);
+}
+
 // ---------- enviar ----------
 async function enviar(conv, textos, tipo = 'resposta') {
+  if (nomeValido(conv?.nome_contato)) textos = textos.map(t => corrigirSaudacao(t, conv.nome_contato));
   if (!podeEnviarAgora(tipo)) { const e = new Error('ritmo: aguardando a vez'); e.ritmo = true; throw e; }
   if (!conv.contact_id) await garantirContato(conv).catch(e => log({ ev: 'erro_contato', conversa: conv.id, erro: String(e).slice(0, 150) })); // toda conversa em que o radar fala tem contato antes do envio; se o CRM falhar aqui, a mensagem sai assim mesmo
   if (conv.viaOutro) { // número da conversa fora do ar → vai pelo número ativo, como nova conversa no mesmo telefone
-    const n = await numeroEnvio(); if (!n || n.id === conv.numero_id) { const e = new Error('número fora do ar'); e.ritmo = true; throw e; }
-    for (const t of textos.slice(0, 1)) { let res; try { res = await FN('whatsapp-send', { numero_id: n.id, telefone: conv.telefone, contact_id: conv.contact_id || null, texto: t }); } catch (e) { contaErro(e, n.nome); throw e; } if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || conv.id, tipo); }
+    const n = await numeroParaNova(); if (!n || n.id === conv.numero_id) { const e = new Error('número fora do ar'); e.ritmo = true; throw e; }
+    estado.aviso_numero ||= {}; const chaveAviso = `${conv.telefone}|${n.id}`, avisar = !estado.aviso_numero[chaveAviso]; // 1ª mensagem por um número novo: avisa que é outro número da Place2u
+    const comAviso = t => avisar ? `${nomeValido(conv?.nome_contato) ? primeiroNomeDe(conv.nome_contato) + ', ' : ''}aqui é o ${CFG.remetente.split(',')[0]}, da Place2u. Tô te chamando por outro número nosso pra facilitar o atendimento.\n\n${t}` : t;
+    for (const t0 of textos.slice(0, 1)) { const t = comAviso(t0); let res; try { res = await crm({ numero_id: n.id, telefone: conv.telefone, contact_id: conv.contact_id || null, texto: t }); if (avisar) { estado.aviso_numero[chaveAviso] = Date.now(); salvar(); } } catch (e) { contaErro(e, n.nome); throw e; } if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || conv.id, tipo); }
     log({ ev: 'resposta_via_outro_numero', conversa: conv.id, numero: n.nome }); return;
   }
   let n = 0;
   for (const t of textos.slice(0, 2)) {
     if (n++ > 0) await new Promise(r => setTimeout(r, 60_000 + Math.random() * 30_000)); // 2ª mensagem (só confirmação) após 60–90 s
-    let res; try { res = await FN('whatsapp-send', { conversa_id: conv.id, texto: t }); } catch (e) { if (!conv.numero_id || numerosEstado[conv.numero_id] === 'open') contaErro(e); throw e; }
+    let res; try { res = await crm({ conversa_id: conv.id, texto: t }); } catch (e) { if (!conv.numero_id || numerosEstado[conv.numero_id] === 'open') contaErro(e); throw e; }
     if (res?.wa_id) estado.meus_wa[res.wa_id] = 1;
     marcarEnvio(conv.id, tipo);
   }
@@ -550,7 +710,7 @@ async function enviarMidia(conversaId, arquivo, legenda = '') {
   ];
   let ultimoErro;
   for (const body of variantes) {
-    try { const r = await FN('whatsapp-send', body); if (r?.wa_id) estado.meus_wa[r.wa_id] = 1; marcarEnvio(conversaId); log({ ev: 'midia_ok', conversa: conversaId, arquivo: nome, formato: Object.keys(body.midia).join(',') }); return r; }
+    try { const r = await crm(body); if (r?.wa_id) estado.meus_wa[r.wa_id] = 1; marcarEnvio(conversaId); log({ ev: 'midia_ok', conversa: conversaId, arquivo: nome, formato: Object.keys(body.midia).join(',') }); return r; }
     catch (e) { ultimoErro = e; log({ ev: 'midia_tentativa', formato: Object.keys(body.midia).join(','), erro: String(e).slice(0, 200) }); }
   }
   throw ultimoErro;
@@ -561,7 +721,7 @@ async function alertar(texto, telefones = [CFG.alerta]) { // avisos internos (Da
   try {
     const ns = await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true');
     const n = ns.find(x => x.estado === 'open' && norm(x.nome) !== norm(CFG.numeroNome)) || ns.find(x => x.estado === 'open') || ns[0];
-    for (const tel of telefones.filter(Boolean)) { try { if (n) { await FN('whatsapp-send', { numero_id: n.id, telefone: tel, contact_id: null, texto }); ok++; } } catch (e) { log({ ev: 'erro_alerta', telefone: tel, erro: String(e).slice(0, 150) }); } }
+    for (const tel of telefones.filter(Boolean)) { try { if (n) { await crm({ numero_id: n.id, telefone: tel, contact_id: null, texto }); ok++; } } catch (e) { log({ ev: 'erro_alerta', telefone: tel, erro: String(e).slice(0, 150) }); } }
   } catch (e) { log({ ev: 'erro_alerta', erro: String(e) }); }
   return ok;
 }
@@ -617,11 +777,36 @@ const REGRAS_RESUMO = [
   ['tecnico-catalogo-erp-conta.md', /\berp\b|integra[cd]|\bbling\b|\btiny\b|cadastr|catalogo|conta (foi |esta |ta )?(bloquead|suspens|banid)|bloquearam/],
   ['processo-cs.md', /como funciona depois|depois (que|de) (eu )?(fech|contrat|assin|pag)|onboarding|quanto tempo|o que (eu )?(preciso|tenho que) (mandar|enviar)/],
   ['qualificacao-icp.md', /sou pequeno|(to|estou) comecando|serve (pra|para) (mim|quem)|funciona (pra|para) (mim|quem)|meu tamanho|faturo pouco|vendo pouco|\bsou mei\b/],
+  // frameworks de ensino (micro-aula; 1 por turno)
+  ['fw-ads-diagnostico.md', /\bads\b|\bacos\b|\broas\b|\bctr\b|impress(ao|oes)|cliques?\b|campanha|nao converte|queimando verba|trafego pago/],
+  ['fw-precificacao.md', /precific|\bmargem\b|\bmarkup\b|quanto cobrar|nao sobra|dando prejuizo|concorrente mais barato/],
+  ['fw-pesquisa-mercado.md', /pesquisa de mercado|vale a pena (entrar|lancar|vender)|o que vender|validar (produto|nicho)|sazonalidade/],
+  ['fw-estrategia-crescimento.md', /\bansoff\b|\bbcg\b|curva abc|estagnad|vendas paradas|crescer mais|escalar|novo canal|diversific/],
+  ['fw-ciclos-operacao.md', /giro de estoque|ruptura|reposicao|capital de giro|fluxo de caixa|caixa apertado|lote minimo|prazo (de )?(recebimento|pagamento)/],
+  ['fw-metodo-place-aida.md', /metodo place|\bp\.?l\.?a\.?c\.?e\b|\baida\b|\bradar\b|como (voces|vcs) trabalham|qual (e )?o metodo/],
   ['tecnico-outros-canais.md', /shopee|shopi|amazon|tik ?tok|magalu|magazine luiza/],
   ['tecnico-mercado-livre.md', /mercado ?livre|\bml\b|\bmeli\b/],
 ];
-function escolherResumo(textoLead, temReuniao) { // devolve o nome de 1 arquivo do digest, ou ''
-  const t = norm(textoLead); const r = REGRAS_RESUMO.find(([, re]) => re.test(t));
+function trilhaCombo(textoLead, convId) { // frameworks combinados: cada tema reúne 2 a 4 micro-aulas em ordem; o lead percorre uma por vez (avança quando ele manda uma fala nova)
+  let combos = []; try { combos = JSON.parse(lerArq(path.join(CONH, 'frameworks-combos.json')) || '[]'); } catch { return ''; }
+  const t = norm(textoLead); if (!t.trim()) return '';
+  const casa = combos.find(c => { try { return new RegExp(c.regex).test(t); } catch { return false; } }), h = crypto.createHash('md5').update(t).digest('hex').slice(0, 10);
+  if (!convId || typeof estado === 'undefined' || !estado) return casa?.trilha?.[0] || ''; // teste offline ou sem conversa: sempre o primeiro passo
+  estado.fw_trilha ||= {}; const st = estado.fw_trilha[convId];
+  const existe = a => !!lerArq(path.join(CONH, 'digest', a));
+  if (st && (!casa || casa.nome === st.nome)) { // trilha em andamento (mesmo tema ou fala sem tema novo): avança um passo quando a fala mudou
+    const c = combos.find(x => x.nome === st.nome); if (!c) { delete estado.fw_trilha[convId]; return ''; }
+    if (st.ens) { delete st.ens; st.h = h; if (!AUTOTESTE) salvar(); return st.i < c.trilha.length && existe(c.trilha[st.i]) ? c.trilha[st.i] : ''; } // primeira resposta à aula proativa: mesma aula, sem avançar
+    if (st.h !== h && Date.now() - st.t > 20 * 3600_000) { st.i = Math.min(st.i + 1, c.trilha.length); st.h = h; st.t = Date.now(); if (!AUTOTESTE) salvar(); } // um passo por dia no máximo: ensina pouco
+    return st.i < c.trilha.length && existe(c.trilha[st.i]) ? c.trilha[st.i] : '';
+  }
+  if (casa && (!st || casa.nome !== st.nome)) { estado.fw_trilha[convId] = { nome: casa.nome, i: 0, h, t: Date.now() }; if (!AUTOTESTE) salvar(); return existe(casa.trilha[0]) ? casa.trilha[0] : ''; }
+  return '';
+}
+function escolherResumo(textoLead, temReuniao, convId = null) { // devolve o nome de 1 arquivo do digest, ou ''
+  const comb = trilhaCombo(textoLead, convId); if (comb) return comb; // trilha combinada tem prioridade; depois as regras fixas e as automáticas
+  const t = norm(textoLead); let r = REGRAS_RESUMO.find(([, re]) => re.test(t));
+  if (!r) { try { const auto = JSON.parse(lerArq(path.join(CONH, 'frameworks-auto.json')) || '[]'); const x = auto.find(f => { try { return new RegExp(f.regex).test(t) && lerArq(path.join(CONH, 'digest', f.arquivo)); } catch { return false; } }); if (x) r = [x.arquivo]; } catch {} } // frameworks criados pela análise das dores (conhecimento/frameworks-auto.json); só quando nenhuma regra fixa casa
   return r ? r[0] : (temReuniao ? 'processo-closer.md' : ''); // processo-closer só com reunião já marcada e sem outro assunto na fala
 }
 const chaveFaixa = s => (norm(s).replace(/\.000/g, '').match(/\d+/g) || []).join('-'); // 'R$ 7 Mil a R$ 40 Mil' e '7 a 40 mil' viram '7-40'
@@ -632,9 +817,9 @@ function secaoPerfil(md, canal, faturamento) { // só a seção "## <canal> · <
   const sec = md.split(/^## /m).slice(1).find(x => { const [cn, f] = x.split('\n')[0].split('·'); return norm(cn).trim() === nomeCanal && chaveFaixa(f || '') === fx && /^ate/.test(norm(f || '').trim()) === /^ate/.test(norm(faturamento).trim()); });
   return sec ? '## ' + sec.split('\n').filter(l => !/\*\*Comprou:\*\*|Valor mediano|ticket mensal/i.test(l)).join('\n').trim() : ''; // valores ficam de fora: preço só sai para lead quente, pela regra da faixa
 }
-function blocoConhecimento(ctx, canal, textoLead, temReuniao = false) {
+function blocoConhecimento(ctx, canal, textoLead, temReuniao = false, convId = null) {
   const perfil = secaoPerfil(lerArq(path.join(CONH, 'crm', 'ganhos-por-perfil.md')), canal, ctx.campos?.['Faturamento mensal?'] || ctx.empresa?.estimated_revenue || '');
-  const arq = escolherResumo(textoLead, temReuniao), resumo = arq ? cortarResumo(lerArq(path.join(CONH, 'digest', arq))) : '';
+  const arq = escolherResumo(textoLead, temReuniao, convId), resumo = arq ? cortarResumo(lerArq(path.join(CONH, 'digest', arq))) : '';
   return (perfil ? `## Quem já comprou com este perfil (INTERNO: use para entender dor e objetivo, nunca cite número nem diga que é estatística)\n${perfil}\n\n` : '')
     + (resumo ? `## Referência para este assunto (${arq}; use só o que responde à fala dele)\n${resumo}\n\n` : '');
 }
@@ -645,6 +830,17 @@ function autotesteConhecimento() { // node radar.mjs --autoteste-conhecimento (o
     ['quanto tempo leva pra ver resultado', 'processo-cs.md'], ['desculpa a demora, acabei não respondendo', 'cadencia-e-retomada.md'], ['não consegui entrar na reunião ontem', 'cadencia-e-retomada.md'],
     ['sou pequeno ainda, será que serve pra mim?', 'qualificacao-icp.md'], ['bom dia', '']];
   for (const [f, esp] of frases) ok(escolherResumo(f, false) === esp, `1. "${f}" -> ${esp || 'nenhum resumo'}`);
+  for (const [f, esp] of [['meu ads gasta muito e nao converte', 'fw-ads-diagnostico.md'], ['nao sei precificar, minha margem some', 'fw-precificacao.md'], ['vale a pena entrar nesse nicho? quero pesquisa de mercado', 'fw-pesquisa-mercado.md'], ['minhas vendas estao paradas, quero escalar', 'fw-estrategia-crescimento.md'], ['meu capital de giro esta apertado', 'fw-ciclos-operacao.md'], ['qual o metodo place de voces?', 'fw-metodo-place-aida.md']]) ok(escolherResumo(f, false) === esp, `1c. "${f}" -> ${esp}`);
+  for (const f of ['ads','precificacao','pesquisa-mercado','estrategia-crescimento','ciclos-operacao','metodo-place-aida']) { const n2 = (lerArq(path.join(CONH, 'digest', (f==='ads'?'fw-ads-diagnostico':'fw-'+f)+'.md')) || '').length; ok(n2 > 500 && n2 <= 3800, `1d. fw-${f} existe e cabe no limite (${n2})`); }
+  for (const [f, esp] of [['to vendendo zero a zero', 'fw-precificacao.md'], ['nunca vendi online, sou iniciante', 'fwa-comecar-do-zero.md'], ['ja contratei tres assessorias e nao tive retorno', 'fw-posicionamento-autoridade.md'], ['ola, tudo bem?', '']]) ok(escolherResumo(f, false) === esp, `1e. frameworks criados da análise: "${f}" -> ${esp || 'nenhum'}`);
+  for (const [f, esp] of [['meu estoque acabou de novo', 'fwb-cobertura-reposicao.md'], ['qual produto campeao vale empurrar?', 'fwb-curva-abc-margem.md'], ['nao sei se funcionou a mudanca no titulo', 'fwb-medir-antes-depois.md']]) ok(escolherResumo(f, false) === esp, `1f. place sprints: "${f}" -> ${esp}`);
+  { estado.fw_trilha = {}; const e1 = () => estado.fw_trilha.T1;
+    ok(escolherResumo('minha margem some', false, 'T1') === 'fw-precificacao.md', '1g. trilha de margem começa pela precificação');
+    ok(escolherResumo('entendi, continua', false, 'T1') === 'fw-precificacao.md', '1h. mesma conversa no mesmo dia: não avança (ensina pouco)');
+    e1().t -= 21 * 3600_000; ok(escolherResumo('ok, e agora?', false, 'T1') === 'fwb-lucro-por-pedido.md', '1i. no dia seguinte, com fala nova: passo 2 (lucro por pedido)');
+    for (const [fala, esp, rot] of [['mais uma coisa', 'fwd-ciclo-de-caixa.md', '1j. passo 3 alterna para o ciclo de caixa'], ['ah sim', 'fwc-roas-equilibrio.md', '1k. passo 4: ROAS de equilíbrio'], ['e agora', 'fwd-reinvestimento.md', '1k1. passo 5: reinvestimento'], ['certo', 'fwb-curva-abc-margem.md', '1k2. passo 6: curva ABC x margem'], ['entendi', 'fw-posicionamento-autoridade.md', '1k3. passo 7: por que a Place2u (fecho)']]) { e1().t -= 21 * 3600_000; ok(escolherResumo(fala, false, 'T1') === esp, rot); }
+    e1().t -= 21 * 3600_000; ok(escolherResumo('obrigado', false, 'T1') === '', '1l. trilha terminou: volta ao normal');
+    ok(escolherResumo('meu ads nao da retorno', false, 'T2') === 'fw-ads-diagnostico.md' && escolherResumo('qual roas devo usar? ads', false, null) === 'fw-ads-diagnostico.md', '1m. trilha de Ads começa pelo diagnóstico do funil'); estado.fw_trilha = {}; }
   ok(escolherResumo('ok, combinado', true) === 'processo-closer.md' && escolherResumo('ok, combinado', false) === '', '2. processo-closer só entra com reunião já marcada');
   ok(escolherResumo('vendo na shopee', true) === 'tecnico-outros-canais.md', '2b. com reunião marcada, o assunto da fala ainda ganha (1 resumo só)');
   ok(cortarResumo('x'.repeat(20_000)).length === TETO_RESUMO, '3. teto de 10.000 caracteres por resumo');
@@ -963,22 +1159,41 @@ function elegivelForaHorario(ctx, r, msgs) { // troca: só lead que já se abriu
   return { ok: faltam.length === 0, faltam };
 }
 const ctxLocalR = r => r; // ponytail: o gate usa a própria decisão do modelo
-async function agendarNoCRM(conv, ctx, ag, resumo) {
+
+async function antigaDoCRM(conv) { // reunião futura pendente deste lead no CRM (marcada pelo radar ou por outra SDR): vira a "antiga" de uma remarcação
+  if (!conv.contact_id) return null;
+  try {
+    const [a] = await GET(`activities?select=id,date_time,responsible,google_event_id&contact_id=eq.${conv.contact_id}&type=eq.meeting&status=eq.pending&date_time=gte.${new Date().toISOString()}&order=date_time.asc&limit=1`); if (!a) return null;
+    const cl = await carregarClosers(), u = cl.todos.find(x => x.name === a.responsible);
+    return { quando: new Date(a.date_time).toISOString(), closer: a.responsible, closerEmail: u?.email || null, atividade: a.id, google: a.google_event_id || null, nome: '', enviados: {}, doCRM: true };
+  } catch { return null; }
+}
+async function agendarNoCRM(conv, ctx, ag, resumo, opts = {}) {
   let quando = new Date(`${ag.data}T${ag.hora}:00-03:00`);
   if (isNaN(quando)) throw new Error('data/hora inválida: ' + JSON.stringify(ag));
-  quando = ajustarGrade(quando); // grade de 20 min a partir das 09:00
-  const antiga = estado.reunioes[conv.id];
+  quando = ajustarGrade(quando); // grade de horas inteiras (09–19, sem 12h)
+  let antiga = estado.reunioes[conv.id]; if (!antiga?.atividade) antiga = (await antigaDoCRM(conv)) || antiga; // reunião marcada por outra SDR também é remarcada, nunca duplicada
   // escolhe o vendedor ANTES de mexer na reunião antiga: sem vaga lança CONFLITO e a antiga continua de pé. A própria antiga sai da conta, para o lead poder ir a um horário vizinho com o mesmo vendedor
   const oc = await agendaOcupada(true);
-  const [closer] = await closersDisponiveis(quando, { oc: antiga?.atividade ? semReuniao(oc, antiga.closer, antiga.quando) : oc });
+  let livresC; try { livresC = await closersDisponiveis(quando, { oc: antiga?.atividade ? semReuniao(oc, antiga.closer, antiga.quando) : oc }); }
+  catch (e) { if (e.conflito && !antiga && !opts.closerFixo && await abrirVagaPorPrioridade(conv, ctx, ag, resumo, quando).catch(() => false)) { const e2 = new Error('PRIORIDADE: abrindo vaga em ' + chaveSlot(quando)); e2.conflito = true; e2.prioridade = true; throw e2; } throw e; }
+  const candidatos = opts.closerFixo ? livresC.filter(c => c.name === opts.closerFixo) : livresC; // com OK de um closer, a reunião é dele e de mais ninguém
   const nome = ctx.nome || conv.nome_contato || conv.telefone;
-  const title = `Reunião Place2u & ${nome}`;
-  const notes = `Agendado por ${CFG.assinatura} (${conv.telefone}).\n\n${resumo || ''}\n\nCombinado com o lead: ${ag.texto}.`;
-  let googleEventId = null;
-  try {
-    const g = await FN('google-calendar-sync', { action: 'create', responsibleEmail: closer.email, activity: { title, type: 'meeting', dateTime: quando.toISOString(), notes, attendeeEmail: ctx.email || null } });
-    googleEventId = g?.eventId || g?.id || g?.event?.id || null;
-  } catch (e) { log({ ev: 'erro_google', erro: String(e) }); }
+  const motivoReag = opts.motivo || ag.motivo_remarcacao || (antiga ? 'o lead pediu para mudar o horário' : ''), reag = !!antiga;
+  const title = `Reunião Place2u & ${nome}${reag ? ' (RE-AGENDAMENTO)' : ''}`;
+  const notes = `${reag ? `🔁 RE-AGENDAMENTO. Motivo: ${motivoReag}. Horário anterior: ${quandoTxt(antiga.quando)} com ${antiga.closer}.\n\n` : ''}Agendado por ${CFG.assinatura} (${conv.telefone}).\n\n${resumo || ''}\n\nCombinado com o lead: ${ag.texto}.`;
+  // REGRA: só agenda para closer com a agenda conectada no CRM = o evento do Google precisa ser criado. Quem falhar é pulado (por 6 h) e o próximo da ordem tenta
+  estado.agenda_conectada ||= {}; let closer = null, googleEventId = null, linkDaCall = null;
+  for (const c of candidatos) {
+    const cx = estado.agenda_conectada[c.name]; if (cx && cx.ok === false && Date.now() - cx.t < 6 * 3600_000 && !AUTOTESTE) continue;
+    try {
+      const g = await FN('google-calendar-sync', { action: 'create', responsibleEmail: c.email, activity: { title, type: 'meeting', dateTime: quando.toISOString(), notes, attendeeEmail: ctx.email || null } });
+      const id = g?.eventId || g?.id || g?.event?.id || null; if (!id) throw new Error('a função não devolveu o id do evento');
+      linkDaCall = acharLink(g); if (!estado.google_forma_logada) { estado.google_forma_logada = true; log({ ev: 'google_resposta_forma', chaves: Object.keys(g || {}), tem_link: !!linkDaCall }); }
+      closer = c; googleEventId = id; estado.agenda_conectada[c.name] = { ok: true, t: Date.now() }; break;
+    } catch (e) { estado.agenda_conectada[c.name] = { ok: false, t: Date.now(), erro: String(e).slice(0, 120) }; log({ ev: 'agenda_nao_conectada', closer: c.name, erro: String(e).slice(0, 160) }); }
+  }
+  if (!closer) { const e = new Error(`CONFLITO: nenhum closer com agenda conectada livre em ${chaveSlot(quando)}`); e.conflito = true; throw e; }
   const deal = ctx.negocio_id || null;
   const r = await fetch(`${CFG.url}/rest/v1/activities`, { method: 'POST', headers: { ...(await hdr()), Prefer: 'return=representation' }, body: JSON.stringify({
     user_id: sessao.user_id, type: 'meeting', title, date_time: quando.toISOString(), responsible: closer.name, status: 'pending',
@@ -987,18 +1202,108 @@ async function agendarNoCRM(conv, ctx, ag, resumo) {
   if (!r.ok) throw new Error('insert activities → ' + r.status + ' ' + (await r.text()).slice(0, 200));
   const [atv] = await r.json();
   log({ ev: 'agendado_crm', conversa: conv.id, nome, closer: closer.name, quando: quando.toISOString(), atividade: atv?.id, google: !!googleEventId });
-  estado.reunioes[conv.id] = { quando: quando.toISOString(), closer: closer.name, closerEmail: closer.email, atividade: atv?.id, google: googleEventId, nome, nicho: ctx.campos?.['Nicho em que atua'] || ctx.empresa?.segment || '', canal: ctx.campos?.['Marketplace escolhido'] || '', telefone: conv.telefone, marcada_em: new Date().toISOString(), enviados: {} }; salvar();
+  estado.reunioes[conv.id] = { quando: quando.toISOString(), closer: closer.name, closerEmail: closer.email, atividade: atv?.id, google: googleEventId, nome, nicho: ctx.campos?.['Nicho em que atua'] || ctx.empresa?.segment || '', canal: ctx.campos?.['Marketplace escolhido'] || '', telefone: conv.telefone, marcada_em: new Date().toISOString(), enviados: {} }; estado.agenda_planilha_em = 0; if (linkDaCall && atv?.id) estado.links[atv.id] = linkDaCall; salvar(); // 0 = a planilha é atualizada na próxima rodada
   if (antiga?.atividade) { // reagendamento: a nova já existe, agora cancela a anterior no Google e no CRM
     try { if (antiga.google && antiga.closerEmail) await FN('google-calendar-sync', { action: 'delete', responsibleEmail: antiga.closerEmail, externalEventId: antiga.google }); } catch (e) { log({ ev: 'erro_google', erro: String(e).slice(0, 120) }); }
-    try { await PATCH(`activities?id=eq.${antiga.atividade}`, { status: 'done', result: 'Cancelada', notes: `CANCELADA (reagendada por ${CFG.assinatura} para ${ag.texto}).` }); } catch (e) { log({ ev: 'erro_cancelar_atividade', erro: String(e).slice(0, 120) }); }
+    try { await PATCH(`activities?id=eq.${antiga.atividade}`, { status: 'done', result: 'Cancelada', notes: `CANCELADA (RE-AGENDAMENTO por ${CFG.assinatura} para ${ag.texto}). Motivo: ${motivoReag}.` }); } catch (e) { log({ ev: 'erro_cancelar_atividade', erro: String(e).slice(0, 120) }); }
     log({ ev: 'reagendado', conversa: conv.id, de: antiga.quando, para: quando.toISOString() });
   }
   const ref = { atividade: atv?.id, quando: quando.toISOString(), nome, telefone: conv.telefone };
   if (antiga?.atividade && Date.parse(antiga.quando) > Date.now()) { // a antiga ainda ia acontecer: o vendedor dela precisa saber
-    if (antiga.closer === closer.name) await avisarVendedor(closer.name, 'remarcada', ref, { antes: antiga.quando });
-    else { await avisarVendedor(antiga.closer, 'perdeu', { ...ref, atividade: antiga.atividade, quando: antiga.quando }, { motivo: 'o lead remarcou e o novo horário ficou com ' + closer.name }); await avisarVendedor(closer.name, 'recebeu', ref); }
+    if (antiga.closer === closer.name) await avisarVendedor(closer.name, 'remarcada', ref, { antes: antiga.quando, motivo: motivoReag });
+    else { await avisarVendedor(antiga.closer, 'perdeu', { ...ref, atividade: antiga.atividade, quando: antiga.quando }, { motivo: `RE-AGENDAMENTO (${motivoReag}); o novo horário ficou com ${closer.name}` }); await avisarVendedor(closer.name, 'recebeu', ref, { reag: true, motivo: motivoReag, antes: antiga.quando }); }
   } else await avisarVendedor(closer.name, 'recebeu', ref);
-  return { closer, atividade: atv, quando };
+  return { closer, atividade: atv, quando, antigaQuando: antiga?.atividade ? antiga.quando : null };
+}
+
+// ---------- reunião fora do expediente: só lead acima de 7 mil e com o OK do closer no WhatsApp ----------
+// fora do expediente = fim de semana inteiro e segunda a sexta a partir das 19h. Quem pede o OK: Luis e Amanda (CLOSERS_FORA), em ordem; se um não responde (ou diz não), vai para o seguinte
+const AP_ALT_MIN = 10, AP_TIMEOUT_MIN = 25; // minutos até tentar o segundo número do closer / passar para o próximo closer
+const precisaAprovacao = quando => !poolDoHorario(new Date(quando)).comercial;
+function interpretarRespostaCloser(texto) { // 'sim' | 'nao' | null (não entendi: espera outra mensagem)
+  const t = norm(texto || '').trim();
+  if (!t) return null;
+  if (/\bnao\b|\bnegativo\b|impossivel|\bn\b/.test(t)) return 'nao';
+  if (/^(sim|s|ok|pode|posso|consigo|fechado|confirmo|confirmado|beleza|blz|combinado|claro|bora|tranquilo)\b/.test(t) || /👍|✅/.test(texto)) return 'sim';
+  return null;
+}
+const ehFoneCloser = tel => { const v = new Set([...Object.values(CFG.closerFones), ...Object.values(CFG.closerFonesAlt)].flatMap(variantesTel)); return v.has(String(tel || '').replace(/\D/g, '')); };
+async function gateAprovacao(conv, ctx, r, q) { // devolve { mensagem } (a resposta ao lead no lugar da do modelo) ou null se o horário não precisa de OK
+  if (!precisaAprovacao(q)) return null;
+  const primeiro = (ctx.nome || conv.nome_contato || '').split(' ')[0], p = primeiro ? primeiro + ', ' : '';
+  const alt = await proximosSlotsLivres(2).catch(() => []), altTxt = alt.map(a => a.texto).join(' ou ');
+  const fx = faixaDoLead(ctx);
+  if (fx !== 'assessoria' && fx !== 'consultoria40k') {
+    log({ ev: 'fora_horario_negado', conversa: conv.id, motivo: fx ? 'faturamento_ate_7mil' : 'faturamento_desconhecido' });
+    return { mensagem: fx
+      ? `${p}fora do expediente a agenda do especialista fica reservada para casos específicos. Em horário comercial eu confirmo agora: ${altTxt}. Qual fica melhor pra você?`
+      : `${p}pra eu pedir essa exceção de horário preciso entender em que faixa de faturamento mensal você está. Me conta? Se preferir, em horário comercial eu confirmo agora: ${altTxt}.` };
+  }
+  try { const livres = await closersDisponiveis(q); if (!livres.length) throw new Error('sem closer'); }
+  catch (e) { log({ ev: 'fora_horario_sem_closer', conversa: conv.id, quando: q.toISOString() }); return { mensagem: `${p}esse horário não está livre na agenda do especialista. Em horário comercial eu confirmo agora: ${altTxt}. Qual fica melhor pra você?` }; }
+  const ja = estado.aprovacoes[conv.id];
+  if (ja && ['fila', 'pendente'].includes(ja.status) && ja.quando === q.toISOString()) return { mensagem: `${p}ainda estou aguardando o OK do especialista para esse horário. Assim que ele responder eu te aviso.` };
+  estado.aprovacoes[conv.id] = { conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato, contact_id: conv.contact_id || null },
+    ctx: { nome: ctx.nome, email: ctx.email || null, negocio_id: ctx.negocio_id || null, organization_id: ctx.organization_id || null, campos: ctx.campos || {}, empresa: ctx.empresa ? { segment: ctx.empresa.segment, estimated_revenue: ctx.empresa.estimated_revenue } : null },
+    ag: r.agendamento, resumo: r.resumo || '', quando: q.toISOString(), faixa: fx, status: 'fila', tentados: [], criada_em: Date.now() };
+  salvar(); log({ ev: 'aprovacao_criada', conversa: conv.id, quando: q.toISOString(), faixa: fx });
+  return { mensagem: `${p}esse horário é fora do expediente, então preciso do OK do especialista para segurar pra você. Já pedi aqui e te confirmo em instantes.` };
+}
+async function respostaDoCloser(ap) { // lê o que o closer respondeu no WhatsApp depois do pedido (número principal ou alternativo)
+  const k = normNome(ap.closer), tels = [CFG.closerFones[k], CFG.closerFonesAlt[k]].filter(Boolean).flatMap(variantesTel);
+  if (!tels.length) return null;
+  const cs = await GET(`whatsapp_conversas?select=id&telefone=in.(${tels.join(',')})`); if (!cs.length) return null;
+  const ms = await GET(`whatsapp_mensagens?select=id,conteudo,enviada_em&direcao=eq.entrada&conversa_id=in.(${cs.map(c => c.id).join(',')})&enviada_em=gt.${new Date(ap.pedida_em).toISOString()}&order=enviada_em.asc&limit=10`);
+  for (const m of ms) { const v = interpretarRespostaCloser(m.conteudo); if (v) return v; }
+  return null;
+}
+async function encerrarAprovacao(cid, ap, motivo, textoLead) { // sem OK: avisa o lead e oferece horário comercial
+  const alt = await proximosSlotsLivres(2).catch(() => []), primeiro = (ap.ctx.nome || ap.conv.nome_contato || '').split(' ')[0], p = primeiro ? primeiro + ', ' : '';
+  const texto = textoLead || `${p}o especialista não conseguiu esse horário. Em horário comercial eu confirmo agora: ${alt.map(a => a.texto).join(' ou ')}. Qual fica melhor pra você?`;
+  try { await enviar(ap.conv, [texto]); }
+  catch (e) { if (e.ritmo) return; log({ ev: 'erro_aprovacao_aviso_lead', conversa: cid, erro: String(e).slice(0, 150) }); }
+  ap.status = 'negada'; ap.motivo = motivo; salvar(); log({ ev: 'aprovacao_negada', conversa: cid, motivo });
+  await alertar(`📅 Reunião fora do expediente de ${ap.conv.nome_contato || ap.conv.telefone} (${quandoTxt(ap.quando)}) NÃO foi marcada: ${motivo}. Avisei o lead e ofereci horário comercial.`).catch(() => {});
+}
+async function processarAprovacoes() {
+  if (MODO_MANUAL) return;
+  for (const [cid, ap] of Object.entries(estado.aprovacoes)) {
+    try {
+      if (!['fila', 'pendente'].includes(ap.status)) continue;
+      const q = new Date(ap.quando);
+      if (q.getTime() < Date.now() + 30 * 60_000) { await encerrarAprovacao(cid, ap, 'o horário pedido já passou ou está muito perto'); continue; }
+      if (ap.status === 'fila') { // próximo closer da ordem que esteja livre, ainda não tentado e sem outro pedido em aberto
+        const livres = (await closersDisponiveis(q).catch(() => [])).filter(c => !ap.tentados.includes(c.name));
+        if (!livres.length) { await encerrarAprovacao(cid, ap, 'nenhum closer deu o OK'); continue; }
+        const prox = livres.find(c => !Object.values(estado.aprovacoes).some(x => x.status === 'pendente' && x.closer === c.name));
+        if (!prox) continue; // fila: espera o pedido anterior desse closer terminar
+        const tel = CFG.closerFones[normNome(prox.name)]; if (!tel) { ap.tentados.push(prox.name); salvar(); continue; }
+        const faixa = ap.faixa === 'consultoria40k' ? 'acima de 40 mil' : 'de 7 a 40 mil';
+        ap.texto = `🗓️ Preciso do seu OK\n\n*${ap.ctx.nome || ap.conv.nome_contato || 'Lead'}* · ${fmtFone(ap.conv.telefone)}\nFaturamento ${faixa}${ap.ctx.campos?.['Nicho em que atua'] ? ' · ' + ap.ctx.campos['Nicho em que atua'] : ''}\nQuer marcar: ${quandoTxt(ap.quando)} (fora do expediente)\n\nVocê consegue fazer? Responde *SIM* ou *NÃO* por aqui.`;
+        const ok = await alertar(ap.texto, [tel]);
+        if (!ok) { ap.tentados.push(prox.name); salvar(); log({ ev: 'aprovacao_pedido_falhou', conversa: cid, closer: prox.name }); continue; }
+        Object.assign(ap, { status: 'pendente', closer: prox.name, pedida_em: Date.now(), alt_enviado: false }); ap.tentados.push(prox.name); salvar();
+        log({ ev: 'aprovacao_pedida', conversa: cid, closer: prox.name, quando: ap.quando }); continue;
+      }
+      const resp = await respostaDoCloser(ap);
+      if (resp === 'nao') { log({ ev: 'aprovacao_recusada', conversa: cid, closer: ap.closer }); ap.status = 'fila'; ap.closer = null; salvar(); continue; }
+      if (resp === 'sim') {
+        const closer = ap.closer; let a;
+        try { a = await agendarNoCRM(ap.conv, ap.ctx, ap.ag, ap.resumo, { closerFixo: closer }); }
+        catch (e) { log({ ev: 'erro_agendar_aprovado', conversa: cid, erro: String(e).slice(0, 200) }); if (e.conflito) { ap.status = 'fila'; ap.closer = null; salvar(); } continue; }
+        estado.agendados[cid] = ap.ag.data + ' ' + ap.ag.hora; ap.status = 'aprovada'; salvar();
+        const primeiro = (ap.ctx.nome || ap.conv.nome_contato || '').split(' ')[0];
+        const confirmacao = await confirmarReuniao(ap.conv, a.atividade?.id, `Confirmado${primeiro ? ', ' + primeiro : ''}: ${quandoTxt(a.quando)}, com ${a.closer.name.split(' ')[0]}, nosso especialista. Você recebe o convite com o link da reunião; se surgir qualquer imprevisto, me avisa por aqui que a gente reorganiza.`, ap.ctx.negocio_id);
+        if (confirmacao === 'enviada') await marcarConfirmada(ap.ctx.negocio_id);
+        log({ ev: 'aprovacao_ok', conversa: cid, closer, quando: ap.quando, confirmacao });
+        await alertar(`✅ ${closer} deu o OK: reunião fora do expediente com ${ap.conv.nome_contato || ap.conv.telefone} marcada para ${quandoTxt(a.quando)}. Confirmação ao lead: ${confirmacao}.`).catch(() => {});
+        continue;
+      }
+      const min = (Date.now() - ap.pedida_em) / 60_000, alt = CFG.closerFonesAlt[normNome(ap.closer)];
+      if (alt && !ap.alt_enviado && min >= AP_ALT_MIN) { ap.alt_enviado = true; salvar(); await alertar(`(sem resposta no outro número) ${ap.texto}`, [alt]); log({ ev: 'aprovacao_numero_alternativo', conversa: cid, closer: ap.closer }); }
+      if (min >= AP_TIMEOUT_MIN) { log({ ev: 'aprovacao_sem_resposta', conversa: cid, closer: ap.closer }); ap.status = 'fila'; ap.closer = null; salvar(); }
+    } catch (e) { log({ ev: 'erro_aprovacao', conversa: cid, erro: String(e).slice(0, 200) }); }
+  }
 }
 
 // ---------- aviso ao vendedor: uma mensagem por evento (recebeu, perdeu, remarcada), mesmo com a pausa de risco (é mensagem interna) ----------
@@ -1009,21 +1314,22 @@ const gravarAvisos = l => { if (AUTOTESTE || SIMULAR) return; for (const [k, t] 
 const quandoTxt = q => new Date(q).toLocaleString('pt-BR', { timeZone: TZ, weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 const avisoFalhas = {}; // chave do aviso -> tentativas que falharam
 const avisosPendentes = []; // avisos que falharam, para tentar de novo (em memória)
-async function avisarVendedor(nome, tipo, r, { mudo = false, motivo = '', antes = null } = {}) { // r: {atividade, quando, nome, telefone} · mudo: só registra a chave (primeira sincronização). Nunca lança
+async function avisarVendedor(nome, tipo, r, { mudo = false, motivo = '', antes = null, reag = false } = {}) { // r: {atividade, quando, nome, telefone} · mudo: só registra a chave (primeira sincronização). Nunca lança
   try {
     if (!nome || !r?.atividade) return false;
     const tel = CFG.closerFones[normNome(nome)]; if (!tel) { log({ ev: 'aviso_vendedor_sem_telefone', vendedor: nome, tipo }); return false; }
     const livro = lerAvisos(); if (!marcarAviso(livro, chaveAviso(r.atividade, tipo, nome, r.quando))) return false; // já avisado: nunca duplica
     gravarAvisos(livro); // a chave é gravada ANTES do envio
     if (mudo) return false;
-    const lead = `*${r.nome || 'Lead'}*${r.telefone ? ' · ' + fmtFone(r.telefone) : ''}`;
+    const lead = `*${r.nome || 'Lead'}*${r.telefone ? ' · ' + fmtFone(r.telefone) : ''}`, perguntar = tipo === 'recebeu' && CFG.aceiteCloser && !AUTOTESTE && !closerOcupadoEmPergunta(nome);
     const texto = {
-      recebeu: `🗓️ Nova reunião para você\n\n${lead}\nQuando: ${quandoTxt(r.quando)}\n\nJá está na sua agenda do CRM: ${CFG.url}/inbox`,
+      recebeu: `${reag ? '🔁 RE-AGENDAMENTO para você' : '🗓️ Nova reunião para você'}\n\n${lead}\nQuando: ${quandoTxt(r.quando)}${reag ? `${antes ? '\nAntes era: ' + quandoTxt(antes) : ''}${motivo ? '\nMotivo: ' + motivo : ''}` : ''}\n\nJá está na sua agenda do CRM: ${CFG.url}/inbox${perguntar ? '\n\nVocê consegue fazer? Responde *SIM* ou *NÃO*.' : ''}`,
       perdeu: `Reunião saiu da sua agenda\n\n${lead}\nEra: ${quandoTxt(r.quando)}${motivo ? '\nMotivo: ' + motivo : ''}\n\nVocê não precisa fazer nada.`,
-      remarcada: `Reunião remarcada\n\n${lead}\nNovo horário: ${quandoTxt(r.quando)}${antes ? '\nAntes era: ' + quandoTxt(antes) : ''}\n\n${CFG.url}/inbox`,
+      remarcada: `🔁 RE-AGENDAMENTO\n\n${lead}\nNovo horário: ${quandoTxt(r.quando)}${antes ? '\nAntes era: ' + quandoTxt(antes) : ''}${motivo ? '\nMotivo: ' + motivo : ''}\n\n${CFG.url}/inbox`,
     }[tipo];
     if (SIMULAR) { console.log(`(simulado) aviso a ${nome}:\n${texto}\n`); return false; }
     const ok = await alertar(texto, [tel]);
+    if (ok && perguntar) { estado.aceite[r.atividade] = { closer: nome, status: 'pendente', pedida_em: Date.now(), tentados: [nome], quando: r.quando, criada: Date.now() }; salvar(); }
     if (!ok) { const k = chaveAviso(r.atividade, tipo, nome, r.quando); avisoFalhas[k] = (avisoFalhas[k] || 0) + 1; if (avisoFalhas[k] < 3) { const l2 = lerAvisos(); delete l2[k]; gravarAvisos(l2); } } // ponytail: contador em memória, zera no reinício
     log({ ev: ok ? 'aviso_vendedor' : 'aviso_vendedor_falhou', vendedor: nome, tipo, atividade: r.atividade, quando: r.quando });
     if (!ok && (avisoFalhas[chaveAviso(r.atividade, tipo, nome, r.quando)] || 0) < 3) avisosPendentes.push({ nome, tipo, r, op: { motivo, antes } });
@@ -1036,17 +1342,18 @@ async function refDaAtividade(atv) { // dados do lead para o aviso, a partir da 
   if (!telefone && atv.contact_id) { try { telefone = ((await GET(`contacts?select=phone&id=eq.${atv.contact_id}`))[0]?.phone || '').replace(/\D/g, ''); } catch {} }
   return { atividade: atv.id, quando: atv.date_time, nome: r?.nome || (atv.title || '').replace(/^Reunião Place2u & /, ''), telefone };
 }
-async function reatribuirAtividade(atv, para, { forcar = false } = {}) { // troca o vendedor de uma reunião; recusa se o novo tem reunião dentro do bloqueio ou está indisponível
+async function reatribuirAtividade(atv, para, { forcar = false, motivo = '' } = {}) { // troca o vendedor de uma reunião; recusa se o novo tem reunião dentro do bloqueio ou está indisponível
   const cl = await carregarClosers(), oc = await agendaOcupada(true), de = cl.todos.find(x => x.name === atv.responsible);
   if (para.name === atv.responsible) throw new Error(`a reunião já é de ${para.name}`);
   if (!forcar && ocupado(para.name, atv.date_time, oc, regraAgenda())) { const e = new Error(`CONFLITO: ${para.name} está ocupado ou indisponível em ${chaveSlot(new Date(atv.date_time))} (bloqueio de ${CFG.bloqueioMin} min). Para trocar assim mesmo, use --forcar.`); e.conflito = true; throw e; }
   let gid = null;
   try { if (atv.google_event_id && de?.email) await FN('google-calendar-sync', { action: 'delete', responsibleEmail: de.email, externalEventId: atv.google_event_id }); } catch (e) { log({ ev: 'erro_google', erro: String(e) }); }
-  try { const g = await FN('google-calendar-sync', { action: 'create', responsibleEmail: para.email, activity: { title: atv.title, type: atv.type, dateTime: atv.date_time, notes: atv.notes, attendeeEmail: null } }); gid = g?.eventId || g?.id || null; } catch (e) { log({ ev: 'erro_google', erro: String(e) }); }
-  await PATCH(`activities?id=eq.${atv.id}`, { responsible: para.name, google_event_id: gid, google_synced: !!gid });
+  try { const g = await FN('google-calendar-sync', { action: 'create', responsibleEmail: para.email, activity: { title: motivo ? `${atv.title} (RE-AGENDAMENTO)` : atv.title, type: atv.type, dateTime: atv.date_time, notes: motivo ? `🔁 RE-AGENDAMENTO (troca de closer). Motivo: ${motivo}. De ${atv.responsible} para ${para.name}.\n\n${atv.notes || ''}` : atv.notes, attendeeEmail: null } }); gid = g?.eventId || g?.id || null; } catch (e) { log({ ev: 'erro_google', erro: String(e) }); }
+  await PATCH(`activities?id=eq.${atv.id}`, { responsible: para.name, google_event_id: gid, google_synced: !!gid, ...(motivo ? { notes: `🔁 RE-AGENDAMENTO (troca de closer). Motivo: ${motivo}. De ${atv.responsible} para ${para.name}.\n\n${atv.notes || ''}`, title: `${String(atv.title || '').replace(/ \(RE-AGENDAMENTO\)$/, '')} (RE-AGENDAMENTO)` } : {}) });
+  estado.agenda_planilha_em = 0; // troca de closer: a planilha é atualizada na próxima rodada
   log({ ev: 'reatribuida', atividade: atv.id, de: atv.responsible, para: para.name, quando: atv.date_time });
   const ref = await refDaAtividade(atv);
-  await avisarVendedor(atv.responsible, 'perdeu', ref, { motivo: 'passou para ' + para.name }); await avisarVendedor(para.name, 'recebeu', ref);
+  await avisarVendedor(atv.responsible, 'perdeu', ref, { motivo: (motivo ? motivo + '; ' : '') + 'passou para ' + para.name }); await avisarVendedor(para.name, 'recebeu', ref, motivo ? { reag: true, motivo } : {});
   return `✓ ${atv.title} → ${para.name}${gid ? ' (Google ok)' : ' (sem Google)'}`; // o estado do serviço se acerta sozinho na rodada seguinte (reconciliarReunioes)
 }
 async function reconciliarReunioes() { // o CRM é a fonte da verdade: reunião cancelada, trocada de vendedor ou de horário lá, vale o que está lá
@@ -1122,12 +1429,15 @@ function alertaAgendamento(conv, ctx, r, closerInfo) {
 
 // ---------- uma conversa ----------
 async function tratar(conv, msgsPre) {
+  if (ehFoneCloser(conv.telefone)) return; // conversa com o próprio closer (resposta ao pedido de OK): o radar não responde como SDR
   const idade = (Date.now() - new Date(conv.aguardando_resposta_desde)) / 1000;
   if (!TESTE && idade < CFG.esperaMinS) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', '!TESTE && idade < CFG.esperaMinS'.slice(0,80)); return; } // lead ainda pode estar digitando
   const msgs = msgsPre || (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=60`)).reverse();
   if (SIMULAR && MSG_FAKE && conv.id === SO_UMA) msgs.push({ id: 'fake-' + Date.now(), direcao: 'entrada', tipo: 'texto', conteudo: MSG_FAKE, enviada_em: new Date(Date.now() - 600_000).toISOString() }); // harness: mensagem fingida do lead
   const ult = msgs[msgs.length - 1];
   if (!ult || ult.direcao !== 'entrada') { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', "!ult || ult.direcao !== 'entrada'".slice(0,80)); return; }
+  if (estado.pausas?.[conv.id] && !MODO_MANUAL) { delete estado.pausas[conv.id]; salvar(); } // ele voltou a falar: a pausa acabou
+  if (conv.contact_id && estado.email_ac?.[conv.contact_id] && !MODO_MANUAL) emailRespondeu(conv.contact_id).catch(() => {}); // respondeu no WhatsApp: sai da régua de e-mail
   if (ult.tipo === 'texto' && (ult.conteudo || '').length < 120 && PARAR.test(ult.conteudo || '') && registrarOptOut(conv.telefone, ult.conteudo)) { await alertar(`Parei de falar com ${conv.nome_contato || conv.telefone}: pediu para sair ("${String(ult.conteudo).slice(0, 80)}"). Se foi engano, dá para reativar tirando o telefone de optout no estado.json.`); anotar(conv, `Pediu para sair ("${String(ult.conteudo).slice(0, 80)}"): envios proativos parados.`, { chave: 'optout' }); } // pediu para parar: nenhum envio proativo daqui em diante
   if (optOutado(conv.telefone)) { estado.respondidas[conv.id] = ult.id; salvar(); log({ ev: 'optout_sem_resposta', conversa: conv.id }); return; }
   conv.viaOutro = !!(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open'); // número da conversa caiu: responde pelo ativo
@@ -1139,28 +1449,30 @@ async function tratar(conv, msgsPre) {
   const humanoRecente = msgs.some(m => m.direcao === 'saida' && !ehMinha(m) && Date.now() - new Date(m.enviada_em) < CFG.humanoMin * 60_000);
   if (humanoRecente && !TESTE) { log({ ev: 'pulo_humano_ativo', conversa: conv.id, nome: conv.nome_contato }); return; }
   if (ROBO.test(ult.conteudo || '')) { estado.respondidas[conv.id] = ult.id; salvar(); log({ ev: 'pulo_robo', conversa: conv.id, nome: conv.nome_contato }); return; }
+  await avisarRespostaFunil(conv, ult); // respondeu a uma retomada do funil (resposta automática já ficou de fora): avisa o responsável, uma vez
   const h = agoraSP().getHours();
-  if (!TESTE && !janelaEm(agoraSP())) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', '!TESTE && (h < CFG.hIni || h >= CFG.hFim)'.slice(0,80)); return; } // fora da janela: só observa, trata depois
+  if (!TESTE && !janelaResposta()) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', '!TESTE && (h < CFG.hIni || h >= CFG.hFim)'.slice(0,80)); return; } // fora da janela: só observa, trata depois
   const lim = podeEnviar(conv.id, 'resposta'); if (lim) { log({ ev: 'pulo_' + lim, conversa: conv.id }); return; }
 
   if (!TESTE) await transcrever(msgs);
   if (!TESTE && !conv.contact_id) await garantirContato(conv, null, false).catch(e => log({ ev: 'erro_contato', conversa: conv.id, erro: String(e).slice(0, 150) })); // conversa sem vínculo: se o contato já existe (pelo telefone), entra no contexto; criar fica para a hora do envio
   const ctx = TESTE ? { nome: conv.nome_contato, telefone: conv.telefone } : await contextoLead(conv);
-  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const prompt = montarPrompt(conv, ctxPrompt, msgs);
+  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '');
   const daFila = leadDaFila(conv.telefone);
   if (daFila && !SIMULAR) await planilha({ tipo: 'resposta', telefone: conv.telefone, id_crm: daFila['ID CRM'], nome: daFila.Nome, empresa: daFila.Empresa, mensagem: (ult.conteudo || estado.transcricoes[ult.id] || '[' + ult.tipo + ']').slice(0, 500), quem: 'lead', status: 'recebido' });
   const textoConv = msgs.map(m => m.conteudo || '').join(' ') + ' ' + (ctx.campos?.['Link da loja'] || '');
   const temLoja = /(mercadolivre|mercadolibre|shopee|amazon|magazineluiza|lista\.mercadolivre|shp\.ee|produto\.mercadolivre)\.[a-z./]+/i.test(textoConv) || /https?:\/\/\S+/i.test(textoConv);
   let r;
   try { r = gerar(prompt + (temLoja ? ' VISTORIA PROATIVA: há link de loja/anúncio no contexto. Abra a página (WebFetch) e, se conseguir ler, cite UMA observação concreta e verdadeira do que viu (título, preço, foto, reputação, frete, avaliações) ligada ao problema dele. Se não abrir, não invente: diga que olha com ele na reunião.' : ''), { web: temLoja }); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e) }); return; }
+  if (fd) { r.agendamento = null; r.venda = null; } // retomada do funil: o código não cria reunião nem link, mesmo que o modelo peça
   { const PRECO_OFERTA = /171[,.]4|685[,.]7|\b1\.?200\b|\b4\.?800\b|\b7\s?x\b|\b10\s?x\b|\b3\.?000\b|\b3\.?300\b|\b4\.?200\b|\b4\.?500\b|\b4\.?620\b|\b6\.?300\b|\bparcel|investimento de|valor da (consultoria|condi)/i; const PRECO_AUDIO = /reais|\bmil\b|\d+\s?x\b/i; // preço só pra lead quente
-    const PRECO_PROIBIDO = (modoConsultoria(ctx) || faixaDoLead(ctx)) && r.classificacao !== 'quente' && ((r.mensagens || []).some(m => PRECO_OFERTA.test(m)) || PRECO_OFERTA.test(r.audio_texto || '') || PRECO_AUDIO.test(r.audio_texto || ''));
+    const PRECO_PROIBIDO = (modoConsultoria(ctx) || faixaDoLead(ctx)) && r.classificacao !== 'quente' && !/mentoria em grupo/i.test((r.mensagens || []).join(' ') + ' ' + (r.audio_texto || '')) && ((r.mensagens || []).some(m => PRECO_OFERTA.test(m)) || PRECO_OFERTA.test(r.audio_texto || '') || PRECO_AUDIO.test(r.audio_texto || ''));
     if (PRECO_PROIBIDO) { log({ ev: 'preco_so_quente', conversa: conv.id, classificacao: r.classificacao }); try { r = gerar(prompt + ' REGRA ABSOLUTA: este lead NÃO é quente agora. Não diga valor, parcela, total nem condição com número. Fale da consultoria pelo formato (acompanhamento direto, no mínimo 2 reuniões por mês) e continue ensinando ou perguntando o que trava. Só fale de valor quando ele estiver quente.'); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e).slice(0, 200) }); return; } if ((r.mensagens || []).some(m => PRECO_OFERTA.test(m))) r.mensagens = r.mensagens.map(m => PRECO_OFERTA.test(m) ? 'Me conta mais do teu cenário primeiro, que daí eu já te digo o caminho que faz mais sentido.' : m); if (PRECO_OFERTA.test(r.audio_texto || '') || PRECO_AUDIO.test(r.audio_texto || '')) r.audio_texto = null; }
     const PROIBIDO = /n[aã]o (consigo|consegui|estou conseguindo|tenho como|tenho) (acess|abrir|ver|carreg|entrar)|n[aã]o (abre|carrega|carregou) (pra|para) mim|n[aã]o me deixa (ver|abrir|entrar)|por fora da (loja|p[aá]gina|plataforma)|ver tudo da p[aá]gina|sem acesso|n[aã]o tenho acesso|como (ia|intelig[eê]ncia artificial|assistente virtual)|sou (uma? )?(ia|rob[oô]|assistente virtual)/i; // nunca soa como robô: não admite que não abriu um link nem que é IA (a honestidade vale só se perguntarem direto, e isso é "humano")
     if ((r.mensagens || []).some(m => PROIBIDO.test(m)) && r.acao === 'responder') { log({ ev: 'regenerar_frase_proibida', conversa: conv.id, trecho: (r.mensagens.join(' ').match(PROIBIDO) || [''])[0] });
       try { r = gerar(prompt + ' REGRA ABSOLUTA: a resposta anterior dizia que não conseguiu acessar/abrir algo ou se referia a si como IA. Reescreva SEM nenhuma menção a acesso, link que não abre, limitação sua ou ser IA. Se não leu a página, fale do que já sabe da conversa e peça o que falta (produto que mais vende, um print, o nome da loja) como quem vai olhar com calma.'); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e).slice(0, 200) }); return; }
       if ((r.mensagens || []).some(m => PROIBIDO.test(m))) r.mensagens = r.mensagens.map(m => m.replace(PROIBIDO, 'vou olhar com calma')); } }
-  log({ ev: 'decisao', conversa: conv.id, nome: conv.nome_contato, acao: r.acao, classificacao: r.classificacao, motivo: r.motivo, agendamento: r.agendamento, venda: r.venda || undefined, resumo: r.resumo, objecao: r.objecao, case: r.case_usado, custo: r.custo, ms: r.ms, mensagens: r.mensagens, simulado: SIMULAR });
+  log({ ev: 'decisao', faixa: faixaDoLead(ctx) || 'desconhecida', variante: estado.variantes_tel?.[conv.telefone], conversa: conv.id, nome: conv.nome_contato, acao: r.acao, classificacao: r.classificacao, motivo: r.motivo, agendamento: r.agendamento, venda: r.venda || undefined, resumo: r.resumo, objecao: r.objecao, case: r.case_usado, custo: r.custo, ms: r.ms, mensagens: r.mensagens, simulado: SIMULAR });
   if (SIMULAR) { console.log(`\n=== ${conv.nome_contato} (${conv.telefone}) → ${r.acao} [${r.classificacao}] ${r.motivo}\n` + r.mensagens.map(m => '  » ' + m).join('\n') + '\n'); depoisDosEnvios.push(() => registrarConversa(conv, ctx, r)); return r; } // simulação: o log mostra o que iria para a linha do tempo do CRM
   if (r.acao === 'aguardar') { estado.respondidas[conv.id] = ult.id; salvar(); try { await atualizarCRM(conv, ctx, r); } catch (e) { log({ ev: 'erro_crm', conversa: conv.id, erro: String(e).slice(0, 200) }); } depoisDosEnvios.push(() => registrarConversa(conv, ctx, r)); return r; }
   let linkTxt = '', vendaAgora = false;
@@ -1169,6 +1481,19 @@ async function tratar(conv, msgsPre) {
   if (r.venda?.oferta && vendaPermitida(ctx, r) && !estado.vendas?.[conv.id] && MODO_MANUAL) { log({ ev: 'venda_so_pelo_servico', conversa: conv.id }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) fechou consultoria direta, mas o radar foi rodado à mão (--uma). Deixe o serviço responder ou gere o link no CRM: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); anotar(conv, 'Lead quis fechar numa rodada manual do radar: link de pagamento não gerado. Gerar pelo serviço ou no CRM.', { chave: 'venda_manual|' + diaSP() }); return r; }
   if (r.venda?.oferta && vendaPermitida(ctx, r) && !estado.vendas?.[conv.id]) { try { linkTxt = await venderConsultoria(conv, ctx, r); vendaAgora = !!estado.vendas?.[conv.id]; } catch (e) { log({ ev: 'erro_venda', conversa: conv.id, erro: String(e).slice(0, 300) }); await alertar(`⚠️ Venda direta de ${conv.nome_contato} (${conv.telefone}) falhou ao gerar o link: ${String(e).slice(0, 120)}. Deal: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); anotar(conv, `Falha ao gerar o link de pagamento (${String(e).slice(0, 120)}). Gerar manualmente.`, { chave: 'venda_falha|' + diaSP() }); } }
   { const v = estado.vendas?.[conv.id]; if (!linkTxt && v && !v.enviado && v.status === 'pending' && CFG.mpProducao && !MODO_MANUAL && Date.now() - v.t < 8 * 86400e3) linkTxt = textoLink(v); } // link gerado numa rodada em que o envio falhou: vai na resposta seguinte
+  if (r.agendamento?.data && estado.agendados[conv.id] !== r.agendamento.data + ' ' + r.agendamento.hora) { // reunião fora do expediente: só com faturamento acima de 7 mil e OK do closer; a resposta ao lead é a do gate
+    const q = ajustarGrade(new Date(`${r.agendamento.data}T${r.agendamento.hora}:00-03:00`));
+    if (!isNaN(q) && precisaAprovacao(q)) { const g = await gateAprovacao(conv, ctx, r, q); if (g) { r.mensagens = [g.mensagem]; r.agendamento = null; r.acao = 'responder'; } }
+  }
+  if (r.mentoria_grupo && !MODO_MANUAL) { const k = 'mentoria|' + conv.id + '|' + r.mentoria_grupo; if (!estado.avisos_mentoria?.[k]) { (estado.avisos_mentoria ||= {})[k] = Date.now(); salvar(); log({ ev: 'mentoria_grupo', conversa: conv.id, nome: conv.nome_contato, situacao: r.mentoria_grupo }); anotar(conv, `🎓 Mentoria em Grupo (R$ 997): ${r.mentoria_grupo === 'quer' ? 'o lead QUER entrar' : 'ofertada ao lead'}.`, { chave: k }); if (r.mentoria_grupo === 'quer') alertar(`🎓 *${conv.nome_contato || conv.telefone}* quer a Mentoria em Grupo (R$ 997): mande o link de pagamento. Conversa: ${CFG.url}/inbox`, [CFG.alerta]).catch(() => {}); } }
+  { const txtC = (ult.conteudo || '').trim(), ultSaida = [...msgs].reverse().find(m => m.direcao === 'saida')?.conteudo || '';
+    const ultSaidaMsg = [...msgs].reverse().find(m => m.direcao === 'saida'), saiuAudio = ultSaidaMsg?.tipo === 'audio' && Date.now() - new Date(ultSaidaMsg.enviada_em) < 36 * 3600_000;
+    const confirmou = ctx.reuniao_ja_marcada && !r.agendamento?.data && (r.reuniao_confirmada === true || (txtC.length < 60 && CONFIRMOU_RE.test(txtC) && (saiuAudio || /confirm|segue de p[eé]|lembr|reuni[aã]o/i.test(ultSaida))));
+    if (confirmou && !MODO_MANUAL && await registrarConfirmacaoDoLead(conv, ctx)) { r.acao = 'responder'; if (!r.mensagens?.length || r.mensagens.join(' ').length > 220 || /\?/.test(r.mensagens.join(' '))) { const rm = ctx.reuniao_ja_marcada, pn = primeiroNomeDe(ctx.nome || conv.nome_contato); r.mensagens = [`${pn ? pn + ', ' : ''}show, tá confirmado: ${rm.quando}, com ${primeiroNomeDe(rm.com)}. Uns 25 minutos antes eu te mando o link da call por aqui.`]; } r.mensagens = r.mensagens.slice(0, 1); r.audio_texto = null; r.card_numero = null; r.imagem_ia = null; } }
+  { const txtLead = (ult.conteudo || estado.transcricoes?.[ult.id] || '').trim(); // lead ocupado: uma frase curta, pausa e volta no prazo
+    const pz = r.pausa?.horas ? r.pausa : (txtLead.length < 220 && OCUPADO.test(txtLead) && !r.agendamento?.data ? { horas: 24, motivo: 'lead disse que está ocupado' } : null);
+    if (pz && !MODO_MANUAL) { estado.pausas[conv.id] = { desde: Date.now(), ate: ateDaPausa(pz.horas), motivo: String(pz.motivo || '').slice(0, 120) }; salvar(); log({ ev: 'pausa_lead', conversa: conv.id, nome: conv.nome_contato, volta_em: new Date(estado.pausas[conv.id].ate).toISOString(), motivo: pz.motivo });
+      r.acao = 'responder'; r.mensagens = (r.mensagens?.length ? r.mensagens : ['Sem problema, fica tranquilo. Te chamo mais tarde pra conversarmos com calma.']).slice(0, 1); r.agendamento = null; } }
   if (r.mensagens?.length) {
     const txts = r.mensagens.map(s => s.trim()).filter(Boolean);
     if (linkTxt) txts[0] = (txts[0] || '') + linkTxt;
@@ -1177,6 +1502,7 @@ async function tratar(conv, msgsPre) {
     if (linkTxt && estado.vendas?.[conv.id]) { estado.vendas[conv.id].enviado = true; salvar(); log({ ev: 'venda_link_enviado', conversa: conv.id }); }
     if (estado.vendas?.[conv.id]?.avisar) { estado.vendas[conv.id].avisar = false; salvar(); } // a resposta já conduziu o início; não repete o pedido
     if (r.case_usado && r.card_numero && !estado.cards[conv.id]) { estado.fila_midia.push({ tipo: 'card', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, r: { case_usado: r.case_usado, card_numero: r.card_numero }, t: Date.now() }); salvar(); }
+    if (r.imagem_ia?.pedido && CFG.imagemIA) { estado.fila_midia.push({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: r.imagem_ia, t: Date.now() }); salvar(); }
     if (r.audio_texto) estado.fila_midia.push({ tipo: 'audio', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, texto: r.audio_texto, t: Date.now() });
   }
   estado.respondidas[conv.id] = ult.id; salvar();
@@ -1206,9 +1532,11 @@ async function tratar(conv, msgsPre) {
       const quando = new Date(a.quando).toLocaleString('pt-BR', { timeZone: TZ, weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
       const confirmacao = await confirmarReuniao(conv, a.atividade?.id, `Confirmado${primeiro ? ', ' + primeiro : ''}: ${quando}, com ${a.closer.name.split(' ')[0]}, nosso especialista. Você recebe o convite com o link da reunião; se surgir qualquer imprevisto, me avisa por aqui que a gente reorganiza.`, ctx.negocio_id);
       info += ' · confirmação ao lead: ' + confirmacao; if (confirmacao === 'enviada') await marcarConfirmada(ctx.negocio_id);
+      enfileirarCardAgenda(conv, { nome: ctx.nome || conv.nome_contato, quando: a.quando, closer: a.closer.name, canal: ctx.campos?.['Marketplace escolhido'] || '', antiga: a.antigaQuando }); // depois do texto de confirmação
       anotar(conv, `🗓️ Reunião marcada: ${quando}, com ${a.closer.name}. A atividade está na agenda do closer.`, { chave: 'reuniao|' + estado.agendados[conv.id] });
     }
-    catch (e) { if (e.conflito) { if (agendadoAntes) estado.agendados[conv.id] = agendadoAntes; else delete estado.agendados[conv.id]; salvar(); } // sem vaga: a reunião antiga continua valendo
+    catch (e) { if (e.prioridade) { try { const pn = primeiroNomeDe(ctx.nome || conv.nome_contato); await enviar(conv, [`${pn ? pn + ', ' : ''}esse horário está sendo liberado com o especialista, já te confirmo em instantes.`], 'resposta'); } catch {} }
+      if (e.conflito) { if (agendadoAntes) estado.agendados[conv.id] = agendadoAntes; else delete estado.agendados[conv.id]; salvar(); } // sem vaga: a reunião antiga continua valendo
       log({ ev: 'erro_agendar_crm', conversa: conv.id, erro: String(e) }); info = '⚠️ não consegui criar a atividade no CRM: ' + String(e).slice(0, 120); anotar(conv, `⚠️ Lead combinou reunião (${r.agendamento.texto}), mas a atividade não foi criada no CRM: ${String(e).slice(0, 120)}. Criar manualmente.`, { chave: 'reuniao_falha|' + estado.agendados[conv.id] }); }
     fs.appendFileSync(path.join(HERE, 'agendamentos.md'), `- ${new Date().toISOString().slice(0, 16)} · ${conv.nome_contato} (${conv.telefone}) · ${r.agendamento.texto} (${r.agendamento.data} ${r.agendamento.hora})${info} · ${r.classificacao}\n`);
     await alertar(alertaAgendamento(conv, ctx, r, info));
@@ -1227,7 +1555,7 @@ async function aprender() {
       if ((d.ev === 'decisao' || d.ev === 'followup' || d.ev === 'abordagem') && d.acao === 'responder' && !d.simulado && new Date(d.t) > desde) dec.push(d); }
   }
   const porConv = {}; for (const d of dec) (porConv[d.conversa] ||= []).push(d);
-  const stat = { cases: {}, classif: {}, horas: {}, objecoes: {} }, bump = (o, k, campo) => { if (!k) return; o[k] ||= { usos: 0, respostas: 0, reunioes: 0 }; o[k][campo]++; };
+  const stat = { cases: {}, classif: {}, horas: {}, objecoes: {}, faixas: {}, variantes: {} }, bump = (o, k, campo) => { if (!k) return; o[k] ||= { usos: 0, respostas: 0, reunioes: 0 }; o[k][campo]++; };
   for (const [cid, ds] of Object.entries(porConv)) {
     const primeira = ds.map(d => d.t).sort()[0];
     let respondeu = false; try { const m = await GET(`whatsapp_mensagens?select=id&conversa_id=eq.${cid}&direcao=eq.entrada&enviada_em=gt.${primeira}&limit=1`); respondeu = m.length > 0; } catch {}
@@ -1236,15 +1564,14 @@ async function aprender() {
     for (const d of ds) {
       const h = new Date(d.t).toLocaleString('en-US', { timeZone: TZ, hour: 'numeric', hour12: false }) + 'h';
       const caseNome = typeof d.case === 'string' ? d.case.split(' (')[0].trim() : d.case;
-      for (const [o, k] of [[stat.cases, caseNome], [stat.classif, d.classificacao], [stat.horas, h], [stat.objecoes, d.objecao]]) {
-        if (!k || vistos.has(o === stat.cases ? 'c' + k : o === stat.classif ? 'k' + k : o === stat.horas ? 'h' + k : 'o' + k)) continue;
-        vistos.add(o === stat.cases ? 'c' + k : o === stat.classif ? 'k' + k : o === stat.horas ? 'h' + k : 'o' + k);
+      for (const [ix, [o, k]] of [[stat.cases, caseNome], [stat.classif, d.classificacao], [stat.horas, h], [stat.objecoes, d.objecao], [stat.faixas, d.faixa], [stat.variantes, d.variante]].entries()) {
+        if (!k || vistos.has(ix + '|' + k)) continue; vistos.add(ix + '|' + k);
         bump(o, k, 'usos'); if (respondeu) bump(o, k, 'respostas'); if (reuniao) bump(o, k, 'reunioes');
       }
     }
   }
   const nConv = Object.keys(porConv).length;
-  const linha = ([k, v]) => `- ${k}: ${v.usos} uso(s), ${v.respostas} resposta(s), ${v.reunioes} reunião(ões)`;
+  const linha = ([k, v]) => `- ${k}: ${v.usos} conversa(s), ${v.reunioes} reunião(ões) (${Math.round(100 * v.reunioes / Math.max(v.usos, 1))}%)${v.usos < 20 ? ' · amostra pequena (menos de 20): só observar' : ''}`; // métrica principal = reunião; 'resposta' não discrimina (o lead já chega falando)
   const top = o => Object.entries(o).sort((a, b) => (b[1].reunioes * 3 + b[1].respostas) - (a[1].reunioes * 3 + a[1].respostas));
   const mortos = Object.entries(stat.cases).filter(([, v]) => v.usos >= 3 && v.respostas === 0).map(([k]) => k);
   const md = `## Aprendizados do radar (últimos 30 dias, ${nConv} conversas conduzidas, atualizado ${agoraSP().toLocaleString('pt-BR')})
@@ -1254,12 +1581,16 @@ ${top(stat.cases).slice(0, 8).map(linha).join('\n') || '- (ainda sem dados)'}
 ${mortos.length ? '### Cases que não geraram resposta (evite): ' + mortos.join(', ') : ''}
 ### Por perfil
 ${top(stat.classif).map(linha).join('\n') || '- (ainda sem dados)'}
+### Por faixa de faturamento
+${top(stat.faixas).map(linha).join('\n') || '- (ainda sem dados)'}
+### Teste de abertura (A = convite com 2 horários, B = pergunta de diagnóstico). Só decidir com 40+ conversas por variante
+${top(stat.variantes).map(linha).join('\n') || '- (ainda sem dados)'}
 ### Objeções que apareceram
 ${top(stat.objecoes).slice(0, 6).map(linha).join('\n') || '- (nenhuma registrada)'}
 `;
   fs.writeFileSync(APRENDIZADOS, md); fs.writeFileSync(path.join(HERE, 'aprendizados.json'), JSON.stringify({ atualizado: new Date().toISOString(), conversas: nConv, ...stat }, null, 1));
   aprendizadosTxt = md; log({ ev: 'aprendizado', conversas: nConv, cases: Object.keys(stat.cases).length });
-  const linhas = []; for (const [tipo, o] of [['case', stat.cases], ['perfil', stat.classif], ['objeção', stat.objecoes], ['hora', stat.horas]]) for (const [item, v] of top(o)) linhas.push({ tipo, item, ...v });
+  const linhas = []; for (const [tipo, o] of [['case', stat.cases], ['perfil', stat.classif], ['objeção', stat.objecoes], ['hora', stat.horas], ['faixa', stat.faixas], ['abertura', stat.variantes]]) for (const [item, v] of top(o)) linhas.push({ tipo, item, ...v });
   const exemplos = [];
   for (const [cid, ds] of Object.entries(porConv)) if (estado.agendados[cid]) for (const d of ds) if (d.mensagens?.length) exemplos.push({ lead: d.nome || cid, quando: d.t.slice(0, 16).replace('T', ' '), mensagem: d.mensagens.join('\n'), resultado: 'reunião ' + estado.agendados[cid] });
   await planilha({ tipo: 'aprendizado', linhas, exemplos: exemplos.slice(-40) });
@@ -1287,18 +1618,31 @@ function leadDoEmailBF(tel) { // perdido que recebeu o e-mail de Black Friday (e
   const vs = new Set(variantesTel(t)); let lista = []; try { lista = JSON.parse(fs.readFileSync(P_EMAIL_BF, 'utf8')); } catch { return null; } const l = lista.find(x => vs.has(x.telefone));
   return l ? { 'ID CRM': l.deal_id, Nome: l.nome, Empresa: l.empresa, Telefone: l.telefone, 'Motivo da perda': l.motivo, 'Observação da perda': l.obs, Recorte: l.recorte, 'Oferta BF': l.oferta, Parcelas: l.parcelas, origem: 'email-bf' } : null;
 }
-async function numeroEnvio() {
-  const ns = await GET('whatsapp_numeros?select=id,nome,telefone,ativo,estado&ativo=eq.true');
-  return ns.find(n => norm(n.nome) === norm(CFG.numeroNome)) || ns.find(n => n.estado === 'open') || ns[0];
+function anotarFailover(papel, n) { // registra e avisa quando o número em uso muda (principal ↔ reserva)
+  estado.numero_uso ||= {}; const antes = estado.numero_uso[papel], agora = n?.nome || '';
+  if (antes === agora) return; estado.numero_uso[papel] = agora; salvar();
+  if (antes && agora) { const principal = papel === 'resposta' ? CFG.numeroNome : CFG.numeroFrio; log({ ev: 'numero_trocado', papel, de: antes, para: agora }); alertar(`📱 Número de ${papel}: troquei ${antes} → ${agora}${norm(agora) === norm(principal) ? ' (o principal voltou)' : ' (reserva em uso)'}.`).catch(() => {}); }
 }
-async function numeroFrio() { // abordagem fria só pelo número frio e só se ele estiver aberto; o pessoal nunca faz frio
+async function numeroParaNova() { // conversa NOVA: alterna entre os números abertos (principal e reservas) para dividir o volume e proteger o principal
+  const ns = await GET('whatsapp_numeros?select=id,nome,telefone,ativo,estado&ativo=eq.true');
+  const abertos = [CFG.numeroNome, ...CFG.numeroReserva].map(o => ns.find(n => norm(n.nome) === norm(o) && n.estado === 'open')).filter(Boolean);
+  if (!abertos.length) return numeroEnvio();
+  estado.rr_numero = ((estado.rr_numero || 0) + 1) % abertos.length; return abertos[estado.rr_numero];
+}
+async function numeroEnvio() { // principal; se não está open, o primeiro reserva open; se nenhum, o principal (o envio espera)
+  const ns = await GET('whatsapp_numeros?select=id,nome,telefone,ativo,estado&ativo=eq.true');
+  const escolhido = [CFG.numeroNome, ...CFG.numeroReserva].map(o => ns.find(n => norm(n.nome) === norm(o) && n.estado === 'open')).find(Boolean) || ns.find(n => norm(n.nome) === norm(CFG.numeroNome)) || ns.find(n => n.estado === 'open') || ns[0];
+  anotarFailover('resposta', escolhido); return escolhido;
+}
+async function numeroFrio() { // abordagem fria só pelo número frio (ou reserva dele) e só se estiver aberto; o pessoal nunca faz frio
   if (!CFG.numeroFrio) return null;
   const ns = await GET('whatsapp_numeros?select=id,nome,telefone,ativo,estado&ativo=eq.true');
-  const n = ns.find(x => norm(x.nome) === norm(CFG.numeroFrio)); return n && n.estado === 'open' ? n : null;
+  const n = [CFG.numeroFrio, ...CFG.numeroFrioReserva].map(o => ns.find(x => norm(x.nome) === norm(o) && x.estado === 'open')).find(Boolean) || null;
+  anotarFailover('frio', n || ns.find(x => norm(x.nome) === norm(CFG.numeroFrio))); return n;
 }
 async function disparar(max) {
   const h = agoraSP().getHours(), dow = agoraSP().getDay();
-  if (!TESTE && !flag('--disparar') && (dow === 0 || h < 9 || h >= 18)) return; // seg–sáb 9–18h
+  if (!TESTE && !flag('--disparar') && (dow === 0 || h < 6 || h >= 18)) return; // seg–sáb 9–18h
   const feitosHora = Object.values(estado.disparos).filter(d => Date.now() - new Date(d.t) < 3600_000).length;
   let cota = Math.min(max, frioRestante(), CFG.disparoHora - feitosHora); // teto frio compartilhado
   if (cota <= 0) return;
@@ -1306,7 +1650,7 @@ async function disparar(max) {
   for (const lead of lerFila()) {
     if (cota <= 0) break;
     const tel = lead.Telefone.replace(/\D/g, ''); if (!tel || estado.disparos[tel] || optOutado(tel)) continue;
-    if (!SIMULAR && !podeEnviarAgora()) break; // espera a vez
+    if (!SIMULAR && !podeEnviarNumero(numero.id)) break; // espera a vez
     try {
       const existe = await GET(`whatsapp_conversas?select=id,status,ultima_mensagem_em&telefone=in.(${variantesTel(tel).join(',')})&order=ultima_mensagem_em.desc&limit=1`);
       if (existe.length && existe[0].status !== 'encerrada') { estado.disparos[tel] = { t: new Date().toISOString(), conversa_id: existe[0].id, nome: lead.Nome, pulado: 'conversa aberta' }; salvar(); continue; }
@@ -1324,7 +1668,7 @@ async function disparar(max) {
       await vincularConversa(existe[0]?.id, contact_id);
       let conversaId = null;
       for (const t of r.mensagens.slice(0, 1)) {
-        let res; try { res = await FN('whatsapp-send', conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: tel, contact_id, texto: t }); } catch (e) { contaErro(e, numero.nome);  throw e; }
+        let res; try { res = await crm(conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: tel, contact_id, texto: t }); } catch (e) { contaErro(e, numero.nome);  throw e; }
         conversaId = res?.conversa_id || conversaId; if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(conversaId);
       }
       estado.disparos[tel] = { t: new Date().toISOString(), conversa_id: conversaId, nome: lead.Nome }; estado.envios.push({ t: Date.now(), conversa_id: conversaId }); salvar();
@@ -1470,8 +1814,7 @@ function reporSlot(d, dia) {
 async function disparoInscritos(nivelRisco = null) {
   if (SIMULAR || MODO_MANUAL) return; // modos manuais (--simular, --uma, --teste...) nunca mandam mensagem fria nem gravam estado
   const ag = agoraSP(), dow = ag.getDay(), h = ag.getHours();
-  if (dow === 0 || dow === 6 || h < 9 || h >= 18) return; // seg–sex 9–18h
-  if (abordagemPausada()) return;
+  if (dow === 0 || dow === 6 || h < 6 || h >= 18) return; // seg–sex 9–18h
   const dia = diaSP();
   let d = estado.disparo_inscritos[dia];
   if (!d) {
@@ -1495,7 +1838,7 @@ async function disparoInscritos(nivelRisco = null) {
   const numero = await numeroFrio();
   if (!numero) { d.pausado = 'número frio fora do ar'; salvar(); log({ ev: 'disparo_inscritos_pausado', dia, motivo: d.pausado }); return; }
   if (enviosFrioHoje() >= tetoFrioDia()) return;
-  if (!podeEnviarAgora('proativo')) return;
+  if (!numero || !podeEnviarNumero(numero.id)) return; // teto do número frio
   const ultEnvio = Math.max(0, ...d.agenda.filter(s => s.enviado_em).map(s => Date.parse(s.enviado_em)));
   if (ultEnvio && agora - ultEnvio < CFG.inscGapMin * 60_000) return; // o intervalo mínimo vale no envio, não só no plano
   const motivoCRM = await reverificarInscrito(due.lead);
@@ -1504,7 +1847,7 @@ async function disparoInscritos(nivelRisco = null) {
   if (g.motivo) { due.status = 'pulado'; due.motivo = g.motivo; reporSlot(d, dia); salvar(); log({ ev: 'disparo_inscritos_pulado', dia, lead: due.lead.nome, horario: due.hora, motivo: g.motivo }); return; }
   due.status = 'enviando'; salvar(); // se o processo cair aqui, nunca reenvia
   let res;
-  try { res = await FN('whatsapp-send', { numero_id: numero.id, telefone: due.lead.tel, contact_id: due.lead.contact_id || null, texto: g.texto }); }
+  try { res = await crm({ numero_id: numero.id, telefone: due.lead.tel, contact_id: due.lead.contact_id || null, texto: g.texto }); }
   catch (e) {
     contaErro(e, numero.nome);
     if (/→ 4\d\d/.test(String(e))) { due.status = 'pulado'; due.motivo = 'erro_4xx'; reporSlot(d, dia); salvar(); log({ ev: 'disparo_inscritos_pulado', dia, lead: due.lead.nome, horario: due.hora, motivo: 'erro_4xx', erro: String(e).slice(0, 150) }); return; } // erro de 4xx é do destinatário (sem WhatsApp): só este slot passa
@@ -1542,11 +1885,18 @@ async function diagnosticoRisco(aposQueda = false) {
 
 // ---------- fila de mídia (cards/áudio) consumida no ritmo do orçamento ----------
 async function drenarFilaMidia() {
-  if (MODO_MANUAL || !estado.fila_midia.length || !podeEnviarAgora()) return; // rodada manual (--simular, --uma) não envia o que está na fila do serviço
-  const item = estado.fila_midia.shift(); salvar();
+  if (MODO_MANUAL || !estado.fila_midia.length) return; // rodada manual (--simular, --uma) não envia o que está na fila do serviço
+  const antes = estado.fila_midia.length; estado.fila_midia = estado.fila_midia.filter(x => Date.now() - (x.t || 0) < (x.tipo === 'audio' ? 3 : 12) * 3600_000); // áudio vencido (3 h) e imagem vencida (12 h) saem: mídia atrasada chega fora de contexto
+  if (estado.fila_midia.length !== antes) { log({ ev: 'fila_midia_limpa', descartados: antes - estado.fila_midia.length }); salvar(); }
+  if (!estado.fila_midia.length || !podeEnviarAgora('midia')) return; // mídia tem vez própria: não disputa o teto por hora das mensagens de texto
+  const iImg = estado.fila_midia.findIndex(x => x.tipo !== 'audio' || !audioOcupado); if (iImg < 0) return; // imagem e card na frente quando a voz está ocupada
+  const pri = estado.fila_midia.findIndex(x => x.tipo === 'imagem_ia' || x.tipo === 'card' || x.tipo === 'card_agenda'), idx = pri >= 0 ? pri : iImg;
+  const item = estado.fila_midia.splice(idx, 1)[0]; salvar();
   try {
     if (item.tipo === 'card') { await enviarCard(item.conv, item.r); }
-    else if (item.tipo === 'audio') { await enviarAudio(item.conv, item.texto); }
+    else if (item.tipo === 'audio') { if (audioOcupado) { estado.fila_midia.unshift(item); salvar(); return; } audioOcupado = true; enviarAudio(item.conv, item.texto).catch(e => log({ ev: 'erro_fila_midia', conversa: item.conv.id, erro: String(e).slice(0, 200) })).finally(() => { audioOcupado = false; }); } // em segundo plano: a rodada não espera a voz
+    else if (item.tipo === 'imagem_ia') { await enviarImagemIA(item.conv, item.ia); }
+    else if (item.tipo === 'card_agenda') { await enviarCardAgenda(item); }
   } catch (e) { log({ ev: 'erro_fila_midia', conversa: item.conv.id, erro: String(e).slice(0, 200) }); }
 }
 
@@ -1570,7 +1920,7 @@ async function conversasInternas() { // conversas com o próprio time: vendedore
 async function sinaisDeRisco() {
   const ns = await GET('whatsapp_numeros?select=id,nome,estado,ativo,created_at,atualizado_em&ativo=eq.true');
   numerosEstado = Object.fromEntries(ns.map(x => [x.id, x.estado]));
-  const num = ns.find(x => norm(x.nome) === norm(CFG.numeroNome)) || ns[0];
+  const num = [CFG.numeroNome, ...CFG.numeroReserva].map(o => ns.find(x => norm(x.nome) === norm(o) && x.estado === 'open')).find(Boolean) || ns.find(x => norm(x.nome) === norm(CFG.numeroNome)) || ns[0]; // o risco mede o número que está em uso (reserva incluída)
   const frio = ns.find(x => norm(x.nome) === norm(CFG.numeroFrio)); // o disparo frio aquece pelo número frio, não pelo número das respostas
   const idadeFrio = frio ? (Date.now() - new Date(frio.created_at)) / 864e5 : null;
   const desde = new Date(Date.now() - 2 * 3600_000).toISOString(), corte = Date.now() - CFG.riscoEntregaMin * 60_000;
@@ -1620,12 +1970,19 @@ function loteAquecido(lote, sn) { return sn?.aquecendoFrio ? Math.max(1, Math.fl
 function dadosDasNotas(notas) { // "Nicho: X | Faturamento: Y | Marketplaces: Z | Equipe: W"
   const o = {}; for (const m of (notas || '').matchAll(/(Nicho|Faturamento|Marketplaces|Equipe|Origem|Mensagem)\s*:\s*([^|]+)/gi)) o[m[1].toLowerCase()] = m[2].trim(); return o;
 }
+// Boas-vindas: texto padrão (dias úteis) e o de fim de semana (sábado e domingo). Fim de semana: fala do negócio, deseja bom domingo e avisa que retorna amanhã de manhã; não puxa venda e não marca horário.
+// quando a mensagem sai: domingo → amanhã; sábado → segunda; dia útil cedo (cadastro de fim de semana enviado na segunda) → hoje
+const QUANDO_FDS = () => { const d = agoraSP(); if (d.getDay() === 0) return 'amanhã de manhã'; if (d.getDay() === 6) return 'na segunda-feira de manhã'; return d.getHours() < 12 ? 'hoje de manhã' : 'amanhã de manhã'; };
+const DESEJO_FDS = () => { const d = agoraSP(); if (d.getDay() === 0) return 'deseje um excelente domingo'; if (d.getDay() === 6) return 'deseje um excelente fim de semana'; return 'deseje um excelente começo de semana'; };
+const BV_PADRAO = `Escreva 1 ou 2 mensagens curtas, como ${CFG.remetente}: cumprimente pelo nome, mostre que leu o que ele preencheu (empresa, nicho, faturamento, onde vende), sem "bem-vindo" nem enrolação — direto ao ponto: diga em uma frase o que a Place2u faz por alguém nesse cenário e feche SEMPRE convidando para 15 minutos com o especialista, já com os dois horários disponíveis (ele não precisa decidir nada agora, é só entender o cenário e dizer o que faz sentido); se o lead preferir conversar antes por aqui, aceite e faça a pergunta de diagnóstico (SPIN) na resposta dele. Nada de preço. Use acao "responder". Não preencha agendamento.`;
+const BV_B = `Escreva 1 ou 2 mensagens curtas, como ${CFG.remetente}: cumprimente pelo nome, mostre que leu o que ele preencheu (empresa, nicho, faturamento, onde vende), sem "bem-vindo" nem enrolação — direto ao ponto: diga em uma frase o que a Place2u faz por alguém nesse cenário e feche com UMA pergunta de diagnóstico (SPIN: situação ou problema) sobre o cenário dele. Não ofereça horário ainda. Nada de preço. Use acao "responder". Não preencha agendamento.`;
+const BV_DOMINGO = () => `É FIM DE SEMANA. Escreva 1 mensagem curta, como ${CFG.remetente}: (1) cumprimente pelo nome e agradeça o contato; (2) fale um pouco do negócio dele no marketplace (empresa, nicho, onde vende), mostrando que você leu, sem fazer diagnóstico nem pergunta de venda; (3) fale em uma frase sobre a Place2u, sem prometer resultado; (4) ${DESEJO_FDS()}; (5) diga que o especialista chama ${QUANDO_FDS()}, e só isso. Se ele quiser falar hoje, pode dizer que a conversa continua amanhã cedo. Não ofereça horário, não pergunte nada que exija resposta agora, não cite preço nem Black Friday. Use acao "responder". Não preencha agendamento.`;
 async function boasVindas() {
   const teste = flag('--boasvindas-teste');
   if (!CFG.boasVindas || (estado.risco.nivel === 'total' && !teste)) return;
   const h = agoraSP().getHours(); if (!teste && (h < CFG.bvHoraIni || h >= CFG.bvHoraFim)) return;
   const leads = await GET(`lead_inbox?select=id,title,notes,responsible,contact_id,organization_id,created_at,origin_id&status=eq.new&created_at=gte.${estado.boasvindas_desde}&order=created_at.asc&limit=50`);
-  const numero = leads.length ? await numeroEnvio() : null; let enviadosBV = 0;
+  const numero = leads.length ? await numeroParaNova() : null; let enviadosBV = 0;
   for (const lead of leads) {
     if (estado.boasvindas[lead.id]) continue;
     if (!teste && Date.now() < (estado.bv_falhas?.[lead.id]?.ate || 0)) continue; // falhou há pouco: espera, não insiste a cada rodada
@@ -1642,7 +1999,7 @@ async function boasVindas() {
       const telFull = tel.startsWith('55') ? tel : '55' + tel; telLead = telFull;
       if (optOutado(telFull)) { estado.boasvindas[lead.id] = { t: new Date().toISOString(), pulado: 'opt-out' }; salvar(); continue; } // pediu para parar
       if (Object.entries(estado.boasvindas).some(([id, v]) => id !== lead.id && v.tel === telFull && !v.pulado) || Object.entries(estado.bv_falhas || {}).some(([id, v]) => id !== lead.id && v.tel === telFull)) { estado.boasvindas[lead.id] = { t: new Date().toISOString(), pulado: 'cadastro repetido (mesmo telefone)', tel: telFull }; salvar(); continue; }
-      const conv = await GET(`whatsapp_conversas?select=id,status,ultima_mensagem_em&telefone=in.(${variantesTel(telFull).join(',')})&order=ultima_mensagem_em.desc&limit=1`);
+      const conv = await GET(`whatsapp_conversas?select=id,status,ultima_mensagem_em,nome_contato&telefone=in.(${variantesTel(telFull).join(',')})&order=ultima_mensagem_em.desc&limit=1`);
       if (conv.length) { // alguém do time já falou com ele depois que o lead entrou?
         const m = await GET(`whatsapp_mensagens?select=id&conversa_id=eq.${conv[0].id}&direcao=eq.saida&enviada_em=gte.${encodeURIComponent(lead.created_at)}&limit=1`);
         if (m.length) { estado.boasvindas[lead.id] = { t: new Date().toISOString(), pulado: 'time já falou', conversa_id: conv[0].id }; salvar(); continue; }
@@ -1650,19 +2007,27 @@ async function boasVindas() {
       const org = lead.organization_id ? (await GET(`organizations?select=name,segment,instagram&id=eq.${lead.organization_id}`))[0] : null;
       const nd = dadosDasNotas(lead.notes);
       const origem = lead.origin_id ? (await GET(`deal_origins?select=name&id=eq.${lead.origin_id}`).catch(() => []))[0]?.name : '';
-      const ctx = { nome: ct?.name || lead.title.split(' - ')[0], empresa: org?.name || lead.title.split(' - ')[1] || '', nicho: nd.nicho || org?.segment || '', faturamento: nd.faturamento || '', ja_vende_em: nd.marketplaces || '', equipe: nd.equipe || '', origem, mensagem_do_formulario: nd.mensagem || '', chegou_ha_min: Math.round(idadeMin) };
+      const nomeLeadForm = ct?.name || lead.title.split(' - ')[0], nomeCliente = nomeValido(conv[0]?.nome_contato) ? conv[0].nome_contato : nomeLeadForm; // a conversa do WhatsApp já trata a pessoa por um nome: é esse
+      const ctx = { nome: nomeCliente, empresa: org?.name || lead.title.split(' - ')[1] || '', nicho: nd.nicho || org?.segment || '', faturamento: nd.faturamento || '', ja_vende_em: nd.marketplaces || '', equipe: nd.equipe || '', origem, mensagem_do_formulario: nd.mensagem || '', chegou_ha_min: Math.round(idadeMin) };
       const cs = escolherCases(`${ctx.nicho} ${ctx.empresa} ${ctx.ja_vende_em}`, ctx.nicho, /shopee/i.test(ctx.ja_vende_em) ? 'Shopee' : /amazon/i.test(ctx.ja_vende_em) ? 'Amazon' : 'Mercado Livre');
-      const prompt = `## Lead NOVO que acabou de entrar pela Caixa de Leads (formulário/landing)\n${JSON.stringify(ctx, null, 1)}\n\n## Cases disponíveis (use no máximo 1, só se encaixar; pode não usar)\n${cs.slice(0, 3).map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}): ${c.conquista}`).join('\n')}\n\n## Horários para oferecer\n${horariosSugeridos().join(' ou ')}\n\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')}. MODO BOAS-VINDAS: ele pediu contato há ${Math.round(idadeMin)} min e ainda ninguém falou com ele. Escreva 1 ou 2 mensagens curtas, como ${CFG.remetente}: cumprimente pelo nome, mostre que leu o que ele preencheu (empresa, nicho, faturamento, onde vende), sem "bem-vindo" nem enrolação — direto ao ponto: diga em uma frase o que a Place2u faz por alguém nesse cenário e feche com UMA pergunta de diagnóstico (SPIN: situação ou problema) OU com os dois horários para os 15 min com o especialista, o que for mais natural. Nada de preço. Use acao "responder". Não preencha agendamento.`;
+      // cadastro feito no fim de semana (inclusive depois das 20h) recebe a boas-vindas de fim de semana, mesmo se for enviada na segunda cedo
+      const diaDoCadastro = new Date(new Date(lead.created_at).toLocaleString('en-US', { timeZone: TZ })).getDay();
+      const bvFimDeSemana = [0, 6].includes(agoraSP().getDay()) || [0, 6].includes(diaDoCadastro);
+      const varBV = bvFimDeSemana ? null : ([...String(lead.id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % 2 ? 'B_diagnostico' : 'A_convite'); // teste A/B da abertura: A convida já com 2 horários, B faz 1 pergunta de diagnóstico; a variante é fixa por lead
+      const prompt = `## Lead NOVO que acabou de entrar pela Caixa de Leads (formulário/landing)\n${JSON.stringify(ctx, null, 1)}\n\n## Cases disponíveis (use no máximo 1, só se encaixar; pode não usar)\n${cs.slice(0, 3).map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}): ${c.conquista}`).join('\n')}\n\n## Horários para oferecer\n${horariosSugeridos().join(' ou ')}\n\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')}. MODO BOAS-VINDAS: ele pediu contato há ${Math.round(idadeMin)} min e ainda ninguém falou com ele. ${bvFimDeSemana ? BV_DOMINGO() : (varBV === 'B_diagnostico' ? BV_B : BV_PADRAO)} Preencha audio_texto com essa mesma mensagem dita como FALA do David (tu, pra, tá; de 15 a 30 segundos; abre com "${cap1(saudacaoSP())}, ${nomeCliente.split(' ')[0]}, David aqui, da Place").`;
       let r; try { r = gerar(prompt); } catch (e) { log({ ev: 'erro_geracao', lead: lead.id, erro: String(e) }); continue; }
       const simBV = SIMULAR || flag('--boasvindas-teste');
-      log({ ev: 'boasvindas', lead: lead.id, nome: ctx.nome, empresa: ctx.empresa, telefone: telFull, responsavel: lead.responsible, mensagens: r.mensagens, simulado: simBV });
+      if (varBV && !simBV) { (estado.variantes_tel ||= {})[telFull] = varBV; salvar(); }
+      log({ ev: 'boasvindas', variante: varBV || undefined, lead: lead.id, nome: ctx.nome, empresa: ctx.empresa, telefone: telFull, responsavel: lead.responsible, mensagens: r.mensagens, simulado: simBV });
       if (simBV) { console.log(`\n=== BOAS-VINDAS ${ctx.nome} (${ctx.empresa}, ${telFull}, há ${Math.round(idadeMin)} min)\n` + r.mensagens.map(m => '  » ' + m).join('\n')); continue; }
       if (r.acao !== 'responder' || !r.mensagens?.length) continue;
+      r.mensagens = r.mensagens.map(t => corrigirSaudacao(t, nomeCliente, [nomeLeadForm]));
       let conversaId = conv[0]?.id || null; await vincularConversa(conversaId, ct.id);
       for (const t of r.mensagens.slice(0, 1)) {
-        let res; try { res = await FN('whatsapp-send', conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: telFull, contact_id: ct.id, texto: t }); } catch (e) { contaErro(e, numero.nome); e.envio = true; throw e; }
+        let res; try { res = await crm(conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: telFull, contact_id: ct.id, texto: t }); } catch (e) { contaErro(e, numero.nome); e.envio = true; throw e; }
         conversaId = res?.conversa_id || conversaId; if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(conversaId);
       }
+      if (CFG.audio && CFG.audioBV && conversaId) enfileirarAudio({ id: conversaId, telefone: telFull, numero_id: numero.id, nome_contato: ctx.nome }, r.mensagens[0], r); // o áudio vai depois do texto (a conversa já está aberta)
       estado.boasvindas[lead.id] = { t: new Date().toISOString(), conversa_id: conversaId, tel: telFull }; if (estado.bv_falhas) delete estado.bv_falhas[lead.id]; estado.envios.push({ t: Date.now(), conversa_id: conversaId }); enviadosBV++; salvar();
       await planilha({ tipo: 'conversa', nome: ctx.nome, telefone: telFull, conversa_id: conversaId, acao: 'boas-vindas', case: r.case_usado, linhas: r.mensagens.slice(0, 2).map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
     } catch (e) { log({ ev: 'erro_boasvindas', lead: lead.id, erro: String(e).slice(0, 200) }); if (/→ 4\d\d/.test(String(e))) { estado.boasvindas[lead.id] = { t: new Date().toISOString(), pulado: String(e).slice(0, 120) }; salvar(); }
@@ -1674,8 +2039,9 @@ async function boasVindas() {
 async function lembretes() {
   try { await reconciliarReunioes(); } catch (e) { log({ ev: 'erro_reconciliar', erro: String(e).slice(0, 150) }); } // antes de tudo: o CRM manda
   if (estado.risco.nivel === 'total' && !flag('--lembretes-teste')) return;
-  const agora = Date.now(), h = agoraSP().getHours(); if (!flag('--lembretes-teste') && (h < 8 || h >= 21 || !janelaEm(agoraSP()))) return;
+  const agora = Date.now(), h = agoraSP().getHours(); if (!flag('--lembretes-teste') && (h < 6 || h >= 21 || !janelaEm(agoraSP()))) return;
   for (const [cid, r] of Object.entries(estado.reunioes)) {
+    if (r.atividade && estado.confirmou[r.atividade]) continue; // já confirmou: acabou a régua de lembretes
     const quando = new Date(r.quando).getTime(), falta = quando - agora, desdeMarcou = agora - new Date(r.marcada_em).getTime();
     if (falta < -2 * 3600_000) continue; // já passou
     let etapa = null;
@@ -1709,7 +2075,7 @@ async function lembretes() {
       log({ ev: 'lembrete', etapa, conversa: cid, nome: r.nome, quando: r.quando, fonte: g.fonte || null, fato: g.fato || null, mensagens: txts, simulado: SIMULAR });
       if (SIMULAR) { console.log(`\n=== LEMBRETE ${etapa} ${r.nome} (reunião ${qstr})\n` + txts.map(m => '  » ' + m).join('\n') + (g.fonte ? '\n  fonte: ' + g.fonte : '')); continue; }
       if (!podeEnviarAgora('proativo')) continue; // espera a vez
-      if (numeroFechado) { const n = await numeroEnvio(); for (const t of txts.slice(0, 1)) { const res = await FN('whatsapp-send', { numero_id: n.id, telefone: conv.telefone, contact_id: conv.contact_id || null, texto: t }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(cid); } log({ ev: 'lembrete_via_outro_numero', conversa: cid, numero: n.nome }); }
+      if (numeroFechado) { const n = await numeroEnvio(); for (const t of txts.slice(0, 1)) { const res = await crm({ numero_id: n.id, telefone: conv.telefone, contact_id: conv.contact_id || null, texto: t }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(cid); } log({ ev: 'lembrete_via_outro_numero', conversa: cid, numero: n.nome }); }
       else await enviar(conv, txts, 'proativo');
       r.enviados[etapa] = new Date().toISOString(); salvar();
       await planilha({ tipo: 'conversa', nome: r.nome, telefone: conv.telefone, conversa_id: cid, acao: 'lembrete ' + etapa, linhas: txts.map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
@@ -1759,12 +2125,12 @@ function lerFila40k() {
 }
 async function abordagem40k(max) {
   const h = agoraSP().getHours(), dow = agoraSP().getDay();
-  if (!flag('--fila40k-teste') && (dow === 0 || h < 9 || h >= 18)) return; // seg–sáb 9–18h
+  if (!flag('--fila40k-teste') && (dow === 0 || h < 6 || h >= 18)) return; // seg–sáb 9–18h
   const numero = await numeroFrio(); if (!numero) return; let enviados = 0;
   for (const lead of lerFila40k()) {
     if (enviados >= max || frioRestante() <= 0) break; // teto frio compartilhado (inscritos + perdidos + 40k)
     const tel = lead.Telefone; if (!tel || estado.disparos[tel] || optOutado(tel)) continue;
-    if (!SIMULAR && !flag('--fila40k-teste') && !podeEnviarAgora()) break; // espera a vez
+    if (!SIMULAR && !flag('--fila40k-teste') && !podeEnviarNumero(numero.id)) break; // espera a vez
     try {
       const lim = podeEnviar('40k-' + tel); if (lim) { log({ ev: 'pulo_' + lim }); break; }
       const [d] = await GET(`deals?select=contact_id,organization_id&id=eq.${lead['ID CRM']}`).catch(() => []);
@@ -1782,7 +2148,7 @@ async function abordagem40k(max) {
       const contactId = d?.contact_id || await garantirContato({ telefone: tel, nome_contato: lead.Nome }).catch(() => null); // sem negócio no CRM: acha o contato pelo telefone ou cria antes do primeiro envio
       await vincularConversa(conversaId, contactId);
       for (const t of r.mensagens.slice(0, 1)) {
-        let res; try { res = await FN('whatsapp-send', conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: tel, contact_id: contactId, texto: t }); } catch (e) { contaErro(e, numero.nome); throw e; }
+        let res; try { res = await crm(conversaId ? { conversa_id: conversaId, texto: t } : { numero_id: numero.id, telefone: tel, contact_id: contactId, texto: t }); } catch (e) { contaErro(e, numero.nome); throw e; }
         conversaId = res?.conversa_id || conversaId; if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(conversaId);
       }
       estado.disparos[tel] = { t: new Date().toISOString(), conversa_id: conversaId, nome: lead.Nome, fila: '40k' }; estado.envios.push({ t: Date.now(), conversa_id: conversaId }); enviados++; salvar();
@@ -1795,7 +2161,7 @@ async function abordagem40k(max) {
 async function followups() {
   if (estado.risco.nivel) return;
   const h = agoraSP().getHours(), dow = agoraSP().getDay();
-  if (dow === 0 || h < 9 || h >= 20) return; // follow-up seg–sáb em horário razoável
+  if (h < 6 || h >= 20 || !janelaEm(agoraSP())) return; // follow-up todos os dias, das 9h às 20h, dentro da janela de envio (domingo liberado pelo David em 15/11)
   if (Date.now() - (estado.ultimo_followup || 0) < CFG.tickMin * 60_000) return; // varredura a cada N min
   const corteHumano = new Date(Date.now() - CFG.followupHumanoH * 3600_000).toISOString();
   const convs = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem_em,aguardando_resposta_desde&status=eq.aberta&aguardando_resposta_desde=is.null&ultima_mensagem_em=lte.${corteHumano}&ultima_mensagem_em=gte.${new Date(Date.now() - 3 * 864e5).toISOString()}&order=ultima_mensagem_em.desc&limit=100`);
@@ -1806,6 +2172,7 @@ async function followups() {
       if (SO_UMA && conv.id !== SO_UMA) continue;
       if (estado.agendados[conv.id] || estado.vendas?.[conv.id]) continue; // já tem reunião marcada ou venda em curso/paga
       if (optOutado(conv.telefone)) continue; // pediu para parar
+      if (estado.pausas?.[conv.id]) continue; // pediu para falar depois: volta no prazo combinado (retomarPausadas)
       const f = estado.followups[conv.id] || { n: 0, t: 0 };
       if (f.n >= CFG.maxFollowups || Date.now() - f.t < CFG.followupH * 3600_000) continue;
       const msgs = (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=40`)).reverse();
@@ -1815,6 +2182,8 @@ async function followups() {
       if (minha && Date.now() - new Date(ult.enviada_em) < CFG.followupH * 3600_000) continue; // do radar: espera FOLLOWUP_H
       if (!minha && Date.now() - new Date(ult.enviada_em) < CFG.followupHumanoH * 3600_000) continue; // do time: espera FOLLOWUP_HUMANO_H
       if (!msgs.some(m => m.direcao === 'entrada' && m.tipo === 'texto' || m.tipo === 'audio')) continue; // lead nunca falou nada
+      if (funilDaConversa(conv.id)) continue; // retomada do funil nos últimos 14 dias: a régua manda, com ou sem resposta (sem horário por cima)
+      { const en = estado.ensino?.[conv.id]; if (en && !en.pulo && Date.now() - en.t < 3 * 864e5) continue; } // recebeu micro-aula há menos de 3 dias: a aula é o toque do período
       const lim = podeEnviar(conv.id); if (lim) { log({ ev: 'pulo_' + lim, conversa: conv.id }); continue; }
       const horas = Math.round((Date.now() - new Date(ult.enviada_em)) / 3600_000);
       const ctx = await contextoLead(conv);
@@ -1824,7 +2193,7 @@ async function followups() {
       log({ ev: 'followup', n: f.n + 1, conversa: conv.id, nome: conv.nome_contato, horas, acao: r.acao, mensagens: r.mensagens, simulado: SIMULAR });
       if (SIMULAR) { console.log(`\n=== FOLLOW-UP ${f.n + 1} ${conv.nome_contato} (${conv.telefone}, ${horas}h em silêncio)\n` + r.mensagens.map(m => '  » ' + m).join('\n')); continue; }
       if (r.acao !== 'responder' || !r.mensagens?.length) continue;
-      await enviar(conv, r.mensagens.map(x => x.trim()).filter(Boolean).slice(0, 1), 'proativo'); enviados++;
+      await enviar(conv, r.mensagens.map(x => x.trim()).filter(Boolean).slice(0, 1), 'proativo'); enviados++; enfileirarAudio(conv, r.mensagens[0], r);
       estado.followups[conv.id] = { n: f.n + 1, t: Date.now() }; salvar();
       await planilha({ tipo: 'conversa', nome: conv.nome_contato, telefone: conv.telefone, conversa_id: conv.id, acao: 'follow-up ' + (f.n + 1), case: r.case_usado, linhas: r.mensagens.slice(0, 2).map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
       const lf = leadDaFila(conv.telefone); if (lf) await planilha({ tipo: 'toque', toque: f.n + 2, telefone: conv.telefone, id_crm: lf['ID CRM'], nome: lf.Nome, empresa: lf.Empresa, mensagem: r.mensagens.slice(0, 2).join('\n'), quem: CFG.remetente.split(',')[0] });
@@ -1832,6 +2201,723 @@ async function followups() {
   }
 }
 
+
+// ---------- lead ocupado: pausa a conversa e volta no prazo combinado ----------
+estado.pausas ||= {}; // conversa -> { desde, ate, motivo }
+const OCUPADO = /(to|tô|estou|estamos|ando)\s+(muito\s+)?(ocupad|corrid|em reuni|dirigindo|trabalhando|atendendo|sem tempo)|agora n[aã]o (d[aá]|posso|consigo)|n[aã]o (posso|consigo) (falar|conversar|agora)|me (chama|fala|liga|procura) (mais tarde|depois|amanh[aã]|outro dia|semana que vem)|(mais tarde|depois) (eu )?(te )?(falo|chamo|retorno|respondo)|sem tempo (agora|hoje)/i;
+function ateDaPausa(horas) { // espera em horas, ajustada para voltar em horário comercial (segunda a sexta, 9h às 19h)
+  let t = Date.now() + Math.min(Math.max(+horas || 24, 2), 96) * 3600_000;
+  for (let i = 0; i < 8; i++) { const l = new Date(new Date(t).toLocaleString('en-US', { timeZone: TZ })), h = l.getHours(), dow = l.getDay(); if (dow >= 1 && dow <= 5 && h >= 9 && h < 19) break; t += (h >= 19 || dow === 0 || dow === 6 ? 24 - h + 9 : 9 - h) * 3600_000; }
+  return t;
+}
+async function retomarPausadas() { // quando o prazo da pausa vence, volta à conversa pelo ponto onde parou
+  if (estado.risco.nivel || MODO_MANUAL) return;
+  const sp = agoraSP(), h = sp.getHours(); if (h < 9 || h >= 19 || !janelaEm(sp)) return;
+  const devidas = Object.entries(estado.pausas).filter(([, p]) => p.ate <= Date.now()); let n = 0;
+  for (const [cid, pz] of devidas) {
+    if (n >= 2) break;
+    try {
+      const [conv] = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status&id=eq.${cid}`);
+      if (!conv || conv.status !== 'aberta' || optOutado(conv.telefone) || estado.agendados[cid]) { delete estado.pausas[cid]; salvar(); continue; }
+      const msgs = (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${cid}&order=enviada_em.desc&limit=40`)).reverse(), ult = msgs[msgs.length - 1];
+      if (!ult || ult.direcao === 'entrada') { delete estado.pausas[cid]; salvar(); continue; } // ele voltou a falar: o fluxo normal assume
+      if (!podeEnviarAgora('proativo')) break;
+      conv.viaOutro = !!(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open');
+      const ctx = await contextoLead(conv); const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx;
+      const extra = `MODO RETOMADA: o lead disse que estava ocupado (${pz.motivo || 'sem tempo'}) e você combinou voltar agora. Escreva 1 mensagem curta (no máximo 2 frases) retomando exatamente o ponto onde pararam, sem cobrar e sem repetir o que já disse; pergunte se agora é um bom momento e, se não for, ofereça outro horário. Use acao "responder". Não preencha agendamento.`;
+      const r = gerar(montarPrompt(conv, ctxPrompt, msgs, extra)); const txts = (r.mensagens || []).map(x => x.trim()).filter(Boolean).slice(0, 1);
+      log({ ev: 'retomada_pausa', conversa: cid, nome: conv.nome_contato, motivo: pz.motivo, mensagens: txts }); if (!txts.length) { delete estado.pausas[cid]; salvar(); continue; }
+      await enviar(conv, txts, 'proativo'); enfileirarAudio(conv, txts[0], r); delete estado.pausas[cid]; estado.followups[cid] = { n: estado.followups[cid]?.n || 0, t: Date.now() }; salvar(); n++;
+    } catch (e) { if (!e.ritmo) log({ ev: 'erro_retomada_pausa', conversa: cid, erro: String(e).slice(0, 150) }); }
+  }
+}
+
+// ---------- confirmar durante o dia todas as reuniões marcadas (pelo radar e pelas outras SDR do CRM) ----------
+estado.confirmados_dia ||= {}; // atividade -> { t, conversa }
+async function confirmarReunioesDoDia(previa = false) { // previa: só lista quem receberia, sem enviar nem gravar
+  if (!previa && (estado.risco.nivel || MODO_MANUAL)) return;
+  const sp = agoraSP(), h = sp.getHours(); if (!previa && (h < 8 || h >= 18 || !janelaEm(sp))) return;
+  if (!previa && Date.now() - (estado.ultima_confirmacao_dia || 0) < 15 * 60_000) return; if (!previa) estado.ultima_confirmacao_dia = Date.now();
+  for (const [k, v] of Object.entries(estado.confirmados_dia)) if (Date.now() - v.t > 3 * 864e5) delete estado.confirmados_dia[k];
+  const de = new Date(Date.now() + 45 * 60_000).toISOString(), ate = new Date(Date.now() + 30 * 3600_000).toISOString();
+  const acts = await GET(`activities?select=id,title,date_time,responsible,contact_id,deal_id&type=eq.meeting&status=eq.pending&date_time=gte.${de}&date_time=lte.${ate}&order=date_time.asc&limit=60`);
+  const doRadar = Object.fromEntries(Object.values(estado.reunioes).map(r => [r.atividade, r])); const motivos = {}, mot = m => { motivos[m] = (motivos[m] || 0) + 1; }; let n = 0;
+  const hojeSP = diaSP(Date.now()), amanhaSP = diaSP(Date.now() + 864e5);
+  for (const a of acts) {
+    if (n >= 3) break;
+    try {
+      if (estado.confirmou[a.id]) { mot('lead_ja_confirmou'); continue; }
+      const rr = doRadar[a.id], recente = rr && ['d1', 'h2', 'm30'].some(k => rr.enviados?.[k] && Date.now() - new Date(rr.enviados[k]) < 20 * 3600_000);
+      if (estado.confirmados_dia[a.id] || recente || !a.contact_id) { mot(estado.confirmados_dia[a.id] ? 'ja_confirmada' : recente ? 'radar_ja_lembrou' : 'sem_contato'); continue; } // as do radar só entram se o lembrete d1/h2/m30 não saiu
+      const diaA = diaSP(new Date(a.date_time).getTime()), horaA = +new Date(a.date_time).toLocaleString('en-GB', { timeZone: TZ, hour: '2-digit', hour12: false });
+      if (diaA === amanhaSP && !(h >= 16 && horaA < 12)) { mot('amanha_so_de_tarde'); continue; } // de amanhã: só a de manhã cedo, confirmada na tarde anterior
+      if (diaA !== hojeSP && diaA !== amanhaSP) { mot('fora_do_dia'); continue; }
+      const [ct] = await GET(`contacts?select=id,name,phone&id=eq.${a.contact_id}`); if (!ct?.phone) { mot('sem_telefone'); continue; }
+      let tel = String(ct.phone).replace(/\D/g, ''); if (!tel.startsWith('55')) tel = '55' + tel; if (!/^55\d{10,11}$/.test(tel) || ehFoneCloser(tel) || optOutado(tel)) { mot('telefone_invalido_ou_optout'); continue; }
+      if (!previa && !podeEnviarAgora('resposta')) { mot('sem_vez_no_ritmo'); estado.ultima_confirmacao_dia = 0; break; } // confirmação é urgente: usa a cota de resposta e tenta de novo na próxima rodada
+      const primeiro = (ct.name || '').trim().split(/\s+/)[0], closer = (a.responsible || 'nosso especialista').split(' ')[0], quando = new Date(a.date_time).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).replace(':00', 'h').replace(':', 'h');
+      const dia = diaA === hojeSP ? 'hoje' : 'amanhã', texto = `${primeiro ? primeiro + ', ' : ''}passando pra confirmar nossa conversa ${dia} às ${quando} com ${closer}, nosso especialista. Segue de pé pra você? Se precisar mudar o horário, me fala por aqui que eu ajusto.`;
+      const [conv] = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,aguardando_resposta_desde&telefone=in.(${variantesTel(tel).join(',')})&order=ultima_mensagem_em.desc&limit=1`);
+      if (previa) { console.log(`  » ${ct.name} (${tel}) · reunião ${new Date(a.date_time).toLocaleString('pt-BR', { timeZone: TZ })} com ${a.responsible}${conv?.aguardando_resposta_desde ? ' · PULA: ele falou por último' : ''}\n    ${texto}`); n++; continue; }
+      if (conv?.aguardando_resposta_desde) { mot('lead_falou_por_ultimo'); continue; } // ele falou por último: o fluxo normal responde primeiro
+      if (conv && estado.envios.some(e => e.conversa_id === conv.id && e.t > Date.now() - 60 * 60_000)) { mot('falei_ha_menos_de_1h'); continue; } // já falei com ele há pouco
+      estado.confirmados_dia[a.id] = { t: Date.now(), conversa: conv?.id || null }; salvar(); // marca antes de enviar: nunca repete
+      if (conv) { conv.viaOutro = !!(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open'); await enviar(conv, [texto], 'resposta'); enfileirarAudio(conv, texto); }
+      else { const nm = await numeroParaNova(); const res = await crm({ numero_id: nm.id, telefone: tel, contact_id: ct.id, texto }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || ct.id); }
+      log({ ev: 'confirmacao_dia', atividade: a.id, lead: ct.name, closer: a.responsible, quando: a.date_time }); n++;
+    } catch (e) { if (!e.ritmo) log({ ev: 'erro_confirmacao_dia', atividade: a.id, erro: String(e).slice(0, 150) }); }
+  }
+  if (!previa) log({ ev: 'confirmacoes_rodada', candidatas: acts.length, enviadas: n, motivos });
+}
+
+
+// ---------- pós-reunião: acompanhamento educativo de quem já fez a reunião e está em negociação ----------
+// Ensina a precificar (quem não sabe a conta) e explica os pilares (quem não tem noção), retoma o ponto onde a conversa parou; nunca "vamos fechar". Playbook em docs/playbook-pos-reuniao.md
+estado.pos_reuniao ||= {}; // atividade -> { n, t, conversa, nivel }
+const POS_DIAS = [1, 4, 9, 14], POS_OBJETIVO = ['retomar o ponto exato onde a reunião parou usando a DOR e a explicação que o closer registrou no CRM (campos dor, objetivos, justificativa, resumo, objeção). Se existirem, abra com "Sabia que…" ligando a dor dele ao framework certo (funil de Ads, formação de preço, BCG/Ansoff, ciclo financeiro, P.L.A.C.E. ou AIDA), peça imagem_ia tipo framework com a etapa dele destacada, explique em 2 ou 3 frases e pergunte qual dúvida ficou. Se o CRM não tiver a dor, pergunte uma coisa só sobre ela', 'continuar o ensino: o passo seguinte da precificação ou o próximo pilar, resolvendo a dúvida pendente', 'ângulo novo: exemplo com a conta dele ou um case do nicho (situação, ação, número, só dos cases da lista) e ofereça o especialista para a dúvida que sobrou', 'descobrir por que não avançou: pergunte com leveza e sem cobrança o que pesou mais, oferecendo opções curtas (preço, momento, sócio ou decisor, dúvida técnica, outra proposta, outro) e peça uma palavra só. Se ele responder, preencha objecao com o motivo e a conversa vira viva; encerre com a porta aberta'];
+async function feedbackReuniao(previa = false) { // toda reunião realizada: pergunta ao lead como foi e se a expectativa ficou alinhada (uma vez por reunião)
+  if (!previa && (estado.risco.nivel || MODO_MANUAL || CFG.feedbackReuniao === false)) return;
+  const sp = agoraSP(), h = sp.getHours(), dow = sp.getDay(); if (!previa && (dow === 0 || h < 9 || h >= 22 || !janelaEm(sp))) return;
+  if (!previa && Date.now() - (estado.ultimo_feedback || 0) < 4 * 60_000) return; if (!previa) estado.ultimo_feedback = Date.now();
+  estado.feedback ||= {}; // atividade -> { t, contato, closer }
+  const acts = await GETTodos(`activities?select=id,date_time,responsible,contact_id,deal_id,result&type=eq.meeting&status=eq.done&date_time=gte.${new Date(Date.parse(PONTO_ZERO) - 7 * 864e5).toISOString()}&date_time=lte.${new Date(Date.now() - 2 * 3600_000).toISOString()}&order=date_time.desc`);
+  const motivos = {}, mot = m => { motivos[m] = (motivos[m] || 0) + 1; }, jaCt = new Set(Object.values(estado.feedback).map(x => x.contato)); let n = 0;
+  for (const a of acts) {
+    if (n >= 3) break;
+    try {
+      if (estado.feedback[a.id]) { mot('ja_perguntado'); continue; }
+      if (!a.contact_id || /cancel|no.?show|n[aã]o compareceu|n[aã]o atendeu|remarc/i.test(a.result || '')) { mot('sem_contato_ou_nao_aconteceu'); continue; }
+      if (jaCt.has(a.contact_id)) { estado.feedback[a.id] = { t: Date.now(), contato: a.contact_id, repetido: true }; mot('lead_ja_respondeu_sobre_outra_reuniao'); continue; } // segunda reunião do mesmo lead: não pergunta de novo
+      const [ct] = await GET(`contacts?select=id,name,phone&id=eq.${a.contact_id}`); if (!ct?.phone) { mot('sem_telefone'); continue; }
+      const closer = primeiroNomeDe(a.responsible) || 'nosso especialista', nome = nomeValido(ct.name) ? primeiroNomeDe(ct.name) + ', ' : '';
+      const texto = `${nome}aqui é o ${CFG.remetente.split(',')[0]}, da Place2u. Queria saber de ti: como foi a reunião com ${/^david/i.test(closer) ? 'a gente' : 'o ' + closer}? Ficou claro o que a gente entrega e isso bate com o que tu precisa hoje? Pode ser sincero, tua resposta me ajuda a melhorar.`.replace('o Amanda', 'a Amanda').replace('o Gabriela', 'a Gabriela').replace('o Rayssa', 'a Rayssa').replace('o Julia', 'a Julia');
+      if (previa) { console.log(`  » ${ct.name} · reunião ${new Date(a.date_time).toLocaleDateString('pt-BR', { timeZone: TZ })} com ${a.responsible}`); n++; continue; }
+      if (!podeEnviarAgora('feedback')) { mot('sem_vez_no_ritmo'); break; }
+      const ok = await enviarAoContato(ct, texto, 'feedback'); if (!ok) { mot('sem_vez_optout_ou_lead_falou_por_ultimo'); continue; }
+      estado.feedback[a.id] = { t: Date.now(), contato: a.contact_id, closer: a.responsible }; jaCt.add(a.contact_id); salvar(); n++;
+      log({ ev: 'feedback_reuniao', atividade: a.id, lead: ct.name, closer: a.responsible });
+      await notaAtividade(a.id, `🗣️ Perguntei ao lead como foi a reunião e se a expectativa ficou alinhada (${new Date().toLocaleString('pt-BR', { timeZone: TZ })}).`).catch(() => {});
+    } catch (e) { if (!e.ritmo) log({ ev: 'erro_feedback', atividade: a.id, erro: String(e).slice(0, 150) }); }
+  }
+  if (previa) console.log(`  reuniões realizadas na janela: ${acts.length} · motivos de quem ficou de fora: ${JSON.stringify(motivos)}`); else if (n || Object.keys(motivos).some(k => k !== 'ja_perguntado')) log({ ev: 'feedback_rodada', enviados: n, motivos });
+}
+async function ensinoCadencia(previa = false) { // cadência de ensino: leva cada lead por uma trilha de frameworks (1 micro-aula por dia), inclusive quem já fez reunião; o lead só aprende, ninguém vende nada
+  if (!previa && (estado.risco.nivel || MODO_MANUAL || !CFG.ensino)) return;
+  const sp = agoraSP(), h = sp.getHours(), dow = sp.getDay(); if (!previa && (dow === 0 || dow === 6 || h < 9 || h >= 22 || !janelaEm(sp))) return;
+  if (!previa && Date.now() - (estado.ultimo_ensino || 0) < 2 * 60_000) return; if (!previa) estado.ultimo_ensino = Date.now();
+  estado.ensino ||= {}; const hoje = diaSP(Date.now()), feitosHoje = Object.values(estado.ensino).filter(x => diaSP(x.t || 0) === hoje).length; if (!previa && feitosHoje >= CFG.ensinoMaxDia) return;
+  let combos = []; try { combos = JSON.parse(lerArq(path.join(CONH, 'frameworks-combos.json')) || '[]'); } catch { return; } if (!combos.length) return;
+  const reunioes = new Set((await GETTodos(`activities?select=contact_id,result&type=eq.meeting&status=eq.done&date_time=gte.${new Date(Date.now() - 45 * 864e5).toISOString()}`)).filter(a => !/cancel|no.?show|n[aã]o compareceu|n[aã]o atendeu/i.test(a.result || '')).map(a => a.contact_id));
+  const convs = await GET('whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,aguardando_resposta_desde,ultima_mensagem_em&status=in.(aguardando,aberta,encerrada)&aguardando_resposta_desde=is.null&order=ultima_mensagem_em.desc&limit=800'); // aguardando = a bola está com o lead; encerrada só entra quem já fez reunião
+  const etN = await etapasNutricao(), negoc = new Map((etN.length ? await GETTodos(`deals?select=id,contact_id,stage_id,responsible&status=eq.open&stage_id=in.(${etN.map(e => e.id).join(',')})`) : []).map(d => [d.contact_id, d])); // negócios em apresentação, proposta ou negociação
+  if (previa) console.log(`  conversas com a bola conosco: ${convs.length} · reunião feita (45 d): ${reunioes.size} · em negociação: ${negoc.size}`);
+  const peso = c => negoc.has(c.contact_id) ? 2 : reunioes.has(c.contact_id) ? 1 : 0; convs.sort((a, b) => peso(b) - peso(a)); // negociação primeiro, depois quem já fez reunião
+  const motivos = {}, mot = m => { motivos[m] = (motivos[m] || 0) + 1; }, vistosCt = new Set(); let n = 0;
+  for (const conv of convs) {
+    if (n >= 5 || (!previa && feitosHoje + n >= CFG.ensinoMaxDia)) break;
+    try {
+      if (!conv.contact_id || vistosCt.has(conv.contact_id)) { mot('contato_repetido_ou_sem_contato'); continue; } vistosCt.add(conv.contact_id);
+      const st0 = estado.fw_trilha?.[conv.id], en = Object.values(estado.ensino).filter(x => x === estado.ensino[conv.id] || x.contato === conv.contact_id).sort((a, b) => b.t - a.t)[0], dn = negoc.get(conv.contact_id); if (en && Date.now() - en.t < (dn ? 3 * 864e5 : 20 * 3600_000)) { mot(dn ? 'negociacao_intervalo_3_dias' : 'ja_ensinou_hoje'); continue; } // em negociação: 1 micro-aula a cada 3 dias
+      const nu = dn && estado.nutricao?.[dn.id]; if (nu && (nu.encerrado || nu.portaAberta || (nu.descanso_ate && Date.now() < nu.descanso_ate) || Date.now() - (nu.t || 0) < 2 * 864e5)) { mot('nutricao_recente_ou_em_descanso'); continue; }
+      if (conv.status === 'encerrada' && !reunioes.has(conv.contact_id) && !dn) { mot('encerrada_sem_reuniao'); continue; }
+      if (!conv.contact_id || estado.pausas?.[conv.id] || funilDaConversa(conv.id) || optOutado(String(conv.telefone || '').replace(/\D/g, '')) || ehFoneCloser(String(conv.telefone || '').replace(/\D/g, ''))) { mot('pausa_funil_optout_ou_interno'); continue; }
+      if (Object.values(estado.pos_reuniao || {}).some(x => x.conversa === conv.id && Date.now() - x.t < 2 * 864e5)) { mot('pos_reuniao_recente'); continue; }
+      if (Object.values(estado.feedback || {}).some(x => x.contato === conv.contact_id && !x.repetido && Date.now() - x.t < 2 * 864e5)) { mot('feedback_recente'); continue; }
+      const noNum = Object.values(estado.ensino).filter(x => x.numero === conv.numero_id && Date.now() - x.t < 3600_000).length; if (!previa && noNum >= 8) { mot('teto_por_numero_na_hora'); continue; } // no máximo 8 micro-aulas por hora em cada número
+      const [ultC] = await GET(`whatsapp_conversas?select=id,aguardando_resposta_desde&contact_id=eq.${conv.contact_id}&order=ultima_mensagem_em.desc&limit=1`); if (ultC && (ultC.id !== conv.id || ultC.aguardando_resposta_desde)) { mot('nao_e_a_conversa_mais_recente_do_lead'); continue; }
+      if (estado.agendados?.[conv.id] || (await GET(`activities?select=id&contact_id=eq.${conv.contact_id}&type=in.(meeting,call,follow_up)&status=eq.pending&date_time=gte.${new Date().toISOString()}&limit=1`)).length) { mot('atividade_futura'); continue; }
+      if ((await GET(`deals?select=id&contact_id=eq.${conv.contact_id}&status=eq.won&limit=1`)).length) { mot('ja_cliente'); continue; }
+      const [d] = await GET(`deals?select=id,status&contact_id=eq.${conv.contact_id}&status=eq.open&limit=1`); if (!d) { mot('sem_negocio_aberto'); continue; }
+      const msgs = (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=40`)).reverse(), ult = msgs[msgs.length - 1];
+      if (!ult || ult.direcao !== 'saida') { mot('ultima_nao_e_nossa'); continue; }
+      if (msgs.some(m => m.direcao === 'saida' && !ehMinha(m) && Date.now() - new Date(m.enviada_em) < 3 * 864e5)) { mot('humano_falou_ha_menos_de_3_dias'); continue; }
+      if (Date.now() - new Date(ult.enviada_em) < 20 * 3600_000) { mot('mensagem_ha_menos_de_20h'); continue; }
+      conv.viaOutro = !!(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open');
+      const ctx = await contextoLead(conv), { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; conv.nome_contato ||= ctx.nome || '';
+      let resumo = ''; if (dn || reunioes.has(conv.contact_id)) { try { const [mt] = await GET(`activities?select=notes,result,responsible,date_time&contact_id=eq.${conv.contact_id}&type=eq.meeting&status=eq.done&order=date_time.desc&limit=1`); resumo = [mt?.result, mt?.notes, ctx.negocio?.notas].filter(Boolean).join('\n').replace(/\s+\n/g, '\n').slice(0, 1500); } catch {} }
+      const texto = norm([resumo, ...Object.values(ctx.campos || {}), ...msgs.filter(m => m.direcao === 'entrada').slice(-6).map(m => m.conteudo || '')].join(' ')), usaAds = /\bads\b|\broas\b|\bacos\b|campanha|anuncio pago|trafego pago/.test(texto);
+      const vistos = en?.vistos || [], pendente = c => c.trilha.some(x => !vistos.includes(x)), pelaDor = combos.find(c => { try { return new RegExp(c.regex).test(texto); } catch { return false; } });
+      const ordem = [st0 && combos.find(c => c.nome === st0.nome), pelaDor, combos.find(c => c.nome === (usaAds ? 'ads-sem-retorno' : 'margem-aperta')), ...combos].filter(Boolean); // trilha atual, depois a da dor dele, depois as demais: ao terminar um tema, alterna para o próximo
+      const casa = ordem.find(pendente); if (!casa) { mot('tudo_ensinado'); continue; }
+      const st = st0 && st0.nome === casa.nome ? st0 : { nome: casa.nome, i: -1, h: '', t: 0 }; let prox = st.i + 1; while (prox < casa.trilha.length && vistos.includes(casa.trilha[prox])) prox++; if (prox >= casa.trilha.length) { mot('trilha_concluida'); continue; }
+      const arq = casa.trilha[prox], digest = cortarResumo(lerArq(path.join(CONH, 'digest', arq))); if (!digest) { mot('framework_sem_arquivo'); continue; }
+      if (previa === true) { console.log(`  » ${conv.nome_contato} · ${dn ? 'EM NEGOCIAÇÃO' : reunioes.has(conv.contact_id) ? 'já fez reunião' : 'sem reunião'}${resumo ? ' · com resumo da reunião' : ''} · trilha ${casa.nome} passo ${prox + 1} de ${casa.trilha.length} (${arq})`); n++; continue; }
+      if (!previa && !podeEnviarAgora('ensino')) { mot('sem_vez_no_ritmo'); estado.ultimo_ensino = Date.now() - 100_000; break; } // sem vez agora: tenta de novo em ~20 s, não espera 2 min
+      const extra = `MODO ENSINO (trilha "${casa.nome}", passo ${prox + 1} de ${casa.trilha.length}${dn ? `; ele está em NEGOCIAÇÃO com ${(dn.responsible || 'o especialista').split(' ')[0]}: leia o resumo da reunião abaixo, identifique a dificuldade dele e o nível de consciência (N0 sem noção, N1 vende sem conta, N2 opera com dúvida pontual, N3 técnico) e ensine exatamente o ponto que trava (Ads, ACOS, ROAS, preço ou margem) no nível dele. Não fale de proposta, valor, desconto, condição, prazo de decisão nem pressione; a negociação é do closer` : reunioes.has(conv.contact_id) ? '; ele já fez reunião com a gente, retome com leveza e pergunte como está a situação dele' : ''}).${resumo ? `\n## Resumo da reunião e notas do negócio (INTERNO: use para entender a dor, nunca cite que leu)\n${resumo}\n` : ''} Objetivo: o lead APRENDER e subir o nível de consciência, nunca comprar. Use somente o framework abaixo, só este passo, uma ideia. ${usaAds ? 'Ele já faz Ads: fale de acompanhar o resultado e ir chegando ao ROAS alvo aos poucos, pela margem dele, sem mexer em tudo de uma vez. ' : ''}Abra DIRETO com "Sabia que…" (sem "opa, tudo certo?", sem "fiquei pensando", sem saudação longa) ligado ao caso dele (usa a dor, o nicho e o que ele já disse), explique em 2 ou 3 frases curtas, proponha o exercício de 5 minutos e termine com UMA pergunta. Se ajudar, peça imagem_ia tipo framework. Escreva 1 mensagem, até ~500 caracteres, na voz do David (tu, pra, tá, sem travessão), em tom de afirmação ("faça isso", "pega o produto X e calcula"), sem falar de ti em primeira pessoa, e termine com UMA única pergunta simples e aberta. Pode ensinar os degraus ou passos do framework juntos se ficarem curtos. Use acao "responder". Não preencha agendamento, não fale de valor, serviço, proposta, condição nem convide pra reunião; NUNCA mande planilha, arquivo ou link. Dê o passo a passo em texto. Pode dizer que dá pra chegar a bons resultados, nunca garantir. Se citar prova de resultado, use UM case da lista de cases do prompt (mesmo nicho ou mesmo canal), com o nome do cliente e só os números que estão escritos nele; sem case parecido, não cite número nenhum.\n\n## Framework deste passo (${arq})\n${digest}`;
+      const r = gerar(montarPrompt(conv, ctxPrompt, msgs, extra)); const txts = (r.mensagens || []).map(x => x.trim()).filter(Boolean).slice(0, 1);
+      if (previa) { console.log(`\n=== ${conv.nome_contato} · ${dn ? 'negociação' : 'reunião feita'} · ${casa.nome} passo ${prox + 1} (${arq})\n${txts.join('\n')}${r.imagem_ia?.pedido ? '\n[imagem: ' + r.imagem_ia.pedido.slice(0, 160) + ']' : ''}`); n++; continue; }
+      if (r.acao !== 'responder' || !txts.length) { estado.ensino[conv.id] = { ...(estado.ensino[conv.id] || {}), t: Date.now(), contato: conv.contact_id, pulo: true }; salvar(); log({ ev: 'ensino_sem_mensagem', conversa: conv.id, motivo: r.motivo }); continue; }
+      await enviar(conv, txts, 'ensino'); n++; // o estado só é gravado depois que a mensagem saiu
+      st.i = prox; st.t = Date.now(); st.ens = 1; estado.fw_trilha ||= {}; estado.fw_trilha[conv.id] = st; estado.ensino[conv.id] = { t: Date.now(), trilha: casa.nome, passo: prox + 1, contato: conv.contact_id, numero: conv.numero_id, vistos: [...(en?.vistos || []), arq] }; salvar();
+      log({ ev: 'ensino_cadencia', conversa: conv.id, nome: conv.nome_contato, trilha: casa.nome, passo: prox + 1, arquivo: arq, negociacao: !!dn, mensagens: txts });
+      enfileirarAudio(conv, txts[0], r);
+      if (CFG.imagemIA && IMG_FW[arq] && podeImagem(conv.id)) { estado.fila_midia.push({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: { tipo: 'framework', fw: arq, legenda: IMG_FW[arq][0] }, t: Date.now() }); salvar(); } // toda micro-aula leva o diagrama do framework
+      await planilha({ tipo: 'conversa', nome: conv.nome_contato, telefone: conv.telefone, conversa_id: conv.id, acao: 'ensino ' + casa.nome + ' ' + (prox + 1), linhas: txts.map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
+    } catch (e) { if (!e.ritmo) log({ ev: 'erro_ensino', conversa: conv.id, erro: String(e).slice(0, 150) }); }
+  }
+  if (previa) console.log('  motivos de quem ficou de fora: ' + JSON.stringify(motivos)); else log({ ev: 'ensino_rodada', enviados: n, motivos });
+}
+async function posReuniao(previa = false) {
+  if (!previa && (estado.risco.nivel || MODO_MANUAL || CFG.posReuniao === false)) return;
+  const sp = agoraSP(), h = sp.getHours(), dow = sp.getDay(); if (!previa && (dow === 0 || dow === 6 || h < 9 || h >= 18 || !janelaEm(sp))) return;
+  if (!previa && Date.now() - (estado.ultimo_pos_reuniao || 0) < 20 * 60_000) return; if (!previa) estado.ultimo_pos_reuniao = Date.now();
+  const hoje = diaSP(Date.now()), enviadosHoje = Object.values(estado.pos_reuniao).filter(x => diaSP(x.t || 0) === hoje).length; if (!previa && enviadosHoje >= CFG.posReuniaoMaxDia) return;
+  const acts = await GET(`activities?select=id,date_time,responsible,contact_id,deal_id,result&type=eq.meeting&status=eq.done&date_time=gte.${new Date(Date.now() - 16 * 864e5).toISOString()}&date_time=lte.${new Date(Date.now() - 20 * 3600_000).toISOString()}&order=date_time.asc&limit=80`);
+  const motivos = {}, mot = m => { motivos[m] = (motivos[m] || 0) + 1; }; let n = 0; const playbook = lerArq(path.join(HERE, 'docs', 'playbook-pos-reuniao.md'));
+  for (const a of acts) {
+    if (n >= 2) break;
+    try {
+      if (!a.contact_id || !a.deal_id || /cancel|no.?show|n[aã]o compareceu|n[aã]o atendeu/i.test(a.result || '')) { mot('sem_contato_deal_ou_cancelada'); continue; }
+      const st = estado.pos_reuniao[a.id] || { n: 0, t: 0 }; if (st.n >= POS_DIAS.length) { mot('toques_esgotados'); continue; }
+      const dias = (Date.now() - new Date(a.date_time)) / 864e5; if (dias < POS_DIAS[st.n] || (st.t && Date.now() - st.t < 2 * 864e5)) { mot('fora_do_dia_da_regua'); continue; } // próximo toque no dia da régua, com 2 dias de folga entre toques
+      const [d] = await GET(`deals?select=id,status,responsible&id=eq.${a.deal_id}`); if (!d || d.status !== 'open') { mot('negocio_nao_aberto'); continue; } // ganho ou perdido: o acompanhamento acaba
+      const [ct] = await GET(`contacts?select=id,name,phone&id=eq.${a.contact_id}`); if (!ct?.phone) { mot('sem_telefone'); continue; }
+      let tel = String(ct.phone).replace(/\D/g, ''); if (!tel.startsWith('55')) tel = '55' + tel; if (!/^55\d{10,11}$/.test(tel) || ehFoneCloser(tel) || optOutado(tel)) { mot('telefone_invalido_interno_ou_optout'); continue; }
+      const [conv] = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,aguardando_resposta_desde&telefone=in.(${variantesTel(tel).join(',')})&order=ultima_mensagem_em.desc&limit=1`);
+      if (!conv || !['aberta', 'aguardando'].includes(conv.status) || conv.aguardando_resposta_desde || estado.pausas?.[conv.id] || funilDaConversa(conv.id)) { mot(!conv ? 'sem_conversa' : conv.aguardando_resposta_desde ? 'lead_falou_por_ultimo' : 'conversa_fechada_pausa_ou_funil'); continue; } // sem conversa para continuar, ele falou por último (o fluxo normal responde), em pausa, ou o funil já cuida
+      const msgs = (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=40`)).reverse(), ult = msgs[msgs.length - 1];
+      if (!ult || ult.direcao !== 'saida') { mot('ultima_msg_nao_e_nossa'); continue; }
+      if (msgs.some(m => m.direcao === 'saida' && !ehMinha(m) && Date.now() - new Date(m.enviada_em) < 3 * 864e5)) { mot('closer_falou_ha_menos_de_3_dias'); continue; } // o closer falou nos últimos 3 dias: a conversa é dele
+      if (Date.now() - new Date(ult.enviada_em) < 20 * 3600_000) { mot('mensagem_ha_menos_de_20h'); continue; } // 1 mensagem por dia
+      if (previa) { console.log(`  » ${ct.name} (${tel}) · reunião ${new Date(a.date_time).toLocaleDateString('pt-BR', { timeZone: TZ })} com ${a.responsible} · toque ${st.n + 1} de 4 (D+${POS_DIAS[st.n]})`); n++; continue; }
+      if (!podeEnviarAgora('proativo')) break;
+      conv.viaOutro = !!(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open');
+      const ctx = await contextoLead(conv); const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx;
+      const extra = `MODO PÓS-REUNIÃO (toque ${st.n + 1} de ${POS_DIAS.length}, D+${POS_DIAS[st.n]} depois da reunião com ${(a.responsible || 'o especialista').split(' ')[0]}). Objetivo deste toque: ${POS_OBJETIVO[st.n]}. Identifique o nível de conhecimento dele (N0, N1, N2 ou N3; na dúvida, o mais baixo; sem informação, desconhecido) e preencha nivel_posreuniao. Escreva 1 mensagem, até ~500 caracteres, na voz do David. Use acao "responder". Não preencha agendamento e não fale de valor, condição ou fechamento.\n\n${playbook}`;
+      const r = gerar(montarPrompt(conv, ctxPrompt, msgs, extra)); const txts = (r.mensagens || []).map(x => x.trim()).filter(Boolean).slice(0, 1);
+      log({ ev: 'pos_reuniao', atividade: a.id, conversa: conv.id, nome: ct.name, toque: st.n + 1, nivel: r.nivel_posreuniao || 'desconhecido', mensagens: txts });
+      if (r.acao !== 'responder' || !txts.length) continue;
+      estado.pos_reuniao[a.id] = { n: st.n + 1, t: Date.now(), conversa: conv.id, nivel: r.nivel_posreuniao || 'desconhecido' }; salvar(); // marca antes de enviar: nunca repete o toque
+      await enviar(conv, txts, 'proativo'); n++; enfileirarAudio(conv, txts[0], r);
+      if (r.imagem_ia?.pedido && CFG.imagemIA && podeImagem(conv.id)) { estado.fila_midia.push({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: r.imagem_ia, t: Date.now() }); salvar(); }
+      await planilha({ tipo: 'conversa', nome: ct.name, telefone: tel, conversa_id: conv.id, acao: 'pós-reunião ' + (st.n + 1), linhas: txts.map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
+    } catch (e) { if (!e.ritmo) log({ ev: 'erro_pos_reuniao', atividade: a.id, erro: String(e).slice(0, 150) }); }
+  }
+  if (previa) console.log('  motivos de quem ficou de fora: ' + JSON.stringify(motivos));
+}
+
+
+// ---------- cliente confirmou a reunião: para de mandar mensagem, marca "Confirmada" no CRM e leva o negócio para o funil do closer ----------
+estado.confirmou ||= {}; // atividade -> { t, conversa }
+estado.links ||= {};     // atividade -> link da call (capturado quando o radar cria o evento)
+estado.link_enviado ||= {}; // atividade -> { t }
+const CONFIRMOU_RE = /^\s*(👍|✅|🙏|👌|ok\b|okay|sim\b|isso|pode\b|pode sim|pode ser|confirmad|confirmo|combinad|fechad|beleza|blz|t[aá] bom|t[aá] [oó]timo|t[aá] certo|t[aá] confirmado|certo\b|perfeito|show\b|claro|com certeza|[oó]timo|bora|segue|mant[eé]m|estarei|estaremos|t[oô] dentro|t[oô] l[aá]|vou sim|estou l[aá]|pode confirmar)/i;
+let etapaApresentacaoCache = null;
+async function etapaApresentacao() { // etapa "Apresentação comercial" do funil do closer
+  if (etapaApresentacaoCache) return etapaApresentacaoCache;
+  const fn = await GET('funnels?select=id,name'), ids = idsDoCloser(fn); if (!ids.length) return null;
+  const et = await GET(`funnel_stages?select=id,name,funnel_id&funnel_id=in.(${ids.join(',')})`);
+  return (etapaApresentacaoCache = et.find(e => /apresenta/i.test(e.name))?.id || null);
+}
+async function registrarConfirmacaoDoLead(conv, ctx) { // devolve true se registrou
+  const rm = ctx.reuniao_ja_marcada; if (!rm?.atividade_id || estado.confirmou[rm.atividade_id]) return false;
+  estado.confirmou[rm.atividade_id] = { t: Date.now(), conversa: conv.id }; salvar();
+  try { if (ctx.negocio_id) { await marcarConfirmada(ctx.negocio_id); const et = await etapaApresentacao(); if (et) await PATCH(`deals?id=eq.${ctx.negocio_id}`, { stage_id: et, status: 'open' }); } }
+  catch (e) { log({ ev: 'erro_confirmacao_crm', conversa: conv.id, erro: String(e).slice(0, 150) }); }
+  log({ ev: 'reuniao_confirmada_pelo_lead', conversa: conv.id, nome: conv.nome_contato, atividade: rm.atividade_id, negocio: ctx.negocio_id, etapa: 'Apresentação comercial' });
+  const tel = CFG.closerFones[normNome(rm.com)]; if (tel) alertar(`✅ *${conv.nome_contato || 'O lead'}* confirmou a reunião de ${rm.quando}. O negócio foi para Apresentação comercial no seu funil. Eu mando o link da call 25 minutos antes.`, [tel]).catch(() => {});
+  return true;
+}
+// 25 minutos antes: manda o link da call ao lead (reuniões de qualquer SDR)
+function acharLink(o, d = 0) { if (!o || d > 6) return null; if (typeof o === 'string') return /https?:\/\/\S*(meet\.google\.com|zoom\.us|teams\.microsoft|teams\.live)\S*/i.test(o) ? o.match(/https?:\/\/\S+/)[0] : null; if (typeof o === 'object') for (const v of Object.values(o)) { const r = acharLink(v, d + 1); if (r) return r; } return null; }
+async function enviarLinkDaCall() {
+  if (estado.risco.nivel || MODO_MANUAL) return;
+  const de = new Date(Date.now() + 15 * 60_000).toISOString(), ate = new Date(Date.now() + 27 * 60_000).toISOString();
+  const acts = await GET(`activities?select=id,date_time,responsible,contact_id,deal_id,notes&type=eq.meeting&status=eq.pending&date_time=gte.${de}&date_time=lte.${ate}&order=date_time.asc&limit=20`);
+  for (const a of acts) {
+    try {
+      if (estado.link_enviado[a.id]) continue;
+      const link = estado.links[a.id] || acharLink(a.notes);
+      if (!link && !estado.confirmou[a.id]) { estado.link_enviado[a.id] = { t: Date.now(), semLink: true }; salvar(); log({ ev: 'link_call_ausente', atividade: a.id, closer: a.responsible }); continue; } // quem não confirmou recebe a 2ª confirmação em áudio; o closer recebe o lembrete de 30 min
+      if (!link) log({ ev: 'link_call_ausente', atividade: a.id, closer: a.responsible }); // quem confirmou recebe o lembrete mesmo sem o link; o closer manda o link
+      const [ct] = a.contact_id ? await GET(`contacts?select=id,name,phone&id=eq.${a.contact_id}`) : []; if (!ct?.phone) continue;
+      let tel = String(ct.phone).replace(/\D/g, ''); if (!tel.startsWith('55')) tel = '55' + tel; if (!/^55\d{10,11}$/.test(tel) || ehFoneCloser(tel) || optOutado(tel)) continue;
+      if (!podeEnviarAgora('resposta')) continue; // tenta de novo na próxima rodada (janela de 12 min)
+      const primeiro = primeiroNomeDe(ct.name), hora = new Date(a.date_time).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).replace(':00', 'h').replace(':', 'h'), closer = primeiroNomeDe(a.responsible) || 'nosso especialista';
+      const texto = link ? `${primeiro ? primeiro + ', ' : ''}daqui a pouco, às ${hora}, a gente se vê por esse link: ${link}\nÉ com o ${closer}, nosso especialista. Qualquer imprevisto me avisa por aqui.` : `${primeiro ? primeiro + ', ' : ''}daqui a pouco, às ${hora}, é a tua reunião com o ${closer}, nosso especialista. Ele te manda o link da call por aqui. Qualquer imprevisto me avisa.`;
+      const [conv] = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status&telefone=in.(${variantesTel(tel).join(',')})&order=ultima_mensagem_em.desc&limit=1`);
+      estado.link_enviado[a.id] = { t: Date.now() }; salvar(); // marca antes de enviar: nunca repete
+      if (conv) { conv.viaOutro = !!(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open'); await enviar(conv, [texto], 'resposta'); }
+      else { const nm = await numeroParaNova(); const res = await crm({ numero_id: nm.id, telefone: tel, contact_id: ct.id, texto }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || ct.id); }
+      log({ ev: 'link_call_enviado', atividade: a.id, lead: ct.name, closer: a.responsible, quando: a.date_time });
+    } catch (e) { if (e.ritmo) { delete estado.link_enviado[a.id]; salvar(); } else log({ ev: 'erro_link_call', atividade: a.id, erro: String(e).slice(0, 150) }); }
+  }
+}
+
+// ---------- áudio de confirmação para todos: "Bom dia, posso confirmar sua reunião às ...?" (direto e reto, na voz do David) ----------
+const NUM_EXT = ['zero', 'uma', 'duas', 'três', 'quatro', 'cinco', 'seis', 'sete', 'oito', 'nove', 'dez', 'onze', 'doze'];
+function horaFalada(d) { // como se fala: "às duas da tarde", "à uma e meia da tarde", "ao meio-dia", "às sete e meia da noite"
+  const l = new Date(new Date(d).toLocaleString('en-US', { timeZone: TZ })), h = l.getHours(), m = l.getMinutes();
+  const min = m === 0 ? '' : m === 30 ? ' e meia' : m === 15 ? ' e quinze' : m === 45 ? ' e quarenta e cinco' : ' e ' + ({ 10: 'dez', 20: 'vinte', 40: 'quarenta', 50: 'cinquenta' }[m] || m);
+  if (h === 12) return 'ao meio-dia' + min;
+  const h12 = h > 12 ? h - 12 : h, periodo = h < 12 ? 'da manhã' : h < 18 ? 'da tarde' : 'da noite';
+  return `${h12 === 1 ? 'à' : 'às'} ${NUM_EXT[h12]}${min} ${periodo}`;
+}
+const saudacaoSP = (d = agoraSP()) => { const h = d.getHours(); return h >= 18 ? 'boa noite' : h >= 12 ? 'boa tarde' : 'bom dia'; }; // horário de Brasília: 7h–11h59 bom dia, 12h–17h59 boa tarde, 18h–23h59 boa noite
+const cap1 = t => String(t || '').replace(/^./, c => c.toUpperCase());
+const PEDIDO_AUDIO_CONF = path.join(HERE, 'pedidos', 'audio-confirmar-todos');
+let audioConfOcupado = false;
+estado.audio_enviado_dia ||= {}; estado.audio_segundo_dia ||= {}; // atividade -> { t }: 1º áudio (7h) e 2º áudio (25 min antes)
+async function audioConfirmarTodos(previa = false, periodico = false, modo = 'perguntar', opc = {}) { // periodico: roda sozinho durante o dia (8h às 18h; as de amanhã de manhã só a partir das 16h); sem periodico: pedido do David, vale qualquer hora
+  if (audioConfOcupado && !previa) return;
+  if (periodico) { const sp = agoraSP(), hh = sp.getHours(), chave = modo === 'segundo' ? 'ultima_audio_seg' : 'ultima_audio_conf'; if (estado.risco.nivel || MODO_MANUAL || hh < 7 || hh >= 20 || !janelaEm(sp) || Date.now() - (estado[chave] || 0) < (modo === 'segundo' ? 4 : 15) * 60_000) return; estado[chave] = Date.now(); }
+  for (const m of [estado.audio_enviado_dia, estado.audio_segundo_dia]) for (const [k, v] of Object.entries(m)) if (Date.now() - v.t > 2 * 864e5) delete m[k];
+  if (!previa) audioConfOcupado = true;
+  try {
+    const agora = Date.now(), acts = await GET(`activities?select=id,date_time,responsible,contact_id&type=eq.meeting&status=eq.pending&date_time=gte.${new Date(agora + (modo === 'segundo' ? 8 : 30) * 60_000).toISOString()}&date_time=lte.${new Date(agora + (modo === 'segundo' ? 32 * 60_000 : 20 * 3600_000)).toISOString()}&order=date_time.asc&limit=80`);
+    const hojeSP = diaSP(agora), amanhaSP = diaSP(agora + 864e5), h = agoraSP().getHours(), saud = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite', cand = [], motivos = {}, mot = m => { motivos[m] = (motivos[m] || 0) + 1; };
+    for (const a of acts) {
+      const dia = diaSP(new Date(a.date_time).getTime()), horaA = +new Date(a.date_time).toLocaleString('en-GB', { timeZone: TZ, hour: '2-digit', hour12: false });
+      if (dia !== hojeSP) { mot('fora_do_dia'); continue; } // 7h: todas as reuniões do dia
+      if (modo === 'lembrar') { if (!estado.confirmou[a.id] || estado.lembrou?.[a.id] || dia !== hojeSP || new Date(a.date_time) - agora < 100 * 60_000) { mot('fora_do_lembrete'); continue; } }
+      else if (modo === 'segundo') { if (estado.confirmou[a.id] || !estado.audio_enviado_dia[a.id] || estado.audio_segundo_dia[a.id] || Date.now() - estado.audio_enviado_dia[a.id].t < 60 * 60_000) { mot('fora_do_segundo_envio'); continue; } }
+      else { if (estado.confirmou[a.id]) { mot('ja_confirmou'); continue; } if (estado.audio_enviado_dia[a.id] && (!opc.todos || Date.now() - estado.audio_enviado_dia[a.id].t < 30 * 60_000)) { mot('ja_recebeu_audio'); continue; } if (!opc.todos && estado.confirmados_dia[a.id]) { mot('ja_recebeu_confirmacao'); continue; } }
+      const [ct] = a.contact_id ? await GET(`contacts?select=id,name,phone&id=eq.${a.contact_id}`) : []; if (!ct?.phone) { mot('sem_telefone'); continue; }
+      let tel = String(ct.phone).replace(/\D/g, ''); if (!tel.startsWith('55')) tel = '55' + tel; if (!/^55\d{10,11}$/.test(tel) || ehFoneCloser(tel) || optOutado(tel)) { mot('telefone_invalido_ou_optout'); continue; }
+      const [conv] = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,aguardando_resposta_desde&telefone=in.(${variantesTel(tel).join(',')})&order=ultima_mensagem_em.desc&limit=1`);
+      if (conv?.aguardando_resposta_desde) { mot('lead_falou_por_ultimo'); continue; }
+      cand.push({ a, ct, tel, conv, modo, abrir: conv && conv.status === 'aberta' && !(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open'), texto: modo === 'segundo' ? `${cap1(saudacaoSP())}, David aqui, da Place. Lembra da nossa reunião daqui a pouco, ${horaFalada(a.date_time)}? [pausa] Posso confirmar?` : modo === 'lembrar' ? `${cap1(saudacaoSP())}, David aqui, da Place, passando pra lembrar que você confirmou uma reunião com meu especialista, ${horaFalada(a.date_time)}. [pausa] Tá tudo certo?` : `${cap1(saudacaoSP())}, David aqui, da Place. Lembra que temos uma reunião ${dia === amanhaSP ? 'amanhã' : 'hoje'} ${horaFalada(a.date_time)}? [pausa] Posso confirmar?` });
+    }
+    if (previa) { console.log(`Áudios de confirmação que sairiam agora (${cand.length}); nada é enviado. Motivos de quem ficou de fora: ${JSON.stringify(motivos)}`); for (const c of cand) console.log(`  » ${c.ct.name} (${mascTel(c.tel)}) · ${new Date(c.a.date_time).toLocaleString('pt-BR', { timeZone: TZ })} com ${c.a.responsible}\n    "${c.texto}"`); return; }
+    if (!cand.length) { log({ ev: 'audio_conf_todos', candidatos: 0, motivos }); return; }
+    log({ ev: 'audio_conf_plano', com_audio: cand.filter(c => c.abrir).length, so_texto: cand.filter(c => !c.abrir).length });
+    // gera um áudio por texto distinto, todos de uma vez (o modelo carrega uma vez só)
+    const comAudio = cand; // todos recebem o áudio; sem conversa aberta, uma frase curta abre a conversa antes (o CRM só aceita arquivo em conversa aberta)
+    let bons = {};
+    if (comAudio.length) {
+      const textos = [...new Set(comAudio.map(c => c.texto))], pasta = path.join(VOZ, 'out'); fs.mkdirSync(pasta, { recursive: true });
+      const itens = textos.map((t, i) => ({ texto: falarPt(t), original: t, saida: path.join(pasta, `conf-${Date.now()}-${i}.ogg`) })), jl = path.join(pasta, `lote-${Date.now()}.json`);
+      fs.writeFileSync(jl, JSON.stringify(itens.map(({ texto, saida }) => ({ texto, saida }))));
+      const g = await spawnA(PYVOZ, ['-I', path.join(VOZ, 'falar.py'), '--lote', jl], { timeout: 1_800_000 });
+      let lote; try { lote = JSON.parse(g.stdout.trim().split('\n').pop()).lote; } catch { log({ ev: 'erro_audio_conf_todos', erro: (g.stderr || g.stdout).slice(-300) }); return; }
+      const t = await spawnA(PY, ['-I', path.join(HERE, 'transcrever.py'), ...itens.map(i => i.saida)], { timeout: 600_000 }); let ouvido = {}; try { ouvido = JSON.parse(t.stdout.trim().split('\n').pop()); } catch {}
+      bons = {}; for (const it of itens) { const r = lote?.find(x => x.arquivo === it.saida); const sim = Math.max(similaridade(it.texto.replace(/\[pausa\]/g, ' '), ouvido[it.saida] || ''), similaridade(it.original.replace(/\[pausa\]/g, ' '), ouvido[it.saida] || '')); if (r?.ok && sim >= 0.6) bons[it.original] = it.saida; else log({ ev: 'audio_conf_reprovado', texto: it.original, similaridade: Math.round(sim * 100) / 100 }); }
+    }
+    let n = 0;
+    for (const c of cand.filter(c => !bons[c.texto])) { // áudio reprovado na conferência: sai o texto
+      try {
+        const primeiro = primeiroNomeDe(c.ct.name), txt = c.modo === 'segundo' ? `${cap1(saudacaoSP())}${primeiro ? ', ' + primeiro : ''}, aqui é o David, da Place. Lembra da nossa reunião daqui a pouco, ${horaFalada(c.a.date_time)}? Posso confirmar?` : c.modo === 'lembrar' ? `${cap1(saudacaoSP())}${primeiro ? ', ' + primeiro : ''}, aqui é o David, da Place, passando pra lembrar que você confirmou uma reunião com meu especialista, ${horaFalada(c.a.date_time)}. Tá tudo certo?` : `${cap1(saudacaoSP())}${primeiro ? ', ' + primeiro : ''}, aqui é o David, da Place. Lembra que temos uma reunião hoje ${horaFalada(c.a.date_time)}? Posso confirmar?`;
+        const nm = await numeroParaNova(); if (c.modo === 'lembrar') (estado.lembrou ||= {})[c.a.id] = { t: Date.now() }; else if (c.modo === 'segundo') estado.audio_segundo_dia[c.a.id] = { t: Date.now() }; else { estado.confirmados_dia[c.a.id] = { t: Date.now(), conversa: c.conv?.id || null }; estado.audio_enviado_dia[c.a.id] = { t: Date.now() }; } salvar();
+        const res = await crm({ numero_id: nm.id, telefone: c.tel, contact_id: c.ct.id, texto: txt }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || c.ct.id); n++;
+        log({ ev: 'audio_conf_enviado', atividade: c.a.id, lead: c.ct.name, closer: c.a.responsible, quando: c.a.date_time, texto: txt, formato: 'texto (sem conversa aberta)' });
+      } catch (e) { if (c.modo === 'segundo') delete estado.audio_segundo_dia[c.a.id]; else { delete estado.confirmados_dia[c.a.id]; delete estado.audio_enviado_dia[c.a.id]; } if (estado.lembrou) delete estado.lembrou[c.a.id]; salvar(); log({ ev: 'erro_audio_conf', atividade: c.a.id, erro: String(e).slice(0, 150) }); }
+    }
+    for (const c of comAudio) {
+      const arq = bons[c.texto]; if (!arq) continue;
+      try {
+        if (!podeEnviarAgora('resposta')) { await new Promise(r => setTimeout(r, 30_000)); } // o fila crm() espaça os envios; aqui só respeita o teto por hora
+        const midia = { base64: `data:audio/ogg;base64,${fs.readFileSync(arq).toString('base64')}`, nome: path.basename(arq), tipo: 'audio', mime: 'audio/ogg' };
+        let convId = c.abrir ? c.conv.id : null;
+        if (!c.abrir) { // abre a conversa com uma frase curta e só então manda o áudio
+          const primeiro = primeiroNomeDe(c.ct.name), nm = await numeroParaNova(), abertura = `${cap1(saudacaoSP())}${primeiro ? ', ' + primeiro : ''}! Vou te mandar um áudio rápido sobre a sua reunião ${c.modo === 'segundo' ? 'daqui a pouco' : 'de hoje'}.`;
+          const r0 = await crm({ numero_id: nm.id, telefone: c.tel, contact_id: c.ct.id, texto: abertura }); if (r0?.wa_id) estado.meus_wa[r0.wa_id] = 1; marcarEnvio(r0?.conversa_id || c.ct.id); convId = r0?.conversa_id || null;
+          if (!convId) { const [cv] = await GET(`whatsapp_conversas?select=id&telefone=in.(${variantesTel(c.tel).join(',')})&order=ultima_mensagem_em.desc&limit=1`); convId = cv?.id || null; }
+          if (!convId) throw new Error('conversa não abriu depois da frase de abertura');
+        }
+        if (c.modo === 'lembrar') (estado.lembrou ||= {})[c.a.id] = { t: Date.now() }; else if (c.modo === 'segundo') estado.audio_segundo_dia[c.a.id] = { t: Date.now() }; else { estado.confirmados_dia[c.a.id] = { t: Date.now(), conversa: c.conv?.id || null, audio: true }; estado.audio_enviado_dia[c.a.id] = { t: Date.now() }; } salvar(); // marca antes de enviar: nunca repete
+        const res = await crm({ conversa_id: convId, texto: '', midia });
+        if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || convId || c.ct.id); n++;
+        log({ ev: 'audio_conf_enviado', atividade: c.a.id, lead: c.ct.name, closer: c.a.responsible, quando: c.a.date_time, texto: c.texto });
+      } catch (e) { if (c.modo === 'segundo') delete estado.audio_segundo_dia[c.a.id]; else { delete estado.confirmados_dia[c.a.id]; delete estado.audio_enviado_dia[c.a.id]; } if (estado.lembrou) delete estado.lembrou[c.a.id]; salvar(); log({ ev: 'erro_audio_conf', atividade: c.a.id, erro: String(e).slice(0, 150) }); }
+    }
+    log({ ev: 'audio_conf_todos', candidatos: cand.length, enviados: n, motivos });
+  } finally { if (!previa) audioConfOcupado = false; }
+}
+
+// ---------- quem não confirmou: oferece dois horários livres (todas as agendas) e deixa remarcar ----------
+estado.reoferta ||= {}; // atividade -> { t }
+async function reofertarNaoConfirmados() {
+  if (estado.risco.nivel || MODO_MANUAL) return;
+  const sp = agoraSP(), hh = sp.getHours(); if (hh < 8 || hh >= 20 || !janelaEm(sp) || Date.now() - (estado.ultima_reoferta || 0) < 10 * 60_000) return; estado.ultima_reoferta = Date.now();
+  let n = 0;
+  for (const [aid, c] of Object.entries(estado.confirmados_dia)) {
+    if (n >= 2) break;
+    try {
+      if (estado.confirmou[aid] || estado.reoferta[aid] || Date.now() - c.t < 2 * 3600_000) continue; // espera 2 h pela resposta
+      const [a] = await GET(`activities?select=id,date_time,responsible,contact_id&id=eq.${aid}&status=eq.pending`); if (!a) continue;
+      const falta = new Date(a.date_time) - Date.now(); if (falta < 60 * 60_000 || falta > 30 * 3600_000) continue; // com menos de 1 h para a reunião não adianta oferecer troca
+      const [ct] = await GET(`contacts?select=id,name,phone&id=eq.${a.contact_id}`); if (!ct?.phone) continue;
+      let tel = String(ct.phone).replace(/\D/g, ''); if (!tel.startsWith('55')) tel = '55' + tel;
+      const [conv] = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,aguardando_resposta_desde&telefone=in.(${variantesTel(tel).join(',')})&order=ultima_mensagem_em.desc&limit=1`);
+      if (!conv || conv.aguardando_resposta_desde || estado.pausas?.[conv.id]) continue; // ele respondeu (o fluxo normal cuida) ou pediu para falar depois
+      if (!podeEnviarAgora('resposta')) break;
+      const opcoes = (await proximosSlotsLivres(6, new Date(), false)).filter(o => Math.abs(+o.quando - +new Date(a.date_time)) > 30 * 60_000).slice(0, 2); if (opcoes.length < 2) continue;
+      const primeiro = primeiroNomeDe(ct.name), hora = new Date(a.date_time).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).replace(':00', 'h').replace(':', 'h');
+      const texto = `${primeiro ? primeiro + ', ' : ''}não consegui seu retorno pra confirmar as ${hora}. Se precisar mudar, tenho ${opcoes[0].texto} ou ${opcoes[1].texto}. Qual fica melhor, ou segue as ${hora} mesmo?`;
+      estado.reoferta[aid] = { t: Date.now() }; salvar();
+      conv.viaOutro = !!(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open');
+      await enviar(conv, [texto], 'resposta'); n++;
+      log({ ev: 'reoferta_horarios', atividade: aid, lead: ct.name, opcoes: opcoes.map(o => o.texto) });
+      const tc = CFG.closerFones[normNome(a.responsible)]; if (tc) alertar(`⏳ *${ct.name}* ainda não confirmou a reunião das ${hora}. Mandei duas opções de horário livre para ele escolher.`, [tc]).catch(() => {});
+    } catch (e) { if (e.ritmo) delete estado.reoferta[aid]; else log({ ev: 'erro_reoferta', atividade: aid, erro: String(e).slice(0, 150) }); }
+  }
+}
+
+// ---------- corrigir a agenda: conflito de horário, closer sem agenda conectada e reunião fora do expediente (só lead quente) ----------
+// Lead quente = potencial de compra do serviço (faturamento acima de 7 mil). Sem lead quente: só realoca entre closers (sem falar com o lead) ou avisa o David.
+estado.agenda_corrigida ||= {}; // atividade -> { t, motivo, acao }
+estado.aprov_existente ||= {};  // atividade -> pedido de OK ao closer para reunião já marcada fora do expediente
+function agruparConflitos(acts) { // dois ou mais compromissos do mesmo closer no mesmo horário: o mais antigo fica, os outros são o problema
+  const grupos = {}; for (const a of acts) (grupos[normNome(a.responsible) + '|' + new Date(a.date_time).toISOString()] ||= []).push(a);
+  return Object.values(grupos).filter(g => g.length > 1).flatMap(g => g.sort((x, y) => Date.parse(x.created_at || 0) - Date.parse(y.created_at || 0)).slice(1));
+}
+async function leadQuenteDoContato(contactId) {
+  try { const ctx = await contextoLead({ contact_id: contactId, nome_contato: '', telefone: '' }); const fx = faixaDoLead(ctx); return fx === 'assessoria' || fx === 'consultoria40k'; } catch { return false; }
+}
+async function enviarAoContato(ct, texto, tipo = 'resposta') { // manda ao telefone do contato, na conversa que já existe ou numa nova pelo número ativo; false se não pôde
+  let tel = String(ct?.phone || '').replace(/\D/g, ''); if (!tel) return false; if (!tel.startsWith('55')) tel = '55' + tel;
+  if (!/^55\d{10,11}$/.test(tel) || ehFoneCloser(tel) || optOutado(tel) || !podeEnviarAgora(tipo)) return false;
+  const [conv] = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,aguardando_resposta_desde&telefone=in.(${variantesTel(tel).join(',')})&order=ultima_mensagem_em.desc&limit=1`);
+  if (conv?.aguardando_resposta_desde) return false; // ele falou por último: o fluxo normal responde
+  if (conv) { conv.viaOutro = !!(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open'); await enviar(conv, [texto], tipo); }
+  else { const nm = await numeroParaNova(); const res = await crm({ numero_id: nm.id, telefone: tel, contact_id: ct.id, texto }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || ct.id); }
+  return true;
+}
+async function ofertarNovoHorario(a, ct, motivo) { // até duas opções livres de todas as agendas: uma hoje mais tarde (se houver) e uma no dia seguinte
+  const todas = await proximosSlotsLivres(10, new Date(), false), quando = +new Date(a.date_time), hoje = diaSP(Date.now()), longe = o => Math.abs(+o.quando - quando) > 30 * 60_000;
+  const hojeOpt = todas.find(o => longe(o) && diaSP(+o.quando) === hoje && +o.quando > Date.now() + 90 * 60_000), amanhaOpt = todas.find(o => diaSP(+o.quando) > hoje);
+  let ops = [hojeOpt, amanhaOpt].filter(Boolean); for (const o of todas) { if (ops.length >= 2) break; if (longe(o) && !ops.includes(o)) ops.push(o); } if (ops.length < 2) return false;
+  const primeiro = primeiroNomeDe(ct.name), hora = new Date(a.date_time).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).replace(':00', 'h').replace(':', 'h');
+  const ok = await enviarAoContato(ct, `${primeiro ? primeiro + ', ' : ''}preciso ajustar o horário da nossa reunião (${hora}). Consigo ${ops[0].texto} ou ${ops[1].texto}, qual fica melhor pra tu?`);
+  if (ok) log({ ev: 'novo_horario_ofertado', atividade: a.id, lead: ct.name, motivo, opcoes: ops.map(o => o.texto) });
+  return ok;
+}
+async function corrigirAgenda() {
+  if (estado.risco.nivel || MODO_MANUAL || !CFG.corrigirAgenda) return;
+  const sp = agoraSP(), hh = sp.getHours(); if (hh < 7 || hh >= 20 || Date.now() - (estado.ultima_correcao_agenda || 0) < 15 * 60_000) return; estado.ultima_correcao_agenda = Date.now();
+  const agora = Date.now(), daOrdem = new Set(CFG.ordem.flat());
+  const acts = (await GET(`activities?select=id,title,date_time,responsible,contact_id,deal_id,notes,google_event_id,google_synced,created_at,type&type=eq.meeting&status=eq.pending&date_time=gte.${new Date(agora + 45 * 60_000).toISOString()}&date_time=lte.${new Date(agora + 36 * 3600_000).toISOString()}&order=date_time.asc&limit=150`)).filter(a => daOrdem.has(normNome(a.responsible)));
+  const problemas = agruparConflitos(acts).map(a => ({ a, motivo: 'conflito de horário' })); for (const a of acts) if (!a.google_synced && !problemas.some(p => p.a.id === a.id)) problemas.push({ a, motivo: 'closer sem agenda conectada' });
+  let feitos = 0;
+  for (const { a, motivo } of problemas) {
+    if (feitos >= 2) break; const j = estado.agenda_corrigida[a.id]; if (j && agora - j.t < 6 * 3600_000) continue; estado.agenda_corrigida[a.id] = { t: agora, motivo }; salvar(); feitos++;
+    try {
+      let livres = []; try { livres = await closersDisponiveis(new Date(a.date_time), { excluir: [a.responsible] }); } catch {}
+      const para = livres.find(c => c.name !== a.responsible && estado.agenda_conectada?.[c.name]?.ok !== false);
+      if (para) { await reatribuirAtividade(a, para, { motivo }); estado.agenda_corrigida[a.id].acao = 'realocada para ' + para.name; log({ ev: 'agenda_corrigida', atividade: a.id, motivo, de: a.responsible, para: para.name, quando: a.date_time }); continue; }
+      const [ct] = a.contact_id ? await GET(`contacts?select=id,name,phone&id=eq.${a.contact_id}`) : [];
+      if (ct && await leadQuenteDoContato(a.contact_id) && await ofertarNovoHorario(a, ct, motivo)) { estado.agenda_corrigida[a.id].acao = 'novo horário ofertado ao lead'; continue; }
+      estado.agenda_corrigida[a.id].acao = 'só aviso'; alertar(`⚠️ Agenda: ${motivo} na reunião de ${ct?.name || a.title} (${quandoTxt(a.date_time)}, ${a.responsible}). Ninguém livre nesse horário. Resolva manualmente.`, [CFG.alerta]).catch(() => {});
+    } catch (e) { log({ ev: 'erro_corrigir_agenda', atividade: a.id, erro: String(e).slice(0, 160) }); }
+  }
+  // reunião já marcada fora do expediente: pergunta ao closer (só lead quente)
+  for (const a of acts) {
+    if (!precisaAprovacao(new Date(a.date_time)) || estado.aprov_existente[a.id] || !a.contact_id) continue;
+    try {
+      if (!(await leadQuenteDoContato(a.contact_id))) { estado.aprov_existente[a.id] = { status: 'ignorada', t: agora }; continue; }
+      const [ct] = await GET(`contacts?select=id,name,phone&id=eq.${a.contact_id}`), tel = CFG.closerFones[normNome(a.responsible)]; if (!tel) continue;
+      if (!(await alertar(`🗓️ Preciso do seu OK\n\n*${ct?.name || 'Lead'}* tem reunião com você ${quandoTxt(a.date_time)} (fora do expediente). Você consegue fazer?\nResponde *SIM* ou *NÃO* por aqui. Se for NÃO, eu tento outro closer ou mudo o dia com o lead.`, [tel]))) continue;
+      estado.aprov_existente[a.id] = { status: 'pendente', closer: a.responsible, pedida_em: Date.now(), tentados: [a.responsible], contact_id: a.contact_id, quando: a.date_time }; salvar(); log({ ev: 'ok_closer_pedido', atividade: a.id, closer: a.responsible });
+    } catch (e) { log({ ev: 'erro_ok_closer', atividade: a.id, erro: String(e).slice(0, 150) }); }
+  }
+  for (const [aid, ap] of Object.entries(estado.aprov_existente)) {
+    if (ap.status !== 'pendente') continue;
+    try {
+      const resp = await respostaDoCloser(ap), min = (Date.now() - ap.pedida_em) / 60_000, alt = CFG.closerFonesAlt[normNome(ap.closer)];
+      if (!resp && alt && !ap.alt && min >= AP_ALT_MIN) { ap.alt = true; salvar(); await alertar(`(sem resposta no outro número) Você consegue fazer a reunião de ${quandoTxt(ap.quando)} (fora do expediente)? Responde SIM ou NÃO.`, [alt]); }
+      if (resp === 'sim') {
+        if (ap.paraTroca) { try { const [a] = await GET(`activities?select=id,title,type,notes,date_time,responsible,google_event_id&id=eq.${aid}&status=eq.pending`), cl = await carregarClosers(), novo = cl.todos.find(x => x.name === ap.closer); if (a && novo && a.responsible !== novo.name) await reatribuirAtividade(a, novo, { motivo: `${primeiroNomeDe(ap.tentados[0])} não conseguiu fazer fora do expediente` }); } catch (e) { log({ ev: 'erro_ok_closer', atividade: aid, erro: String(e).slice(0, 150) }); continue; } } // o outro closer topou: a reunião passa para ele
+        ap.status = 'ok'; salvar(); log({ ev: 'ok_closer_sim', atividade: aid, closer: ap.closer }); continue; }
+      if (resp === 'nao' || min >= AP_TIMEOUT_MIN) { // outro closer do expediente estendido; se ninguém, muda o dia com o lead
+        const [a] = await GET(`activities?select=id,title,date_time,responsible,contact_id,google_event_id&id=eq.${aid}&status=eq.pending`); if (!a) { ap.status = 'sumiu'; salvar(); continue; }
+        let outro = null; try { outro = (await closersDisponiveis(new Date(a.date_time), { excluir: ap.tentados })).find(c => !ap.tentados.includes(c.name)); } catch {}
+        if (outro) { const tel2 = CFG.closerFones[normNome(outro.name)]; if (tel2 && await alertar(`🗓️ Preciso do seu OK\n\nTem uma reunião ${quandoTxt(a.date_time)} (fora do expediente) e o ${primeiroNomeDe(ap.closer)} não consegue. Você consegue fazer?\nResponde *SIM* ou *NÃO* por aqui.`, [tel2])) { ap.tentados.push(outro.name); ap.closer = outro.name; ap.pedida_em = Date.now(); ap.alt = false; ap.paraTroca = true; salvar(); } else { ap.tentados.push(outro.name); salvar(); } continue; }
+        const [ct] = await GET(`contacts?select=id,name,phone&id=eq.${a.contact_id}`); const ok = ct && await ofertarNovoHorario(a, ct, 'closer sem disponibilidade fora do expediente'); ap.status = ok ? 'dia_mudado' : 'sem_saida'; salvar();
+        if (!ok) alertar(`⚠️ Nenhum closer consegue a reunião de ${ct?.name || a.title} (${quandoTxt(a.date_time)}) e não consegui oferecer outro horário ao lead. Resolva manualmente.`, [CFG.alerta]).catch(() => {});
+      }
+    } catch (e) { log({ ev: 'erro_ok_closer', atividade: aid, erro: String(e).slice(0, 150) }); }
+  }
+}
+
+// ---------- prioridade de agenda: lead de alto potencial tem preferência sobre lead de baixo potencial no mesmo horário ----------
+estado.prioridades ||= {}; // conversa -> { conv, ctx, ag, resumo, slot, vitima, status }
+async function rankDoDeal(dealId) { try { const [v] = await GET(`custom_field_values?select=value&entity_id=eq.${dealId}&field_id=eq.${CRM.campos.faturamento}`); return rankFaixa(v?.value); } catch { return 0; } }
+function escolherVitima(cands, rankHot) { // cands: [{ a, rank, confirmado }]; só desloca lead de até 7 mil (ou sem faturamento) que NÃO confirmou, e só para quem é de faixa maior
+  if (rankHot < 2) return null;
+  return cands.filter(c => !c.confirmado && c.rank <= 1 && rankHot > c.rank).sort((x, y) => x.rank - y.rank || Date.parse(y.a.created_at || 0) - Date.parse(x.a.created_at || 0))[0] || null;
+}
+async function abrirVagaPorPrioridade(conv, ctx, ag, resumo, quando) { // true = pediu ao lead de menor potencial para mudar de horário
+  const rankHot = rankFaixa(ctx.campos?.['Faturamento mensal?'] || ctx.empresa?.estimated_revenue || ''); if (rankHot < 2) return false;
+  const daOrdem = new Set(CFG.ordem.flat());
+  const acts = (await GET(`activities?select=id,title,date_time,responsible,contact_id,deal_id,created_at&type=eq.meeting&status=eq.pending&date_time=eq.${encodeURIComponent(quando.toISOString())}`)).filter(a => daOrdem.has(normNome(a.responsible)));
+  const cands = []; for (const a of acts) cands.push({ a, rank: a.deal_id ? await rankDoDeal(a.deal_id) : 0, confirmado: !!estado.confirmou[a.id] });
+  const v = escolherVitima(cands, rankHot); if (!v) return false;
+  const [ct] = v.a.contact_id ? await GET(`contacts?select=id,name,phone&id=eq.${v.a.contact_id}`) : []; if (!ct) return false;
+  if (!(await ofertarNovoHorario(v.a, ct, 'prioridade de agenda'))) return false;
+  estado.prioridades[conv.id] = { conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato, contact_id: conv.contact_id || null }, ctx: { nome: ctx.nome, email: ctx.email || null, negocio_id: ctx.negocio_id || null, organization_id: ctx.organization_id || null, campos: ctx.campos || {}, empresa: ctx.empresa ? { segment: ctx.empresa.segment, estimated_revenue: ctx.empresa.estimated_revenue } : null }, ag, resumo: resumo || '', slot: quando.toISOString(), vitima: v.a.id, vitimaLead: ct.name, rankHot, rankVitima: v.rank, criada: Date.now(), status: 'aguardando' };
+  salvar(); log({ ev: 'prioridade_vaga_pedida', conversa: conv.id, slot: quando.toISOString(), vitima: v.a.id, vitima_lead: ct.name, rank_quente: rankHot, rank_vitima: v.rank });
+  return true;
+}
+async function processarPrioridades() {
+  if (MODO_MANUAL) return;
+  for (const [cid, p] of Object.entries(estado.prioridades)) {
+    if (p.status !== 'aguardando') continue;
+    try {
+      const [v] = await GET(`activities?select=id,status,date_time&id=eq.${p.vitima}`), liberou = !v || v.status !== 'pending' || Date.parse(v.date_time) !== Date.parse(p.slot);
+      if (liberou) {
+        const a = await agendarNoCRM(p.conv, p.ctx, p.ag, p.resumo, { motivo: `prioridade de agenda: ${p.vitimaLead || 'outro lead'} mudou de horário` }); // o horário vago vai para o lead de maior potencial
+        estado.agendados[cid] = p.ag.data + ' ' + p.ag.hora; p.status = 'ok'; salvar();
+        const primeiro = primeiroNomeDe(p.ctx.nome || p.conv.nome_contato);
+        const conf = await confirmarReuniao(p.conv, a.atividade?.id, `${primeiro ? primeiro + ', ' : ''}liberei o horário: ${quandoTxt(a.quando)}, com ${primeiroNomeDe(a.closer.name)}, nosso especialista. Você recebe o convite com o link da reunião.`, p.ctx.negocio_id);
+        log({ ev: 'prioridade_agendada', conversa: cid, closer: a.closer.name, confirmacao: conf }); continue;
+      }
+      if (Date.now() - p.criada > 90 * 60_000) { // o outro lead não respondeu: oferece alternativas ao de maior potencial
+        p.status = 'expirou'; salvar(); const alt = await proximosSlotsLivres(2, new Date(), false).catch(() => []), pn = primeiroNomeDe(p.ctx.nome || p.conv.nome_contato);
+        if (alt.length) await enviar(p.conv, [`${pn ? pn + ', ' : ''}não consegui liberar aquele horário. Tenho ${alt.map(o => o.texto).join(' ou ')}, qual fica melhor pra tu?`], 'resposta');
+        log({ ev: 'prioridade_expirou', conversa: cid });
+      }
+    } catch (e) { if (!e.ritmo) log({ ev: 'erro_prioridade', conversa: cid, erro: String(e).slice(0, 160) }); if (e.conflito) { p.status = 'falhou'; salvar(); } }
+  }
+}
+
+// ---------- acompanhamento em áudio de quem está em negociação: até 15 toques diferentes, sem ser chato ----------
+// Conteúdo: notícia do canal, case, pergunta sobre a situação, dica, quebra de objeção, check-in humano. Playbook: docs/nutricao-negociacao.md e docs/nutricao-toques.json
+estado.nutricao ||= {}; // negócio -> { n, t, tipos, polite, semResposta, avaliado, descanso_ate, portaAberta, encerrado, conversa }
+const NUT_JSON = path.join(HERE, 'docs', 'nutricao-toques.json'), NUT_MD = path.join(HERE, 'docs', 'nutricao-negociacao.md');
+const NUT_GAPS = [2, 3, 3, 4, 4, 5, 5, 7, 7, 7, 10, 10, 14, 14, 21]; // dias de espera antes de cada toque (1º: 2 dias parado)
+const POLIDO_RE = /^(\W*(ok+|okay|blz|beleza|valeu|vlw|obrigad[oa]|obg|show|top|certo|entendi|t[aá]|bom|👍|🙏|👏|✅|rs+|kk+|ha(ha)+)\W*)+$/iu;
+const lerToques = () => { try { return JSON.parse(fs.readFileSync(NUT_JSON, 'utf8')); } catch { return null; } };
+let nutEtapasCache = null;
+async function etapasNutricao() { if (nutEtapasCache) return nutEtapasCache; const ids = idsDoCloser(await GET('funnels?select=id,name')); if (!ids.length) return []; const et = await GET(`funnel_stages?select=id,name,funnel_id&funnel_id=in.(${ids.join(',')})`); return (nutEtapasCache = et.filter(e => /apresenta|enviar proposta|negocia/i.test(e.name)).map(e => ({ id: e.id, nome: e.name.trim() }))); }
+const NEG_RE = /para de (me )?(mandar|chamar)|pare de|quem [eé] (voc[eê]|vc)|como (voc[eê]|vc) (pegou|conseguiu) (o )?meu (n[uú]mero|contato)|n[aã]o (quero|tenho) (mais )?interesse|me (tira|tire|remove|remova)|n[aã]o me (chame|procure|mande)|spam|bloque/i, SO_TEXTO_RE = /s[oó] (por )?texto|n[aã]o (gosto|curto|consigo ouvir|consigo escutar).{0,12}[aá]udio|manda (em )?texto|sem [aá]udio/i, TOQUES_CONTEUDO = ['noticia_canal', 'dica_pratica', 'case_nicho', 'curiosidade_dado', 'bastidores', 'sazonalidade'];
+function avaliarEngajamento(st, msgs) { // olha o que o lead fez depois do último toque: sem resposta, só educação ("ok", "obrigado", 👍) ou resposta de verdade
+  if (!st.n || st.avaliado === st.n || !st.t) return;
+  const depois = msgs.filter(m => m.direcao === 'entrada' && +new Date(m.enviada_em) > st.t && m.tipo !== 'sistema');
+  st.avaliado = st.n;
+  const txtDepois = depois.map(m => m.conteudo || '').join(' ');
+  if (NEG_RE.test(txtDepois)) { st.encerrado = true; return; } // pediu para parar, hostil ou perguntou quem somos: acabou
+  if (SO_TEXTO_RE.test(txtDepois)) st.soTexto = true;
+  if (!depois.length) { st.semResposta = (st.semResposta || 0) + 1; return; }
+  const polidas = depois.every(m => m.tipo === 'texto' && ((m.conteudo || '').trim().length <= 24 && POLIDO_RE.test((m.conteudo || '').trim())));
+  const ultTipo = (st.tipos || [])[(st.tipos || []).length - 1];
+  if (polidas) { if (!TOQUES_CONTEUDO.includes(ultTipo)) st.polite = (st.polite || 0) + 1; } else { st.polite = 0; st.semResposta = 0; } // 'ok, valeu' depois de conteúdo é só agradecimento (não conta); resposta de verdade zera a conta
+}
+async function nutricaoNegociacao(previa = false) {
+  if (!previa && (!CFG.nutricao || estado.risco.nivel || reduzido() || MODO_MANUAL || SIMULAR)) return; // número em modo reduzido (houve queda): nenhum acompanhamento
+  const sp = agoraSP(), dow = sp.getDay(), h = sp.getHours(); if (!previa && (dow === 0 || dow === 6 || h < 9 || h >= 18 || !janelaEm(sp))) return;
+  const hoje = diaSP(Date.now()); if (!previa && (Object.values(estado.nutricao).filter(x => diaSP(x.t || 0) === hoje).length >= CFG.nutricaoMaxDia || Date.now() < (estado.nutricao_proximo || 0))) return;
+  const pb = lerToques(); if (!pb?.toques?.length) { if (!estado.nut_sem_playbook) { estado.nut_sem_playbook = 1; log({ ev: 'nutricao_sem_playbook' }); } return; }
+  if (!previa && !podeEnviarAgora('proativo')) return;
+  const etapas = await etapasNutricao(); if (!etapas.length) return; const nomeEtapa = Object.fromEntries(etapas.map(e => [e.id, e.nome]));
+  const deals = await GETTodos(`deals?select=id,title,contact_id,status,responsible,stage_id,updated_at&status=eq.open&stage_id=in.(${etapas.map(e => e.id).join(',')})`);
+  const agora = Date.now(), motivos = {}, mot = m => { motivos[m] = (motivos[m] || 0) + 1; }; let feitos = 0, vistos = 0;
+  for (const d of deals.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))) {
+    if (!previa && feitos >= 1) break; // um toque por rodada
+    const st = estado.nutricao[d.id] || { n: 0, t: 0, tipos: [] };
+    if (st.encerrado) { mot('encerrado'); continue; } if (st.descanso_ate && agora < st.descanso_ate) { mot('descansando'); continue; }
+    const esperaDias = st.portaAberta ? 21 : (pb.cadencia_dias?.length ? pb.cadencia_dias : NUT_GAPS)[Math.min(st.n, (pb.cadencia_dias?.length || NUT_GAPS.length) - 1)], ref = Math.max(st.t || 0, Date.parse(d.updated_at) || 0);
+    if (agora - ref < esperaDias * 864e5) { mot('ainda_nao_e_a_hora'); continue; }
+    if (st.n >= 15) { mot('15_toques_feitos'); continue; }
+    const [ct] = d.contact_id ? await GET(`contacts?select=id,name,phone&id=eq.${d.contact_id}`) : []; if (!ct?.phone) { mot('sem_telefone'); continue; }
+    let tel = String(ct.phone).replace(/\D/g, ''); if (!tel.startsWith('55')) tel = '55' + tel; if (!TEL_BR.test(tel) || ehFoneCloser(tel) || optOutado(tel)) { mot('telefone_invalido_interno_ou_optout'); continue; }
+    const [conv] = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,aguardando_resposta_desde&telefone=in.(${variantesTel(tel).join(',')})&status=eq.aberta&order=ultima_mensagem_em.desc&limit=1`);
+    if (!conv) { mot('sem_conversa_aberta'); continue; } if (conv.aguardando_resposta_desde || estado.pausas?.[conv.id] || funilDaConversa(conv.id)) { mot('lead_falou_por_ultimo_pausa_ou_funil'); continue; }
+    if (conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open') { mot('numero_da_conversa_fechado'); continue; }
+    if ((await GET(`activities?select=id&contact_id=eq.${d.contact_id}&type=in.(meeting,call,follow_up)&status=eq.pending&date_time=gte.${new Date(agora).toISOString()}&limit=1`)).length) { mot('atividade_futura'); continue; }
+    const msgs = (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=40`)).reverse(), ult = msgs[msgs.length - 1];
+    if (!ult || ult.direcao !== 'saida') { mot('ultima_msg_nao_e_nossa'); continue; }
+    if (msgs.some(m => m.direcao === 'saida' && !ehMinha(m) && agora - new Date(m.enviada_em) < 3 * 864e5)) { mot('closer_falou_ha_menos_de_3_dias'); continue; }
+    if (agora - new Date(ult.enviada_em) < 20 * 3600_000) { mot('mensagem_ha_menos_de_20h'); continue; } // 1 mensagem por dia
+    { const en = estado.ensino?.[conv.id]; if (en && !en.pulo && agora - en.t < 2 * 864e5) { mot('ensino_recente'); continue; } }
+    avaliarEngajamento(st, msgs); estado.nutricao[d.id] = st; vistos++;
+    const parar = (st.polite || 0) >= 2 || (st.semResposta || 0) >= 2; // só educação ou silêncio: descansa; depois um último toque de porta aberta; depois encerra
+    if (parar && st.portaAberta) { st.encerrado = true; salvar(); log({ ev: 'nutricao_encerrada', negocio: d.id, nome: ct.name, polite: st.polite, semResposta: st.semResposta }); continue; }
+    if (st.encerrado) { salvar(); log({ ev: 'nutricao_encerrada', negocio: d.id, nome: ct.name, motivo: 'sinal de saída do lead' }); continue; }
+    const tipoFinal = pb.toques[pb.toques.length - 1], hojeISO = diaSP(agora), livres = pb.toques.filter(t => !(st.tipos || []).includes(t.id) && (!parar || t.id === tipoFinal.id) && (!t.valido_ate || hojeISO <= t.valido_ate) && (t.id !== tipoFinal.id || parar));
+    if (!livres.length) { mot('sem_tipo_livre'); continue; }
+    if (previa) { console.log(`  » ${ct.name} · ${nomeEtapa[d.stage_id]} · ${d.responsible || '?'} · toque ${st.n + 1} de 15${parar ? ' (PORTA ABERTA: ele só respondia por educação ou sumiu)' : ''} · engajamento: polite=${st.polite || 0} semResposta=${st.semResposta || 0}`); feitos++; continue; }
+    const ctx = await contextoLead(conv); const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx;
+    const lista = livres.slice(0, 8).map(t => `- ${t.id} (${t.nome}; gatilho: ${t.gatilho}; objetivo: ${t.objetivo}; usar quando: ${t.usar_quando}${t.exige_case ? '; usa case da lista' : ''}${t.exige_busca_na_web ? '; usa notícia COM FONTE' : ''}) exemplo de estilo (não copie): "${t.exemplo_falado}"`).join('\n');
+    const extra = `MODO ACOMPANHAMENTO EM ÁUDIO (toque ${st.n + 1} de 15) para quem está em NEGOCIAÇÃO com o especialista ${primeiroNomeDe(d.responsible) || ''}. Objetivo: o lead curtir conversar com a gente e se aproximar da decisão por confiança, sem pressão. Escolha UM tipo de toque desta lista, o que melhor encaixa no que o CRM diz dele (nicho, canal, dor, objetivo, objeção, produto indicado, resumo, notas), e preencha tipo_toque com o id:\n${lista}\n${parar ? 'ATENÇÃO: ele vem respondendo só por educação ou sumiu: este é o ÚLTIMO toque, de porta aberta, leve, perguntando se ainda faz sentido ou se o momento mudou.\n' : ''}Escreva UMA mensagem falada de 35 a 70 palavras, na voz do David (tu, pra, tá), terminando em UMA pergunta concreta. Notícia ou dado de mercado só com fonte verdadeira (use a busca e preencha fonte_noticia); case só da lista de cases. Nunca fale valor, parcela ou condição, nunca pressione, nunca diga "vamos fechar", nunca repita o que já foi dito na conversa. Use acao "responder". Não preencha agendamento.\n\n${lerArq(NUT_MD).slice(0, 9000)}`;
+    let r; try { r = gerar(montarPrompt(conv, ctxPrompt, msgs, extra), { web: livres.some(t => t.exige_busca_na_web) }); } catch (e) { log({ ev: 'erro_nutricao', negocio: d.id, erro: String(e).slice(0, 160) }); st.t = agora - (esperaDias - 1) * 864e5; salvar(); continue; }
+    const texto = (r.mensagens || []).map(x => x.trim()).filter(Boolean)[0] || '';
+    if (texto && texto.split(/\s+/).length > 80) { log({ ev: 'nutricao_pulada', negocio: d.id, nome: ct.name, motivo: 'longo_demais' }); st.t = agora - (esperaDias - 1) * 864e5; salvar(); continue; }
+    if (r.acao !== 'responder' || !texto || FUNIL_PROIBIDO.test(texto)) { log({ ev: 'nutricao_pulada', negocio: d.id, nome: ct.name, motivo: !texto ? 'sem_texto' : 'regra' }); st.t = agora - (esperaDias - 1) * 864e5; salvar(); continue; }
+    if (!podeEnviarAgora('proativo')) break;
+    st.n++; st.t = agora; (st.tipos ||= []).push(r.tipo_toque || `toque${st.n}`); st.conversa = conv.id; if (parar) st.portaAberta = true; if (parar) st.descanso_ate = agora + 21 * 864e5; estado.nutricao[d.id] = st; estado.nutricao_proximo = agora + sorteio(15, 40) * 60_000; salvar(); // gravado antes do envio
+    conv.viaOutro = false;
+    if (r.imagem_ia?.pedido && CFG.imagemIA) { estado.fila_midia.push({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: r.imagem_ia, t: Date.now() }); salvar(); }
+    if (CFG.audio && !st.soTexto && !((st.semResposta || 0) >= 1)) enfileirarAudio(conv, texto, r); else await enviar(conv, [texto], 'proativo'); // áudio (voz do David); quem pediu texto ou ficou sem responder o toque anterior recebe só texto
+    log({ ev: 'nutricao_toque', negocio: d.id, nome: ct.name, etapa: nomeEtapa[d.stage_id], n: st.n, tipo: r.tipo_toque, fonte: r.fonte_noticia || undefined, texto });
+    anotar(conv, `Acompanhamento ${st.n} de 15 (${r.tipo_toque || 'toque'}): "${texto}"`, { chave: `nutricao|${d.id}|${st.n}`, deal: d.id }); await gravarNotas(); feitos++;
+  }
+  if (previa) console.log(`Acompanhamentos que sairiam agora: ${feitos}. Motivos de quem ficou de fora: ${JSON.stringify(motivos)}`);
+}
+
+// ---------- autonomia do closer: cada reunião é perguntada (SIM/NÃO); NÃO = agradece e passa para o próximo da ordem ----------
+estado.aceite ||= {};         // atividade -> { closer, status: fila|pendente|ok|recusou|sem_resposta|fora, pedida_em, tentados, quando, alt }
+estado.lembrete_closer ||= {}; // atividade -> t (lembrete de 30 min ao closer) · 'resumo|closer|dia' -> t (agenda do dia)
+const closerOcupadoEmPergunta = nome => Object.values(estado.aceite).some(x => x.status === 'pendente' && normNome(x.closer) === normNome(nome))
+  || Object.values(estado.aprovacoes || {}).some(x => x.status === 'pendente' && normNome(x.closer || '') === normNome(nome))
+  || Object.values(estado.aprov_existente || {}).some(x => x.status === 'pendente' && normNome(x.closer || '') === normNome(nome));
+async function notaAtividade(id, texto) { try { const [a] = await GET(`activities?select=notes&id=eq.${id}`); await PATCH(`activities?id=eq.${id}`, { notes: `${a?.notes ? a.notes + '\n\n' : ''}${texto}` }); } catch (e) { log({ ev: 'erro_nota_atividade', atividade: id, erro: String(e).slice(0, 120) }); } }
+async function passarParaOutroCloser(aid, ac) {
+  const [a] = await GET(`activities?select=id,title,type,notes,date_time,responsible,contact_id,deal_id,google_event_id&id=eq.${aid}&status=eq.pending`); if (!a) return;
+  let livres = []; try { livres = await closersDisponiveis(new Date(a.date_time), { excluir: ac.tentados }); } catch {}
+  const para = livres.find(c => !ac.tentados.includes(c.name) && !/^david/i.test(c.name) && estado.agenda_conectada?.[c.name]?.ok !== false) || livres.find(c => !ac.tentados.includes(c.name) && estado.agenda_conectada?.[c.name]?.ok !== false);
+  if (para) {
+    await reatribuirAtividade(a, para, { motivo: `${primeiroNomeDe(ac.closer)} não conseguiu fazer` });
+    await notaAtividade(aid, `📋 ${ac.closer} não conseguiu fazer; passou para ${para.name} (${new Date().toLocaleString('pt-BR', { timeZone: TZ })}).`);
+    estado.aceite[aid] = { closer: para.name, status: 'fila', tentados: [...ac.tentados, para.name], quando: a.date_time, criada: Date.now() }; salvar(); return;
+  }
+  const [ct] = a.contact_id ? await GET(`contacts?select=id,name,phone&id=eq.${a.contact_id}`) : [];
+  const ok = ct && await ofertarNovoHorario(a, ct, 'o especialista não conseguiu e não havia outro livre');
+  await notaAtividade(aid, `📋 ${ac.closer} não conseguiu fazer e não havia outro closer livre. ${ok ? 'O lead recebeu novas opções de horário.' : 'Precisa de ajuste manual.'}`);
+  alertar(`⚠️ ${ac.closer} não consegue a reunião de ${ct?.name || a.title} (${quandoTxt(a.date_time)}) e não há outro closer livre. ${ok ? 'Ofereci novos horários ao lead.' : 'Resolva manualmente.'}`, [CFG.alerta]).catch(() => {});
+}
+async function aceiteDosClosers() {
+  if (!CFG.aceiteCloser || estado.risco.nivel === 'total' || MODO_MANUAL) return;
+  const sp = agoraSP(), hh = sp.getHours(); if (hh < 7 || hh >= 21 || Date.now() - (estado.ultimo_aceite || 0) < 60_000) return; estado.ultimo_aceite = Date.now();
+  const agora = Date.now(), daOrdem = new Set(CFG.ordem.flat());
+  const acts = (await GET(`activities?select=id,title,date_time,responsible,contact_id,deal_id&type=eq.meeting&status=eq.pending&date_time=gte.${new Date(agora + 45 * 60_000).toISOString()}&date_time=lte.${new Date(agora + 30 * 3600_000).toISOString()}&order=date_time.asc&limit=100`)).filter(a => daOrdem.has(normNome(a.responsible)) && !/^david/i.test(a.responsible));
+  for (const a of acts) { // reunião nova (ou que trocou de closer) entra na fila de pergunta
+    const ac = estado.aceite[a.id];
+    if (estado.aprov_existente?.[a.id]?.status === 'pendente') continue;
+    if (!ac || (normNome(ac.closer) !== normNome(a.responsible) && ac.status !== 'pendente')) estado.aceite[a.id] = { closer: a.responsible, status: 'fila', tentados: [...new Set([...(ac?.tentados || []), a.responsible])], quando: a.date_time, criada: agora };
+  }
+  for (const [aid, ac] of Object.entries(estado.aceite)) { // respostas de quem foi perguntado
+    if (ac.status !== 'pendente') continue;
+    try {
+      const resp = await respostaDoCloser({ closer: ac.closer, pedida_em: ac.pedida_em }), min = (agora - ac.pedida_em) / 60_000, tel = CFG.closerFones[normNome(ac.closer)], alt = CFG.closerFonesAlt[normNome(ac.closer)];
+      if (resp === 'sim') { ac.status = 'ok'; salvar(); log({ ev: 'closer_aceitou', atividade: aid, closer: ac.closer }); await notaAtividade(aid, `✅ ${ac.closer} confirmou que faz esta reunião (${new Date().toLocaleString('pt-BR', { timeZone: TZ })}).`); continue; }
+      if (resp === 'nao') { ac.status = 'recusou'; salvar(); log({ ev: 'closer_recusou', atividade: aid, closer: ac.closer }); if (tel) alertar(`Valeu por avisar, ${primeiroNomeDe(ac.closer)}! Já passo essa reunião pra outro especialista.`, [tel]).catch(() => {}); await passarParaOutroCloser(aid, ac); continue; }
+      if (alt && !ac.alt && min >= 15) { ac.alt = true; salvar(); await alertar(`(sem resposta no outro número) Você consegue fazer a reunião ${quandoTxt(ac.quando)}? Responde SIM ou NÃO.`, [alt]); }
+      if (min >= 45 || new Date(ac.quando) - agora < 60 * 60_000) { ac.status = 'sem_resposta'; salvar(); log({ ev: 'closer_sem_resposta', atividade: aid, closer: ac.closer }); } // silêncio: a reunião continua com ele (ele recebe o lembrete de 30 min)
+    } catch (e) { log({ ev: 'erro_aceite', atividade: aid, erro: String(e).slice(0, 150) }); }
+  }
+  const fila = Object.entries(estado.aceite).filter(([, x]) => x.status === 'fila').sort((p, q) => Date.parse(p[1].quando) - Date.parse(q[1].quando));
+  for (const [aid, ac] of fila) { // pergunta uma reunião por vez a cada closer
+    const a = acts.find(x => x.id === aid); if (!a) { ac.status = 'fora'; continue; }
+    if (closerOcupadoEmPergunta(ac.closer)) continue;
+    const tel = CFG.closerFones[normNome(ac.closer)]; if (!tel) { ac.status = 'sem_telefone'; continue; }
+    const [ct] = a.contact_id ? await GET(`contacts?select=name,phone&id=eq.${a.contact_id}`) : [], rk = a.deal_id ? await rankDoDeal(a.deal_id) : 0;
+    const ok = await alertar(`🗓️ ${primeiroNomeDe(ac.closer)}, reunião pra você: *${ct?.name || (a.title || '').replace(/^Reunião Place2u & /, '')}* ${quandoTxt(a.date_time)}${rk ? ' · faturamento ' + FAIXAS_NOME[rk] : ''}.\nVocê consegue fazer? Responde *SIM* ou *NÃO*.`, [tel]);
+    if (ok) { ac.status = 'pendente'; ac.pedida_em = Date.now(); log({ ev: 'closer_perguntado', atividade: aid, closer: ac.closer }); }
+  }
+  for (const [k, v] of Object.entries(estado.aceite)) if (Date.parse(v.quando) < agora - 864e5) delete estado.aceite[k];
+  salvar();
+}
+async function lembretesCloser() { // agenda do dia às 7h30 e lembrete 30 min antes de cada reunião (com a situação do lead)
+  if (estado.risco.nivel === 'total' || MODO_MANUAL) return;
+  const sp = agoraSP(), hh = sp.getHours(), mm = sp.getMinutes(); if (hh < 7 || hh >= 21 || Date.now() - (estado.ultimo_lembrete_closer || 0) < 60_000) return; estado.ultimo_lembrete_closer = Date.now();
+  const agora = Date.now(), hoje = diaSP(agora), daOrdem = new Set(CFG.ordem.flat());
+  const acts = (await GET(`activities?select=id,title,date_time,responsible,contact_id,deal_id&type=eq.meeting&status=eq.pending&date_time=gte.${new Date(agora - 10 * 60_000).toISOString()}&date_time=lte.${new Date(agora + 16 * 3600_000).toISOString()}&order=date_time.asc&limit=100`)).filter(a => daOrdem.has(normNome(a.responsible)));
+  const situacao = a => estado.confirmou[a.id] ? '✅ lead confirmou' : estado.audio_enviado_dia?.[a.id] || estado.confirmados_dia?.[a.id] ? '⏳ lead ainda não confirmou' : '• confirmação ainda não enviada';
+  if (hh > 7 || (hh === 7 && mm >= 30)) for (const closer of [...new Set(acts.map(a => a.responsible))]) { // agenda do dia
+    const k = `resumo|${normNome(closer)}|${hoje}`; if (estado.lembrete_closer[k]) continue; const tel = CFG.closerFones[normNome(closer)]; if (!tel) continue;
+    const doDia = acts.filter(a => a.responsible === closer && diaSP(Date.parse(a.date_time)) === hoje); if (!doDia.length) continue;
+    const linhas = []; for (const a of doDia) { const [ct] = a.contact_id ? await GET(`contacts?select=name&id=eq.${a.contact_id}`) : []; linhas.push(`• ${new Date(a.date_time).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' })} ${ct?.name || a.title} · ${situacao(a)}`); }
+    estado.lembrete_closer[k] = agora; salvar();
+    await alertar(`☀️ ${cap1(saudacaoSP())}, ${primeiroNomeDe(closer)}! Sua agenda de hoje:\n${linhas.join('\n')}\n\nEu confirmo com cada lead e te aviso 30 min antes de cada uma.`, [tel]);
+  }
+  for (const a of acts) { // 30 min antes
+    const falta = Date.parse(a.date_time) - agora; if (falta > 35 * 60_000 || falta < 15 * 60_000 || estado.lembrete_closer[a.id]) continue;
+    const tel = CFG.closerFones[normNome(a.responsible)]; if (!tel) continue;
+    const [ct] = a.contact_id ? await GET(`contacts?select=name,phone&id=eq.${a.contact_id}`) : [], rk = a.deal_id ? await rankDoDeal(a.deal_id) : 0, link = estado.links?.[a.id];
+    estado.lembrete_closer[a.id] = agora; salvar();
+    await alertar(`⏰ ${primeiroNomeDe(a.responsible)}, daqui a 30 min (${new Date(a.date_time).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' })}): *${ct?.name || a.title}*${ct?.phone ? ' · ' + fmtFone(String(ct.phone).replace(/\\D/g, '')) : ''}${rk ? ' · faturamento ' + FAIXAS_NOME[rk] : ''}\n${situacao(a)}\n${link ? 'Link da call: ' + link : 'O link da call não está no CRM: se ele não recebeu pelo convite, mande pra ele por aqui.'}${a.deal_id ? '\nFicha: ' + CFG.url + '/deal/' + a.deal_id : ''}`, [tel]);
+    log({ ev: 'lembrete_closer', atividade: a.id, closer: a.responsible });
+  }
+  for (const k of Object.keys(estado.lembrete_closer)) if (agora - estado.lembrete_closer[k] > 3 * 864e5) delete estado.lembrete_closer[k];
+}
+
+// ---------- e-mail marketing personalizado (ActiveCampaign): a etapa do CRM aciona a régua; o texto de cada e-mail é escrito pela IA para o lead ----------
+estado.email_ac ||= {}; // contato CRM -> { ac, regua, t, etapa, email }
+const AC_URL = (env.ACTIVECAMPAIGN_URL || '').replace(/\/$/, ''), AC_KEY = env.ACTIVECAMPAIGN_KEY || '';
+const AC_REGUAS = { 'closer': { tag: 're-closer', nome: 'Régua 2 · Closer Pós-Reunião', foco: 'ajudar a decidir: responder a dúvida mais provável e mostrar que quem já passou por isso avançou' }, 'negociacao': { tag: 're-negociacao-travada', nome: 'Régua 3 · Negociação Travada', foco: 'desarmar a objeção registrada com um dado e um caso parecido, sem pressão' }, 'reativacao': { tag: 're-reativacao', nome: 'Régua 4 · Reativação', foco: 'dar um motivo novo para voltar a conversar: o que mudou no mercado dele e quem já voltou a vender' }, 'curiosidade': { tag: 're-curiosidade', nome: 'Régua 7 · Curiosidade e Conversa', foco: 'despertar curiosidade com um dado do canal dele e um caso do mesmo nicho, só para puxar conversa' }, 'sdr': { tag: 're-sdr', nome: 'Régua 1 · SDR', foco: 'despertar curiosidade com um dado do canal dele e um caso do mesmo nicho' } };
+async function ac(metodo, caminho, corpo) { // cliente enxuto da API v3 do ActiveCampaign; erro vira exceção curta (sem a chave)
+  const r = await fetch(`${AC_URL}/api/3/${caminho}`, { method: metodo, headers: { 'Api-Token': AC_KEY, 'Content-Type': 'application/json' }, body: corpo ? JSON.stringify(corpo) : undefined });
+  const t = await r.text(); if (!r.ok) throw new Error(`AC ${metodo} ${caminho.split('?')[0]} → ${r.status} ${t.slice(0, 160)}`);
+  return t ? JSON.parse(t) : {};
+}
+let acMapa = null;
+async function acIds() { // ids dos campos (por tag de personalização) e das tags (por nome)
+  if (acMapa) return acMapa; const f = await ac('GET', 'fields?limit=100'), t = await ac('GET', 'tags?limit=200');
+  return (acMapa = { campos: Object.fromEntries(f.fields.map(x => [x.perstag, x.id])), tags: Object.fromEntries(t.tags.map(x => [x.tag, x.id])) });
+}
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+async function acSync(ct, campos) { // cria/atualiza o contato pelo e-mail, inscreve na lista Leads Comerciais e devolve o id no AC
+  const m = await acIds(), [nome, ...resto] = String(ct.name || '').trim().split(/\s+/);
+  const fieldValues = Object.entries(campos).filter(([k, v]) => m.campos[k] && v).map(([k, v]) => ({ field: m.campos[k], value: String(v).slice(0, 4000) }));
+  const r = await ac('POST', 'contact/sync', { contact: { email: ct.email, firstName: nome || '', lastName: resto.join(' '), phone: ct.phone || '', fieldValues } });
+  const id = r.contact.id; await ac('POST', 'contactLists', { contactList: { list: 10, contact: id, status: 1 } }).catch(() => {}); return id;
+}
+async function acTag(acId, tag) { const m = await acIds(); if (!m.tags[tag]) throw new Error('tag inexistente no AC: ' + tag); await ac('POST', 'contactTags', { contactTag: { contact: acId, tag: m.tags[tag] } }).catch(e => { if (!/duplicate|already/i.test(String(e))) throw e; }); }
+async function textoDoEmail(regua, ct, conv) { // parágrafo personalizado: dor dele + dado de mercado com fonte + case do mesmo nicho, na voz do David
+  const ctx = await contextoLead(conv); const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx;
+  const cs = escolherCases(`${ctx.campos?.['Nicho em que atua'] || ''} ${ctx.empresa?.name || ''}`, ctx.campos?.['Nicho em que atua'] || '', /shopee/i.test(ctx.campos?.['Marketplace escolhido'] || '') ? 'Shopee' : /amazon/i.test(ctx.campos?.['Marketplace escolhido'] || '') ? 'Amazon' : 'Mercado Livre');
+  const prompt = `## Lead para e-mail (CRM)\n${JSON.stringify(ctxPrompt, null, 1)}\n\n## Cases disponíveis (use no máximo 1; só números que estão aqui)\n${cs.slice(0, 3).map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}): ${c.conquista}`).join('\n')}\n\n## Tarefa\nMODO E-MAIL (${regua.nome}). Escreva UM parágrafo de e-mail de 70 a 120 palavras, na voz do David (tu, pra, tá; sem "prezado"; sem travessão), que será colocado no meio de um e-mail da régua. Objetivo: ${regua.foco}. Abra pelo que o CRM diz da dor ou do objetivo dele (sem inventar); traga UM dado ou novidade do canal/nicho dele com fonte verdadeira (use a busca e devolva a URL em "fonte"); conte o case em situação, ação e número (só se encaixar); feche com um convite leve para responder o e-mail ou chamar no WhatsApp. Nunca fale preço, parcela ou desconto, nunca prometa resultado, nunca pressione. Devolva o parágrafo em mensagens[0].`;
+  const r = await gerarComBuscaA(prompt); const texto = (r.mensagens || [])[0]?.trim(); if (!texto) throw new Error('IA sem texto'); return { texto, fonte: r.fonte || null, case: cs[0]?.cliente || null };
+}
+async function candidatosEmail() { // quem entra em qual régua (um contato, uma régua: closer > negociação > reativação > SDR)
+  const agora = Date.now(), fn = await GET('funnels?select=id,name'), et = await GET('funnel_stages?select=id,name,funnel_id'), porFunil = Object.fromEntries(fn.map(f => [f.id, f.name])), nomeEtapa = Object.fromEntries(et.map(e => [e.id, `${porFunil[e.funnel_id]} · ${e.name.trim()}`]));
+  const cand = new Map(), add = (contactId, regua, dealId, etapa, ref) => { if (contactId && !cand.has(contactId)) cand.set(contactId, { contactId, regua, dealId, etapa: etapa || '', ref }); };
+  const feitas = await GETTodos(`activities?select=contact_id,deal_id,result,date_time&type=eq.meeting&status=eq.done&date_time=gte.${new Date(agora - 14 * 864e5).toISOString()}&date_time=lte.${new Date(agora - 20 * 3600_000).toISOString()}`);
+  const abertos = Object.fromEntries((await GETTodos('deals?select=id,contact_id,stage_id,status,updated_at,created_at&status=eq.open')).map(d => [d.id, d]));
+  for (const a of feitas) if (!/cancel|no.?show|n[aã]o compareceu/i.test(a.result || '') && abertos[a.deal_id] && !/pagamento|aceite/i.test(nomeEtapa[abertos[a.deal_id].stage_id] || '')) add(a.contact_id, 'closer', a.deal_id, nomeEtapa[abertos[a.deal_id].stage_id], a.date_time);
+  for (const d of Object.values(abertos)) { const n = nomeEtapa[d.stage_id] || ''; if (/closer · negocia/i.test(n) && agora - Date.parse(d.updated_at) >= 5 * 864e5) add(d.contact_id, 'negociacao', d.id, n, d.updated_at); }
+  for (const l of (estado.campanha?.levas || [])) for (const i of l.itens || []) if (i.status === 'enviado' && i.contact_id && agora - Date.parse(l.inicio) >= 864e5) add(i.contact_id, 'reativacao', i.deal_id || null, 'Campanha de perdidos (WhatsApp)', l.inicio);
+  for (const d of Object.values(abertos)) { const n = nomeEtapa[d.stage_id] || ''; if (/reativa/i.test(n)) add(d.contact_id, 'reativacao', d.id, n, d.updated_at); }
+  for (const d of Object.values(abertos)) { const n = nomeEtapa[d.stage_id] || ''; if (/sdr · (caixa|primeiro|cad[eê]ncia)/i.test(n) && agora - Date.parse(d.created_at) >= 3 * 864e5) add(d.contact_id, 'sdr', d.id, n, d.created_at); }
+  for (const d of Object.values(abertos)) { const n = nomeEtapa[d.stage_id] || ''; if (/sdr · /i.test(n) && !/reuni|repasse/i.test(n) && agora - Date.parse(d.updated_at) >= 7 * 864e5) add(d.contact_id, 'reativacao', d.id, n + ' (parou de responder)', d.updated_at); }
+  const perdidos = await GETTodos('deals?select=id,contact_id,stage_id,updated_at&status=eq.lost&order=updated_at.desc&limit=1500'); for (const d of perdidos) add(d.contact_id, 'reativacao', d.id, 'Perdido', d.updated_at);
+  return [...cand.values()];
+}
+async function emailMarketing(previa = false) {
+  if (!previa && (!CFG.emailMarketing || !AC_URL || !AC_KEY || MODO_MANUAL || SIMULAR)) return;
+  const sp = agoraSP(), dow = sp.getDay(), h = sp.getHours(); if (!previa && (dow === 0 || dow === 6 || h < 8 || h >= 19)) return;
+  const hoje = diaSP(Date.now()); if (!previa && (Object.values(estado.email_ac).filter(x => diaSP(x.t || 0) === hoje).length >= CFG.emailMaxDia || Date.now() < (estado.email_proximo || 0))) return;
+  const cand = await candidatosEmail(), agora = Date.now(), motivos = {}, mot = m => { motivos[m] = (motivos[m] || 0) + 1; }, porRegua = {}, fila = []; let feitos = 0;
+  const lote = Math.max(1, Math.min(CFG.emailLote, CFG.emailMaxDia - Object.values(estado.email_ac).filter(x => diaSP(x.t || 0) === hoje).length));
+  const ids = cand.map(c => c.contactId), cts = {}; for (const lote of chunks(ids, 80)) for (const c of await GET(`contacts?select=id,name,email,phone,tags,notes&id=in.(${lote.join(',')})`)) cts[c.id] = c;
+  for (const c of cand) {
+    const ct = cts[c.contactId]; if (!ct) { mot('sem_contato'); continue; }
+    if (!EMAIL_RE.test(String(ct.email || '').trim())) { mot('sem_email'); continue; }
+    if (OPT_OUT.test([ct.tags, ct.notes].join(' '))) { mot('opt_out'); continue; }
+    const j = estado.email_ac[ct.id]; if (j && j.regua === c.regua && agora - j.t < 30 * 864e5) { mot('ja_entrou_na_regua_ha_menos_de_30_dias'); continue; }
+    if (j && agora - j.t < 7 * 864e5) { mot('recebeu_outra_regua_ha_menos_de_7_dias'); continue; }
+    porRegua[c.regua] = (porRegua[c.regua] || 0) + 1;
+    if (previa) { if (feitos < 12) console.log(`  » ${AC_REGUAS[c.regua].nome} · ${ct.name} · ${String(ct.email).replace(/^(.).*(@.*)$/, '$1***$2')} · ${c.etapa}`); feitos++; continue; }
+    if (fila.length >= lote) break; // lote por rodada
+    fila.push({ c, ct, j });
+  }
+  const processar = async ({ c, ct, j }) => {
+    let regua = AC_REGUAS[c.regua], conv = { id: null, telefone: ct.phone || '', nome_contato: ct.name, contact_id: ct.id };
+    try {
+      const r = await textoDoEmail(regua, ct, conv), ctx = await contextoLead(conv), cf = ctx.campos || {};
+      const acId = await acSync({ ...ct, email: String(ct.email).trim() }, { NICHO: cf['Nicho em que atua'], MARKETPLACE: cf['Marketplace escolhido'], FATURAMENTO: cf['Faturamento mensal?'], ETAPA: c.etapa.split(' · ').pop(), PIPELINE: c.etapa.split(' · ')[0], DOR: cf['DOR'] || cf['Dor'], OBJETIVO: cf['Objetivos'], OBJEO: cf['Objeção'], CLOSER: ctx.negocio?.closer, EMPRESA: ctx.empresa?.name, CASE_PROVA: r.case, TEXTO_IA: r.texto, LINK_AGENDAMENTO: `https://wa.me/55${String(CFG.alerta).replace(/^55/, '')}` });
+      if (c.regua === 'reativacao' || c.regua === 'sdr') { if (r.case) { c.regua = 'curiosidade'; regua = AC_REGUAS.curiosidade; } } // perdido ou sem resposta: Régua 7 quando há case real do nicho (o e-mail 3 depende dele); senão segue a régua de origem
+      await acTag(acId, regua.tag);
+      estado.email_ac[ct.id] = { ac: acId, regua: c.regua, t: agora, etapa: c.etapa, email: ct.email, nome: ct.name, texto: r.texto }; salvar();
+      log({ ev: 'email_ac_entrou', contato: ct.id, nome: ct.name, regua: regua.nome, etapa: c.etapa, case: r.case, fonte: r.fonte || undefined });
+      await registrarNoCRM(conv, `📧 Entrou na ${regua.nome} no ActiveCampaign. Texto personalizado do e-mail: "${r.texto.slice(0, 300)}${r.texto.length > 300 ? '…' : ''}"`, { chave: `email|${c.regua}|${diaSP(agora)}`, deal: c.dealId || undefined });
+      await planilha({ tipo: 'conversa', nome: ct.name, telefone: ct.phone || '', acao: 'e-mail ' + regua.nome, linhas: [{ quando: new Date().toISOString(), quem: 'David (e-mail)', texto: r.texto }] });
+      feitos++;
+    } catch (e) { log({ ev: 'erro_email_ac', contato: ct.id, regua: c.regua, erro: String(e).replace(AC_KEY, '***').slice(0, 220) }); estado.email_ac[ct.id] = { ...(j || {}), t: agora, regua: c.regua, erro: true }; salvar(); }
+  };
+  if (!previa && fila.length) { let i = 0; await Promise.all(Array.from({ length: Math.min(6, fila.length) }, async () => { while (i < fila.length) await processar(fila[i++]); })); estado.email_proximo = Date.now() + sorteio(8, 15) * 60_000; salvar(); log({ ev: 'email_ac_lote', enviados: feitos, fila: fila.length }); }
+  // saída da régua: o negócio mudou de etapa => tag 'avancou'
+  if (!previa) { let n = 0; for (const [cid, j] of Object.entries(estado.email_ac)) { if (n >= 10 || !j.ac || j.avancou || !j.etapa) continue; const d = Object.values((await GET(`deals?select=id,stage_id,contact_id&contact_id=eq.${cid}&status=eq.open&limit=1`)) || [])[0]; if (!d) continue; const nome = (await GET(`funnel_stages?select=name,funnel_id&id=eq.${d.stage_id}`))[0]; if (nome && !j.etapa.endsWith(nome.name.trim())) { try { await acTag(j.ac, 'avancou'); j.avancou = true; salvar(); log({ ev: 'email_ac_avancou', contato: cid, de: j.etapa, para: nome.name.trim() }); } catch {} n++; } } }
+  if (previa) console.log(`Entrariam nas réguas (${cand.length} candidatos): ${JSON.stringify(porRegua)} · fora: ${JSON.stringify(motivos)}`);
+}
+async function emailRespondeu(contactId) { const j = estado.email_ac[contactId]; if (!j?.ac || j.respondeu) return; try { await acTag(j.ac, 'respondeu'); j.respondeu = true; salvar(); log({ ev: 'email_ac_respondeu', contato: contactId }); } catch (e) { log({ ev: 'erro_email_ac', contato: contactId, erro: String(e).replace(AC_KEY, '***').slice(0, 160) }); } } // lead respondeu no WhatsApp: sai da régua
+
+// ---------- cards de agenda feitos por código (dados exatos): reunião marcada e novo horário; no máximo 1 imagem por lead por dia e 3 na jornada ----------
+estado.img_lead ||= {}; // conversa -> [timestamps]
+function podeImagem(convId) { const l = estado.img_lead[convId] || []; return l.length < 6 && !l.some(t => Date.now() - t < 20 * 3600_000); }
+function marcarImagem(convId) { (estado.img_lead[convId] ||= []).push(Date.now()); salvar(); }
+const diaCurto = q => { const d = new Date(q), sem = d.toLocaleDateString('pt-BR', { timeZone: TZ, weekday: 'long' }).replace(/-feira.*/, ''), dm = d.toLocaleDateString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit' }); return `${sem.charAt(0).toUpperCase() + sem.slice(1)}, ${dm}`; };
+const horaCurta = q => new Date(q).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).replace(':', 'h');
+function enfileirarCardAgenda(conv, d) { if (!CFG.cardAgenda || !conv?.id) return; estado.fila_midia.push({ tipo: 'card_agenda', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, d, t: Date.now() }); salvar(); }
+async function enviarCardAgenda(item) {
+  if (Date.now() - item.t > 20 * 60_000) { log({ ev: 'card_agenda_descartado', conversa: item.conv.id, motivo: 'velho' }); return; } // mídia nunca atrasa o que é urgente
+  if (!podeImagem(item.conv.id)) { log({ ev: 'card_agenda_pulado', conversa: item.conv.id, motivo: 'limite de imagens do lead' }); return; }
+  const d = item.d, arq = path.join(RECORTES, `agenda-${item.conv.id.slice(0, 8)}-${Date.now()}.png`);
+  const args = [path.join(HERE, 'agenda_card.py'), arq, d.antiga ? 'novo' : 'agenda', primeiroNomeDe(d.nome), diaCurto(d.quando), horaCurta(d.quando), primeiroNomeDe(d.closer), d.canal || '', ...(d.antiga ? [diaCurto(d.antiga), horaCurta(d.antiga)] : [])];
+  const r = await spawnA(PY, ['-I', ...args], { timeout: 60_000 }); if (r.status !== 0) { log({ ev: 'erro_card_agenda', erro: (r.stderr || '').slice(-200) }); return; }
+  await enviarMidia(item.conv.id, arq, d.antiga ? 'Ajustei o horário. Vale este novo.' : 'Salva aí pra não esquecer. Te mando o link da call no dia.');
+  marcarImagem(item.conv.id); log({ ev: 'card_agenda_enviado', conversa: item.conv.id, modo: d.antiga ? 'novo' : 'agenda' });
+}
 // ---------- loop ----------
 // ---------- reengajar: campanha de levas de 7, do quente ao frio, com porta de resposta ----------
 // Textos sem data (a campanha pode começar em qualquer dia). Alternados: um texto diferente por lead, em rodízio.
@@ -1909,7 +2995,7 @@ async function reengajar(nivelRisco = null) {
   if (nivelRisco) return; // risco: a campanha simplesmente não anda nesta rodada
   const ag = agoraSP(), dow = ag.getDay(), h = ag.getHours();
   const fds = dow === 0 || dow === 6;
-  if (fds ? (!CFG.campanhaFds || h < 9 || h >= (CFG.hFimFds || 20)) : (h < 9 || h >= 18)) return; // seg–sex 9–18h; sábado e domingo só com CAMPANHA_FDS=sim, até o fim da janela
+  if (fds ? (!CFG.campanhaFds || h < 6 || h >= (CFG.hFimFds || 20)) : (h < 6 || h >= 18)) return; // seg–sex 9–18h; sábado e domingo só com CAMPANHA_FDS=sim, até o fim da janela
   if (!C.levas) C.levas = [];
   let leva = C.levas.at(-1);
   const agora = Date.now();
@@ -1931,13 +3017,13 @@ async function reengajar(nivelRisco = null) {
   const item = leva.itens.find(i => i.status === 'pendente');
   if (!item) { leva.fim = new Date().toISOString(); salvar(); return; }
   if (agora < (C.proximo_envio_em || 0)) return; // intervalo humano entre um envio e outro
-  if (!podeEnviarAgora('proativo')) return;
   const numero = await numeroFrio(); if (!numero) { if (Date.now() - (semFrioLog || 0) > 600_000) { semFrioLog = Date.now(); log({ ev: 'campanha_sem_numero_frio' }); } return; }
+  if (!podeEnviarNumero(numero.id)) return; // teto do número frio (não disputa com as confirmações do número principal)
   const motivo = await motivoCampanha(item);
   if (motivo) { item.status = 'pulado'; item.motivo = motivo; salvar(); log({ ev: 'campanha_pulado', leva: leva.n, lead: item.nome, motivo }); return; }
   item.status = 'enviando'; salvar(); // se cair aqui, nunca reenvia
   let res;
-  try { res = await FN('whatsapp-send', { numero_id: numero.id, telefone: item.tel, contact_id: item.contact_id || null, texto: item.texto }); }
+  try { res = await crm({ numero_id: numero.id, telefone: item.tel, contact_id: item.contact_id || null, texto: item.texto }); }
   catch (e) {
     contaErro(e, numero.nome);
     if (/→ 4\d\d/.test(String(e))) { item.status = 'pulado'; item.motivo = 'erro_4xx'; salvar(); return; } // sem WhatsApp: só esse contato
@@ -1955,26 +3041,270 @@ async function reengajar(nivelRisco = null) {
   await planilha({ tipo: 'toque', toque: 1, telefone: item.tel, nome: item.nome, mensagem: item.texto, quem: CFG.remetente.split(',')[0], origem: 'reengajar' });
 }
 
+// ---------- retomarFunil: retoma, na conversa que já existe, os negócios abertos parados no funil do closer (Pagamento > Aceite verbal > Negociação) ----------
+// Desligada por padrão (FUNIL_ATIVO=sim liga). Régua por negócio em estado.funil[dealId] = { n, t, conversa_id, etapa, status, resp, nome, aviso }: toque 1 e, 7 dias depois e só em silêncio, toque 2. Nunca mais que 2.
+// Regras puras (sem rede; quem testa é --autoteste-funil):
+const FUNIL_ETAPAS = [/pagamento/i, /aceite/i, /negocia/i]; // ordem de prioridade; os ids vêm de funnel_stages pelo nome
+const ordemEtapa = nome => FUNIL_ETAPAS.findIndex(re => re.test(nome || '')); // -1 = etapa fora da régua
+const ordenarFunil = ds => [...ds].sort((a, b) => a.ordem - b.ordem || Date.parse(a.updated_at) - Date.parse(b.updated_at)); // dentro da etapa, o parado há mais tempo primeiro
+const janelaFunil = (d, c = CFG) => d.getDay() >= 1 && d.getDay() <= 5 && d.getHours() >= 6 && d.getHours() < 18 && janelaEm(d, c); // d: horário de São Paulo
+const funilHoje = (est = estado, agora = Date.now()) => Object.values(est.funil || {}).filter(f => f.t && diaSP(f.t) === diaSP(agora)).length; // envios da régua hoje (teto FUNIL_MAX_DIA)
+const funilDaConversa = (convId, est = estado, agora = Date.now()) => Object.entries(est.funil || {}).find(([, f]) => f.conversa_id === convId && f.status === 'enviado' && agora - f.t < 14 * 864e5) || null; // [dealId, f] da retomada dos últimos 14 dias
+const deveAvisarFunil = (f, respostaEm, agora = Date.now()) => !!f && !f.aviso && agora - f.t < 14 * 864e5 && +new Date(respostaEm) > f.t; // primeira resposta a uma retomada, ainda sem aviso ao vendedor
+const mascTel = t => String(t || '').replace(/^(\d{4})\d+(\d{2})$/, '$1*****$2');
+const FUNIL_PROIBIDO_RE = /R\$|\breais\b|black|desconto|parcel|\b\d+\s?x\b|\d+\s?%/i;
+const FUNIL_PROIBIDO = { test: t => FUNIL_PROIBIDO_RE.test(t) || PRECO_FRIO.test(t) || /\bmil\b|https?:\/\/|www\.|condi[cç][aã]o especial|promo[cç][aã]o|\b\d{1,2}\s?h\b|amanh[ãa]\s+(de\s+)?(manh[ãa]|tarde|cedo)/i.test(t) }; // a retomada não cita preço, desconto, parcela, Black Friday, link nem horário (inclui a guarda de preço do envio a frio)
+const ERRO_400 = /→ 400\b/; // só o 400 pula o negócio; 401, 403, 429 e 5xx pausam a régua
+const idsDoCloser = funis => funis.filter(f => /closer/i.test(f.name)).map(f => f.id); // outros funis repetem os nomes das etapas: vale só o do closer
+const etapasDaRegua = (idsCloser, stages) => stages.filter(s => ordemEtapa(s.name) > -1 && idsCloser.includes(s.funnel_id));
+function notaRespostaFunil(f) { // o lead respondeu a uma retomada: a conversa segue com o especialista, não com a venda do SDR
+  const esp = primeiroNome(f.resp) || 'o especialista';
+  return `\n## Retomada do funil\nEste negócio é do especialista ${esp} (etapa ${f.etapa}). Ele já recebeu uma retomada e respondeu. NÃO cite preço, valor, parcela nem condição; NÃO ofereça horário novo; NÃO gere venda, link nem agendamento (deixe venda e agendamento vazios). Diga que ${esp} chama. Se ele quiser avançar ou negociar, use acao "humano".`;
+}
+function motivoFunil(x, agora = Date.now(), est = estado) { // por que este negócio fica de fora agora (null = pode receber). x: { deal, naEtapa, tel, interno, convs, conv, convIds, ultEntrada, ultimaMsg, humanoEm, reuniao }
+  const D3 = 3 * 864e5, H20 = 20 * 3600_000, f = (est.funil || {})[x.deal.id], vs = variantesTel(x.tel || '');
+  if (x.deal.status !== 'open') return 'ganho_ou_perdido';
+  if (!x.naEtapa) return 'saiu_da_etapa';
+  if (x.cliente) return 'cliente'; // já comprou: não recebe régua de venda
+  if (x.deal.updated_at && agora - Date.parse(x.deal.updated_at) < D3) return 'closer_mexeu'; // o closer mexeu há pouco, por fora do inbox
+  if (!TEL_BR.test(x.tel || '')) return 'sem_celular';
+  if (x.interno) return 'interno';
+  if (x.optCRM || vs.some(v => (est.optout || {})[v])) return 'opt_out'; // pedido de saída: na conversa ou anotado no CRM
+  if (!x.conv) return x.convs ? 'lead_nunca_escreveu' : 'sem_conversa';
+  if (x.atividade) return 'atividade_pendente'; // ligação, follow-up ou reunião pendente no CRM (do negócio ou do contato)
+  if (x.convIds.some(id => +new Date(est.reunioes?.[id]?.quando || 0) > agora)) return 'reuniao_pendente';
+  if (x.convIds.some(id => est.vendas?.[id])) return 'venda_em_curso'; // cobrancas() já cuida do link
+  if (vs.some(v => est.disparos?.[v]?.fila === 'reengajar') || (est.campanha?.levas || []).some(l => l.itens.some(i => vs.includes(i.tel) && (i.status === 'enviado' || i.status === 'enviando')))) return 'recebeu_reengajar';
+  if (Object.entries(est.funil || {}).some(([k, g]) => k !== String(x.deal.id) && x.convIds.includes(g.conversa_id) && agora - g.t < 30 * 864e5)) return 'duplicado'; // outro negócio da mesma conversa já teve retomada: uma pessoa, uma régua
+  if (f && f.status !== 'enviado') return f.status === 'pulado' ? 'pulado_antes' : 'envio_incerto'; // caiu no meio de um envio ou deu erro: nunca reenvia sozinho
+  if (f && x.ultEntrada > f.t) return 'respondeu'; // saiu da régua: a conversa normal assume
+  if (f && f.n >= 2) return 'teto_2_toques';
+  if (f && agora - f.t < 7 * 864e5) return 'aguarda_7_dias';
+  if (agora - (x.humanoEm || 0) < D3) return 'humano_recente';
+  if (agora - (x.ultimaMsg || 0) < D3) return 'conversa_viva'; // followups ou o closer cuidam
+  if ((est.envios || []).some(e => x.convIds.includes(e.conversa_id) && e.tipo !== 'resposta' && agora - e.t < H20) || vs.some(v => agora - +new Date(est.disparos?.[v]?.t || 0) < H20) || x.convIds.some(id => agora - (est.followups?.[id]?.t || 0) < H20) || Object.values(est.boasvindas || {}).some(b => x.convIds.includes(b.conversa_id) && agora - +new Date(b.t || 0) < H20)) return 'proativo_20h';
+  if (x.conv.numero !== 'open') return 'numero_fechado'; // não troca de número: pula
+  return null;
+}
+function extraFunil(ordem, n, resp, dias) { // instrução do texto por etapa e toque
+  const esp = primeiroNome(resp) || 'o especialista';
+  const corpo = ordem === 2
+    ? (n === 1 ? `Retome o ponto exato em que a conversa parou e pergunte se ficou alguma dúvida do que o especialista (${esp}) apresentou.` : 'Este é o segundo e último toque: pergunte, com leveza, qual foi a decisão, e deixe a porta aberta (se não for o momento, sem problema).')
+    : `Ele JÁ disse sim (etapa ${ordem === 0 ? 'Pagamento' : 'Aceite verbal'}). Faça UMA pergunta só: o que falta para concluir. Não diga que você resolve valor ou condição: quem resolve é o ${esp}. Não use as palavras etapa, funil ou parado.${n === 2 ? ' Este é o segundo e último toque: deixe a porta aberta com leveza.' : ''} Não mande link novo e não invente valor.`;
+  const gatilho = n === 1 ? 'GATILHO deste toque: reciprocidade e empatia. Reconheça o momento dele (decidir investimento não é simples), ofereça algo útil sem pedir nada em troca (por exemplo, te mandar a conta do que ficou em aberto) e termine com UMA pergunta concreta de escolha entre 2 ou 3 opções, não aberta (por exemplo: o que pesa mais hoje pra decidir, o investimento, o prazo ou a segurança do resultado?).' : 'GATILHO deste toque: aversão à perda real e compromisso pequeno. Mostre, sem número e sem pressão, o que ele segue perdendo enquanto o ponto fica em aberto (a vitrine parada, o concorrente na frente) e peça um sim ou não curto sobre o próximo passo. Escassez só se for verdade: a agenda do especialista é limitada, nunca invente vaga ou prazo.';
+  return `MODO RETOMADA DO FUNIL (toque ${n} de 2): ${gatilho} Este lead tem negócio aberto com o especialista ${esp} e a conversa está parada há ${dias} dia(s). Escreva UMA mensagem curta, no tom do David, clara e executiva, com uma ideia só. ${corpo} REGRAS ABSOLUTAS: NÃO negocie valor; NÃO cite preço, valor, desconto, parcela nem porcentagem; NÃO mencione Black Friday nem condição especial; NÃO ofereça horário de reunião (ele já fez reunião) a menos que ele peça; NÃO se ofereça para destravar ou negociar; NÃO use case nem número de resultado. Se ele quiser avançar, diga que você chama o ${esp}. Encerre com UMA pergunta só. Use acao "responder". Não preencha agendamento nem venda.`;
+}
+// Lê o CRM (só leitura) e devolve { etapas, fila, fora, todos }: fila na ordem de envio; fora = motivo -> quantos; todos = cada negócio com o seu motivo. soDeal: confere de novo um único negócio (na hora do envio).
+async function montarFunil(soDeal = null) {
+  const agora = Date.now(), d3 = new Date(agora - 3 * 864e5).toISOString();
+  const doCloser = idsDoCloser(await GET('funnels?select=id,name'));
+  if (!doCloser.length) { log({ ev: 'funil_sem_closer' }); return { etapas: [], fila: [], fora: {}, todos: [] }; } // sem funil do closer, a régua não anda
+  const etapas = etapasDaRegua(doCloser, await GET('funnel_stages?select=id,name,funnel_id'));
+  const etapaDe = Object.fromEntries(etapas.map(s => [s.id, s]));
+  if (!etapas.length) return { etapas, fila: [], fora: {}, todos: [] };
+  const deals = ordenarFunil((await GETTodos(`deals?select=id,title,contact_id,status,responsible,stage_id,updated_at&${soDeal ? `id=eq.${soDeal}` : `status=eq.open&stage_id=in.(${etapas.map(s => s.id).join(',')})`}`)).map(d => ({ ...d, ordem: etapaDe[d.stage_id] ? ordemEtapa(etapaDe[d.stage_id].name) : 9 }))); // 9 = saiu das etapas da régua
+  const cids = [...new Set(deals.map(d => d.contact_id).filter(Boolean))], contatos = {};
+  for (const lote of chunks(cids, 80)) for (const c of await GET(`contacts?select=id,name,phone,tags,notes&id=in.(${lote.join(',')})`)) contatos[c.id] = c;
+  const ganhos = new Set(); for (const lote of chunks(cids, 80)) for (const g of await GETTodos(`deals?select=contact_id&status=eq.won&contact_id=in.(${lote.join(',')})`)) ganhos.add(g.contact_id); // cliente ativo
+  const tels = [...new Set(cids.map(id => normTel(contatos[id]?.phone)).filter(t => TEL_BR.test(t)))];
+  let convs = []; for (const lote of chunks(tels.flatMap(variantesTel), 80)) convs = convs.concat(await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem_em&telefone=in.(${lote.join(',')})`));
+  const numeros = Object.fromEntries((await GET('whatsapp_numeros?select=id,estado')).map(n => [n.id, n.estado]));
+  const ultEntrada = {}, humanoEm = {}, recente = {};
+  for (const lote of chunks(convs.map(c => c.id), 60)) {
+    for (const m of await GETTodos(`whatsapp_mensagens?select=conversa_id,enviada_em,conteudo&direcao=eq.entrada&conversa_id=in.(${lote.join(',')})&order=enviada_em.desc`)) if (!ROBO.test(m.conteudo || '')) ultEntrada[m.conversa_id] ||= +new Date(m.enviada_em); // resposta automática não conta como resposta do lead
+    for (const m of await GETTodos(`whatsapp_mensagens?select=conversa_id,wa_id,direcao,enviado_por,enviada_em&enviada_em=gte.${d3}&conversa_id=in.(${lote.join(',')})&order=enviada_em.desc`)) { recente[m.conversa_id] ||= +new Date(m.enviada_em); if (m.direcao === 'saida' && !ehMinha(m)) humanoEm[m.conversa_id] ||= +new Date(m.enviada_em); }
+  }
+  const ativ = await GET(`activities?select=contact_id,deal_id&type=in.(meeting,call,follow_up)&status=eq.pending&date_time=gte.${new Date(agora).toISOString()}&limit=2000`); // reunião, ligação ou follow-up pendente no futuro
+  const comAtiv = new Set(ativ.flatMap(a => [a.contact_id, a.deal_id]).filter(Boolean));
+  const internos = new Set([...Object.values(CFG.closerFones || {}), CFG.alerta, ...CFG.alertaPago].filter(Boolean).flatMap(variantesTel));
+  const fila = [], fora = {}, todos = [], vistos = new Set();
+  for (const d of deals) {
+    const c = contatos[d.contact_id], tel = normTel(c?.phone), vs = variantesTel(tel);
+    const meus = convs.filter(v => vs.includes(v.telefone)), comFala = meus.filter(v => ultEntrada[v.id]).sort((a, b) => new Date(b.ultima_mensagem_em || 0) - new Date(a.ultima_mensagem_em || 0));
+    const max = f => Math.max(0, ...meus.map(f));
+    const x = { deal: d, naEtapa: d.ordem < 9, etapa: etapaDe[d.stage_id]?.name || '', ordem: d.ordem, nome: c?.name || d.title || '', tel, interno: vs.some(v => internos.has(v)), convs: meus.length,
+      conv: comFala[0] ? { ...comFala[0], nome_contato: c?.name || comFala[0].nome_contato, contact_id: comFala[0].contact_id || d.contact_id, numero: numeros[comFala[0].numero_id] || '' } : null, convIds: meus.map(v => v.id),
+      ultEntrada: max(v => ultEntrada[v.id] || 0), ultimaMsg: max(v => Math.max(recente[v.id] || 0, +new Date(v.ultima_mensagem_em || 0))), humanoEm: max(v => humanoEm[v.id] || 0), atividade: comAtiv.has(d.id) || comAtiv.has(d.contact_id), cliente: ganhos.has(d.contact_id), optCRM: OPT_OUT.test([c?.tags, c?.notes].join(' ')) };
+    const motivo = motivoFunil(x, agora) || (vistos.has(tel) ? 'duplicado' : null); // uma pessoa, uma régua
+    todos.push(x); if (motivo) { fora[motivo] = (fora[motivo] || 0) + 1; x.motivo = motivo; continue; }
+    vistos.add(tel); fila.push(x);
+  }
+  return { etapas, fila, fora, todos };
+}
+function textoFunil(x, msgs, ctx) { // gera o texto do próximo toque; devolve '' se o modelo não respondeu dentro das regras (2 tentativas)
+  const n = (estado.funil[x.deal.id]?.n || 0) + 1, dias = Math.max(3, Math.round((Date.now() - x.ultimaMsg) / 864e5));
+  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx;
+  const prompt = montarPrompt(x.conv, ctxPrompt, msgs, extraFunil(x.ordem, n, x.deal.responsible, dias), true);
+  for (const reforco of ['', ' A tentativa anterior citou preço, desconto, parcela, porcentagem ou Black Friday: reescreva sem nada disso.']) {
+    const r = gerar(prompt + reforco), t = (r.mensagens || []).map(s => s.trim()).filter(Boolean)[0] || '';
+    if (r.acao === 'responder' && t && !FUNIL_PROIBIDO.test(t)) return t;
+  }
+  return '';
+}
+const msgsFunil = async convId => (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${convId}&order=enviada_em.desc&limit=40`)).reverse();
+const FUNIL_LIBERAR = path.join(HERE, 'pedidos', 'funil-retomar');
+let funilEsperaAte = 0; const funilPulos = new Set(); // em memória: fila vazia (espera a próxima varredura) e negócios cujo texto não saiu dentro das regras
+async function retomarFunil(nivelRisco = null) {
+  if (!estado.funil_pausado && !SIMULAR && !MODO_MANUAL && fs.existsSync(FUNIL_LIBERAR)) fs.unlinkSync(FUNIL_LIBERAR); // pedido de --funil-retomar sem pausa não vale: apaga
+  if (!CFG.funilAtivo || SIMULAR || MODO_MANUAL) return;
+  if (estado.funil_pausado && fs.existsSync(FUNIL_LIBERAR)) { fs.unlinkSync(FUNIL_LIBERAR); delete estado.funil_pausado; salvar(); log({ ev: 'funil_liberado' }); } // --funil-retomar deixa o pedido em arquivo: o serviço é o único que grava o estado
+  if (estado.funil_pausado || nivelRisco) return; // erro de envio: parada até --funil-retomar; qualquer risco: não anda
+  if (!janelaFunil(agoraSP())) return; // segunda a sexta, 9h às 18h
+  const agora = Date.now();
+  if (agora < (estado.funil_proximo_em || 0) || agora < funilEsperaAte) return; // intervalo próprio entre um envio e outro
+  if (funilHoje() >= CFG.funilMaxDia) return;
+  if (!podeEnviarAgora('proativo')) return; // antes de gastar geração
+  const { fila } = await montarFunil();
+  const x = fila.find(i => !funilPulos.has(i.deal.id));
+  if (!x) { funilEsperaAte = agora + CFG.tickMin * 60_000; return; }
+  const lim = podeEnviar(x.conv.id); if (lim) { funilPulos.add(x.deal.id); log({ ev: 'funil_pulado', negocio: x.deal.id, motivo: lim }); return; }
+  const msgs = await msgsFunil(x.conv.id);
+  let texto; try { texto = textoFunil(x, msgs, await contextoLead(x.conv)); } catch (e) { funilPulos.add(x.deal.id); log({ ev: 'erro_geracao', conversa: x.conv.id, erro: String(e).slice(0, 200) }); return; }
+  if (!texto) { funilPulos.add(x.deal.id); log({ ev: 'funil_pulado', negocio: x.deal.id, nome: x.nome, motivo: 'texto_fora_da_regra' }); return; }
+  const [y] = (await montarFunil(x.deal.id)).todos; // a geração leva minutos: confere tudo de novo na hora do envio
+  if (!y || y.motivo || y.conv?.id !== x.conv.id) { log({ ev: 'funil_pulado', negocio: x.deal.id, nome: x.nome, motivo: y?.motivo || 'mudou' }); return; }
+  if (!podeEnviarAgora('proativo') || !janelaFunil(agoraSP())) return;
+  const antes = estado.funil[x.deal.id], n = (antes?.n || 0) + 1;
+  const f = estado.funil[x.deal.id] = { n, t: Date.now(), conversa_id: x.conv.id, etapa: x.etapa, status: 'enviando', resp: x.deal.responsible || '', nome: x.nome }; salvar(); // gravado ANTES: se cair aqui, nunca reenvia
+  try { await enviar(x.conv, [texto], 'proativo'); }
+  catch (e) {
+    if (e.ritmo) { if (antes) estado.funil[x.deal.id] = antes; else delete estado.funil[x.deal.id]; salvar(); return; } // nada saiu: tenta na próxima rodada
+    if (ERRO_400.test(String(e))) { f.status = 'pulado'; f.motivo = 'erro_400'; estado.funil_proximo_em = Date.now() + sorteio(CFG.inscGapMin, CFG.inscGapMax) * 60_000; salvar(); log({ ev: 'funil_pulado', negocio: x.deal.id, nome: x.nome, motivo: 'erro_400' }); return; } // só esse negócio: o 400 é do número/telefone, não do envio
+    f.status = 'erro'; estado.funil_pausado = 'erro de envio'; salvar(); log({ ev: 'funil_pausado', negocio: x.deal.id, erro: String(e).slice(0, 150) });
+    await alertar(`⚠️ A retomada do funil parou: erro ao enviar para ${x.nome} (${x.etapa}): ${String(e).slice(0, 120)}. Confira no inbox se a mensagem saiu e libere com: node radar.mjs --funil-retomar\n${CFG.url}/inbox`); return;
+  }
+  f.status = 'enviado'; estado.funil_proximo_em = Date.now() + sorteio(CFG.inscGapMin, CFG.inscGapMax) * 60_000; salvar(); enfileirarAudio(x.conv, texto);
+  log({ ev: 'funil_retomada', n, etapa: x.etapa, negocio: x.deal.id, conversa: x.conv.id, nome: x.nome, responsavel: x.deal.responsible, texto });
+  anotar(x.conv, `Retomada do funil (toque ${n} de 2, etapa ${x.etapa}): "${texto}"`, { chave: `funil|${x.deal.id}|${n}`, deal: x.deal.id });
+  await planilha({ tipo: 'conversa', nome: x.nome, telefone: x.tel, conversa_id: x.conv.id, acao: 'retomada funil ' + n, linhas: [{ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto }] });
+  await gravarNotas();
+}
+
+// ---------- negociação sem conversa no CRM: abre a conversa pelo número principal, com aviso ao responsável ----------
+// Negócios em Negociação, parados há 5+ dias, sem atividade futura e sem conversa no CRM (o closer falou por outro canal). 1 toque, até FUNIL_NOVAS_DIA por dia, só seg–sex 9–18h. O responsável é avisado no WhatsApp para poder vetar.
+estado.funil_novas ||= {}; // negócio -> { t, nome }
+async function funilSemConversa(previa = false) {
+  if (!CFG.funilAtivo || (!previa && (SIMULAR || MODO_MANUAL || estado.risco.nivel || estado.funil_pausado))) return;
+  if (!previa && (!janelaFunil(agoraSP()) || Date.now() < (estado.funil_novas_proximo || 0))) return;
+  const hoje = diaSP(Date.now()); if (!previa && Object.values(estado.funil_novas).filter(v => diaSP(v.t) === hoje).length >= CFG.funilNovasDia) return;
+  if (!previa && !podeEnviarAgora('proativo')) return;
+  const { todos } = await montarFunil(), agora = Date.now();
+  const cand = todos.filter(x => x.motivo === 'sem_conversa' && x.naEtapa && x.ordem === 2 && x.tel && TEL_BR.test(x.tel) && !x.interno && !x.cliente && !x.optCRM && !x.atividade && !estado.funil_novas[x.deal.id] && agora - Date.parse(x.deal.updated_at) >= 5 * 864e5).sort((p, q) => Date.parse(q.deal.updated_at) - Date.parse(p.deal.updated_at)); // os mais recentes primeiro: ainda estão quentes
+  if (previa) { console.log(`Negociações sem conversa que receberiam a abertura (${cand.length}):`); for (const x of cand.slice(0, 15)) console.log(`  » ${x.nome} · ${mascTel(x.tel)} · ${Math.round((agora - Date.parse(x.deal.updated_at)) / 864e5)} dias parado · ${x.deal.responsible || '?'}`); return; }
+  const x = cand[0]; if (!x) return;
+  const pseudo = { id: null, telefone: x.tel, nome_contato: x.nome, contact_id: x.deal.contact_id, numero_id: null }, dias = Math.round((agora - Date.parse(x.deal.updated_at)) / 864e5), esp = primeiroNome(x.deal.responsible) || 'o especialista';
+  const ctx = await contextoLead(pseudo); const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx;
+  const extra = extraFunil(2 - 1, 1, x.deal.responsible, dias) + ` ESTA É UMA CONVERSA NOVA por aqui: apresente-se em meia frase ("aqui é o David, da Place2u") e diga que vocês estão acompanhando o que ele conversou com ${esp}. Não escreva "retomando" nem "continuando nossa conversa".`;
+  let texto = ''; for (const reforco of ['', ' A tentativa anterior citou preço, desconto, parcela, porcentagem ou Black Friday: reescreva sem nada disso.']) {
+    const r = gerar(montarPrompt(pseudo, ctxPrompt, [], extra + reforco, true)), t = (r.mensagens || []).map(m => m.trim()).filter(Boolean)[0] || '';
+    if (r.acao === 'responder' && t && !FUNIL_PROIBIDO.test(t)) { texto = t; break; } }
+  estado.funil_novas_proximo = Date.now() + sorteio(CFG.inscGapMin, CFG.inscGapMax) * 60_000;
+  if (!texto) { estado.funil_novas[x.deal.id] = { t: Date.now(), nome: x.nome, pulado: 'texto_fora_da_regra' }; salvar(); log({ ev: 'funil_novas_pulado', negocio: x.deal.id, nome: x.nome, motivo: 'texto_fora_da_regra' }); return; }
+  if (!podeEnviarAgora('proativo')) return;
+  const numero = await numeroParaNova(); if (!numero || numero.estado !== 'open') return;
+  estado.funil_novas[x.deal.id] = { t: Date.now(), nome: x.nome }; salvar(); // gravado antes do envio: nunca repete
+  const res = await crm({ numero_id: numero.id, telefone: x.tel, contact_id: x.deal.contact_id, texto }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || x.deal.contact_id);
+  if (res?.conversa_id) enfileirarAudio({ id: res.conversa_id, telefone: x.tel, numero_id: numero.id, nome_contato: x.nome }, texto);
+  log({ ev: 'funil_novas_enviado', negocio: x.deal.id, nome: x.nome, responsavel: x.deal.responsible, dias_parado: dias, numero: numero.nome, texto });
+  const tel = CFG.closerFones[normNome(x.deal.responsible)]; if (tel) await alertar(`📨 Retomei a negociação de *${x.nome}* (parada há ${dias} dias) pelo WhatsApp do David, com um toque curto de acompanhamento. Se ele responder, a conversa fica no inbox: ${CFG.url}/inbox`, [tel]).catch(() => {});
+  await planilha({ tipo: 'conversa', nome: x.nome, telefone: x.tel, conversa_id: res?.conversa_id || '', acao: 'negociação sem conversa', linhas: [{ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto }] });
+}
+async function avisarRespostaFunil(conv, ult) { // lead respondeu a uma retomada: UM aviso ao responsável do negócio. Nunca lança nem muda o que a conversa normal faz
+  try {
+    if (SIMULAR || MODO_MANUAL) return;
+    const [id, f] = funilDaConversa(conv.id) || []; if (!deveAvisarFunil(f, ult.enviada_em)) return;
+    if (!janelaEm(agoraSP())) return; // fora da janela de envio: a próxima resposta avisa (a chave não é gravada agora)
+    f.aviso = Date.now(); salvar(); // chave gravada antes do envio: nunca duplica
+    const txt = `💬 ${f.nome || conv.nome_contato || 'Lead'} respondeu à retomada do funil (${f.etapa}): "${String(ult.conteudo || '[' + ult.tipo + ']').slice(0, 160)}"\nO negócio é seu. Responda por aqui: ${CFG.url}/inbox`;
+    const tel = CFG.closerFones[normNome(f.resp)];
+    if (!(tel && await alertar(txt, [tel]))) await alertar(`(${f.resp || 'sem responsável'} não recebeu este aviso: sem telefone em CLOSERS_TELEFONES ou envio falhou)\n` + txt);
+    log({ ev: 'funil_resposta', negocio: id, conversa: conv.id, responsavel: f.resp });
+    anotar(conv, `Lead respondeu à retomada do funil (${f.etapa}). Responsável avisado: ${f.resp || 'ninguém (sem responsável)'}.`, { chave: `funil_resposta|${id}`, deal: id });
+  } catch (e) { log({ ev: 'erro_funil_aviso', conversa: conv.id, erro: String(e).slice(0, 150) }); }
+}
+async function funilLista() { // node radar.mjs --funil-lista (só leitura; não gera texto, não grava nada)
+  const { etapas, fila, fora } = await montarFunil();
+  console.log(`Etapas encontradas em funnel_stages: ${etapas.map(s => s.name).join(' | ') || 'nenhuma'}`);
+  console.log(`\nENTRAM NA RÉGUA: ${fila.length}`); for (const e of [...new Set(fila.map(x => x.etapa))]) console.log(`  ${e}: ${fila.filter(x => x.etapa === e).length}`);
+  console.log(`\nFICAM DE FORA: ${Object.values(fora).reduce((a, b) => a + b, 0)}`); for (const [m, q] of Object.entries(fora).sort((a, b) => b[1] - a[1])) console.log(`  ${m}: ${q}`);
+  console.log('\nPRIMEIROS DA FILA:'); for (const x of fila.slice(0, 10)) console.log(`  ${x.nome} · ${x.etapa} · ${Math.round((Date.now() - x.ultimaMsg) / 864e5)} dias parado · ${x.deal.responsible || 'sem responsável'} · ${mascTel(x.tel)}`);
+  console.log(`\nFUNIL_ATIVO=${CFG.funilAtivo ? 'sim' : 'nao'} · teto ${CFG.funilMaxDia}/dia · enviados hoje ${funilHoje()}${estado.funil_pausado ? ' · PAUSADO: ' + estado.funil_pausado : ''}`);
+}
+async function funilSimular(n) { // node radar.mjs --funil-simular [N] [--com-numero-fechado]: gera e imprime; não envia e não grava estado
+  if (!SIMULAR || !MODO_MANUAL) throw new Error('--funil-simular só roda em modo simulado');
+  const { fila: f0, todos } = await montarFunil();
+  const fila = flag('--com-numero-fechado') ? f0.concat(todos.filter(x => x.motivo === 'numero_fechado')) : f0; // só para ver o texto enquanto o número da conversa está fora do ar; o envio real continua pulando
+  for (const x of fila.slice(0, n)) {
+    let t; try { t = textoFunil(x, await msgsFunil(x.conv.id), await contextoLead(x.conv)); } catch (e) { t = '(erro de geração: ' + String(e).slice(0, 150) + ')'; }
+    console.log(`\n=== RETOMADA toque ${(estado.funil[x.deal.id]?.n || 0) + 1} · ${x.nome} · ${x.etapa} · ${x.deal.responsible || 'sem responsável'} · ${mascTel(x.tel)}${x.motivo ? ' · HOJE FICARIA DE FORA: ' + x.motivo : ''}\n  » ${t || '(texto fora da regra nas 2 tentativas: seria pulado)'}`);
+  }
+  console.log(`\n${Math.min(n, fila.length)} simulado(s) de ${fila.length} na fila. Nada foi enviado nem gravado.`);
+}
+function autotesteFunil() { // node radar.mjs --autoteste-funil (offline: sem rede, sem .env, sem estado.json; não grava nada)
+  let n = 0; const ok = (c, m) => { if (!c) throw new Error('FALHOU: ' + m); n++; console.log('  ok  ' + m); };
+  const A = Date.parse('2026-11-18T14:00:00-03:00'), D = 864e5, tel = '5511988887777'; // quarta-feira, 14h
+  const base = (o = {}) => ({ deal: { id: 'd1', status: 'open' }, naEtapa: true, tel, interno: false, convs: 1, conv: { id: 'c1', numero: 'open' }, convIds: ['c1'], ultEntrada: A - 20 * D, ultimaMsg: A - 10 * D, humanoEm: A - 10 * D, reuniao: false, ...o });
+  const m = (o, est = {}) => motivoFunil(base(o), A, est);
+  ok(['Pagamento', 'Aceite verbal', 'Negociação', 'Proposta'].map(ordemEtapa).join() === '0,1,2,-1', '1. etapas: Pagamento, Aceite verbal, Negociação; outra etapa fica fora');
+  ok(ordenarFunil([{ id: 'n', ordem: 2, updated_at: '2026-11-10' }, { id: 'p-velho', ordem: 0, updated_at: '2026-11-01' }, { id: 'a', ordem: 1, updated_at: '2026-11-12' }, { id: 'p-novo', ordem: 0, updated_at: '2026-11-09' }]).map(d => d.id).join() === 'p-velho,p-novo,a,n', '2. ordem: Pagamento > Aceite > Negociação; na etapa, o parado há mais tempo primeiro');
+  ok(m() === null, '3. negócio aberto, parado há 10 dias, lead já escreveu, número aberto: entra');
+  ok(m({ deal: { id: 'd1', status: 'won' } }) === 'ganho_ou_perdido' && m({ deal: { id: 'd1', status: 'lost' } }) === 'ganho_ou_perdido' && m({ naEtapa: false }) === 'saiu_da_etapa', '4. ganho, perdido ou fora da etapa: fica de fora');
+  ok(m({ tel: '551133334444' }) === 'sem_celular' && m({ tel: '' }) === 'sem_celular' && m({ interno: true }) === 'interno', '5. sem celular brasileiro válido (ou telefone do time): fica de fora');
+  ok(m({}, { optout: { [tel]: { t: 1 } } }) === 'opt_out' && m({}, { optout: { '551188887777': { t: 1 } } }) === 'opt_out', '6. quem pediu para sair (com ou sem o nono dígito): fica de fora');
+  ok(m({ conv: null, convs: 0 }) === 'sem_conversa' && m({ conv: null, convs: 1 }) === 'lead_nunca_escreveu', '7. sem conversa, ou conversa em que o lead nunca escreveu: fica de fora');
+  ok(m({ atividade: true }) === 'atividade_pendente' && m({}, { reunioes: { c1: { quando: new Date(A + D).toISOString() } } }) === 'reuniao_pendente' && m({}, { reunioes: { c1: { quando: new Date(A - D).toISOString() } } }) === null, '8. reunião pendente futura: fica de fora; reunião que já passou não segura');
+  ok(m({}, { vendas: { c1: { status: 'pending' } } }) === 'venda_em_curso', '9. venda em curso em estado.vendas: fica de fora (cobrancas cuida do link)');
+  ok(m({}, { disparos: { [tel]: { t: new Date(A - 30 * D).toISOString(), fila: 'reengajar' } } }) === 'recebeu_reengajar' && m({}, { campanha: { levas: [{ itens: [{ tel, status: 'enviado' }] }] } }) === 'recebeu_reengajar' && m({}, { campanha: { levas: [{ itens: [{ tel, status: 'pulado' }] }] } }) === null, '10. já recebeu a campanha de reengajar: fica de fora (pulado na campanha não conta)');
+  ok(m({ ultimaMsg: A - 2 * D }) === 'conversa_viva' && m({ ultimaMsg: A - 3 * D - 1 }) === null, '11. qualquer mensagem nos últimos 3 dias: conversa viva, fica de fora');
+  ok(m({ humanoEm: A - 2 * D, ultimaMsg: A - 2 * D }) === 'humano_recente', '12. humano do time escreveu nos últimos 3 dias: fica de fora');
+  ok(m({}, { envios: [{ t: A - 19 * 3600e3, conversa_id: 'c1', tipo: 'proativo' }] }) === 'proativo_20h' && m({}, { envios: [{ t: A - 19 * 3600e3, conversa_id: 'c1', tipo: 'resposta' }] }) === null && m({}, { envios: [{ t: A - 21 * 3600e3, conversa_id: 'c1', tipo: 'proativo' }] }) === null && m({}, { disparos: { [tel]: { t: new Date(A - 3600e3).toISOString() } } }) === 'proativo_20h' && m({}, { followups: { c1: { n: 1, t: A - 3600e3 } } }) === 'proativo_20h', '13. mensagem proativa do radar nas últimas 20 h: fica de fora; resposta a lead não conta');
+  ok(m({ conv: { id: 'c1', numero: 'close' } }) === 'numero_fechado' && m({ conv: { id: 'c1', numero: '' } }) === 'numero_fechado', '14. número da conversa fora de "open": pula, não troca de número');
+  const t1 = (dias, o = {}) => ({ funil: { d1: { n: 1, t: A - dias * D, conversa_id: 'c1', status: 'enviado', ...o } } });
+  ok(m({}, t1(6.9)) === 'aguarda_7_dias' && m({}, t1(7)) === null, '15. toque 2 só 7 dias depois do toque 1');
+  ok(m({ ultEntrada: A - D, ultimaMsg: A - 5 * D }, t1(8)) === 'respondeu', '16. lead que respondeu depois do toque sai da régua');
+  ok(m({}, t1(8, { n: 2 })) === 'teto_2_toques' && m({}, t1(19, { n: 2 })) === 'teto_2_toques', '17. nunca mais que 2 toques');
+  ok(m({}, t1(30, { status: 'enviando' })) === 'envio_incerto' && m({}, t1(30, { status: 'erro' })) === 'envio_incerto' && m({}, t1(30, { status: 'pulado' })) === 'pulado_antes', '18. caiu no meio do envio, erro ou 4xx: nunca reenvia sozinho');
+  const hoje = k => ({ funil: Object.fromEntries(Array.from({ length: k }, (_, i) => ['d' + i, { n: 1, t: A - i * 60_000 }]).concat([['ontem', { n: 1, t: A - D }]])) });
+  ok(funilHoje(hoje(6), A) === 6 && funilHoje(hoje(5), A) < CFG.funilMaxDia && funilHoje(hoje(6), A) >= CFG.funilMaxDia && CFG.funilMaxDia === 6 && CFG.funilAtivo === false, '19. teto diário: padrão 6, conta só os envios de hoje; régua desligada por padrão');
+  const sp = s => new Date(s); // janelaFunil recebe o horário de São Paulo já convertido
+  ok(janelaFunil(sp('2026-11-18T06:00:00')) && janelaFunil(sp('2026-11-18T17:59:00')) && !janelaFunil(sp('2026-11-18T05:59:00')) && !janelaFunil(sp('2026-11-18T18:00:00')), '20. hora: das 6h às 18h');
+  ok(janelaFunil(sp('2026-11-16T10:00:00')) && janelaFunil(sp('2026-11-20T10:00:00')) && !janelaFunil(sp('2026-11-21T10:00:00')) && !janelaFunil(sp('2026-11-22T10:00:00')) && !janelaFunil(sp('2026-11-18T10:00:00'), { hIni: 11, hFim: 21 }), '21. dia: segunda a sexta; sábado e domingo não; respeita a janela geral de envio');
+  const est = t1(2), [id, f] = funilDaConversa('c1', est, A);
+  ok(id === 'd1' && deveAvisarFunil(f, new Date(A - D).toISOString(), A) && !deveAvisarFunil(f, new Date(A - 3 * D).toISOString(), A) && funilDaConversa('outra', est, A) === null && funilDaConversa('c1', t1(15), A) === null, '22. aviso ao vendedor: só resposta posterior a uma retomada dos últimos 14 dias');
+  f.aviso = A; ok(!deveAvisarFunil(f, new Date(A - D).toISOString(), A), '23. chave do aviso gravada: a segunda resposta não avisa de novo');
+  ok(FUNIL_PROIBIDO.test('fica R$ 3.000') && FUNIL_PROIBIDO.test('em 10x') && FUNIL_PROIBIDO.test('condição de Black Friday') && FUNIL_PROIBIDO.test('alguma dúvida de parcela') && !FUNIL_PROIBIDO.test('Ficou alguma dúvida do que o Luis apresentou?') && /NÃO cite preço/.test(extraFunil(2, 1, 'Luis Fernando', 9)) && /decisão/.test(extraFunil(2, 2, 'Luis Fernando', 9)) && /JÁ disse sim/.test(extraFunil(0, 1, '', 5)), '24. texto: guarda de preço, parcela e Black Friday; instrução por etapa e toque');
+  ok(mascTel(tel) === '5511*****77', '25. telefone mascarado na lista');
+  ok(m({ deal: { id: 'd1', status: 'open', updated_at: new Date(A - 2 * D).toISOString() } }) === 'closer_mexeu' && m({ deal: { id: 'd1', status: 'open', updated_at: new Date(A - 4 * D).toISOString() } }) === null, '26. o closer mexeu nos últimos 3 dias: fica de fora; mexeu há 4 dias: entra');
+  ok(m({ atividade: true }) === 'atividade_pendente' && m({ cliente: true }) === 'cliente' && m({ optCRM: true }) === 'opt_out', '27. ligação, follow-up ou reunião pendente no CRM; cliente ativo; pedido de saída anotado no CRM: ficam de fora');
+  ok(m({}, { funil: { d0: { n: 1, t: A - 5 * D, conversa_id: 'c1', status: 'enviado' } } }) === 'duplicado' && m({}, { funil: { d0: { n: 1, t: A - 31 * D, conversa_id: 'c1', status: 'enviado' } } }) === null && m({}, { funil: { d0: { n: 1, t: A - 5 * D, conversa_id: 'outra', status: 'enviado' } } }) === null, '28. outro negócio da mesma conversa com retomada nos últimos 30 dias: fica de fora (uma pessoa, uma régua)');
+  ok(ROBO.test('Agradece seu contato, em breve retornamos') && !ROBO.test('quanto fica pra mim?'), '29. resposta automática é reconhecida (não conta como resposta do lead)');
+  ok(FUNIL_PROIBIDO.test('te mando https://pay.exemplo.com') && FUNIL_PROIBIDO.test('tenho condição especial') && FUNIL_PROIBIDO.test('essa promoção vale') && FUNIL_PROIBIDO.test('são mil reais') && FUNIL_PROIBIDO.test('consigo amanhã de manhã') && FUNIL_PROIBIDO.test('posso às 15h') && FUNIL_PROIBIDO.test('fica 3.300 por mês') && !FUNIL_PROIBIDO.test('Ficou alguma dúvida do que o Luis apresentou?'), '30. guarda de texto: link, mil, condição especial, promoção, horário e o que o envio a frio já proíbe');
+  ok(etapasDaRegua(idsDoCloser([{ id: 'f1', name: 'Closer' }, { id: 'f2', name: 'Growth' }]), [{ id: 's1', name: 'Negociação', funnel_id: 'f1' }, { id: 's2', name: 'Negociação', funnel_id: 'f2' }]).map(s => s.id).join() === 's1' && etapasDaRegua(idsDoCloser([{ id: 'f2', name: 'Growth' }]), [{ id: 's2', name: 'Negociação', funnel_id: 'f2' }]).length === 0, '31. sem funil Closer, a régua não anda; com ele, só as etapas dele');
+  ok(ERRO_400.test('whatsapp-send → 400 Bad') && !ERRO_400.test('whatsapp-send → 401') && !ERRO_400.test('x → 429') && !ERRO_400.test('x → 502') && !ERRO_400.test('x → 4000'), '32. só o 400 pula o negócio; 401, 429 e 5xx pausam');
+  ok(/NÃO ofereça horário novo/.test(notaRespostaFunil({ resp: 'Luis Fernando', etapa: 'Negociação' })) && /"humano"/.test(notaRespostaFunil({ resp: 'Luis Fernando', etapa: 'Negociação' })) && /UMA pergunta/.test(extraFunil(0, 1, '', 5)) && /UMA pergunta/.test(extraFunil(1, 1, '', 5)), '33. lead respondeu: nota sem preço, sem horário e sem venda; Pagamento e Aceite pedem uma pergunta só');
+  console.log(`\nAUTOTESTE DO FUNIL: ${n} verificações passaram, nenhuma falhou.`);
+}
+
 // ---------- autoteste da agenda: node radar.mjs --autoteste-agenda (offline: sem rede, sem .env, sem estado.json; não grava nada) ----------
 async function autotesteAgenda() {
   let n = 0; const ok = (c, m) => { if (!c) throw new Error('FALHOU: ' + m); n++; console.log('  ok  ' + m); };
   let d = new Date(Date.now() + 7 * 864e5); while (new Date(d.toLocaleString('en-US', { timeZone: TZ })).getDay() !== 2) d = new Date(d.getTime() + 864e5); // uma terça-feira no futuro
   const DIA = diaSP(d), T = (h, dia = DIA) => Date.parse(`${dia}T${h}:00-03:00`), maisDias = k => diaSP(T('12:00') + k * 864e5);
-  const Lu = 'Luis Fernando', Am = 'Amanda Augusto', Ri = 'Ricardo Gomes', Ga = 'Gabriela Rezende', niveis = [[Lu, Am], [Ri], [Ga]], R = { bloqueioMin: 40, indisp: [] };
-  ok(JSON.stringify(CFG.ordem) === JSON.stringify(niveis.map(x => x.map(normNome))) && CFG.bloqueioMin === 40 && Object.keys(CFG.closerFones).length === 4, '0. padrões: ordem Luis+Amanda > Ricardo > Gabriela, bloqueio de 40 min, 4 telefones');
+  const Lu = 'Luis Fernando', Am = 'Amanda Augusto', Ri = 'Ricardo Gomes', Ga = 'Gabriela Rezende', niveis = [[Lu, Am], [Ri], [Ga]], R = { bloqueioMin: 1, indisp: [] };
+  ok(JSON.stringify(CFG.ordem) === JSON.stringify(niveis.map(x => x.map(normNome))) && CFG.bloqueioMin === 1 && Object.keys(CFG.closerFones).length === 4, '0. padrões: ordem Luis+Amanda > Ricardo > Gabriela, sem intervalo entre reuniões, 4 telefones');
 
   let oc = { [Lu]: [T('10:00')] };
-  ok(ocupado(Lu, T('09:40'), oc, R) && ocupado(Lu, T('10:00'), oc, R) && ocupado(Lu, T('10:20'), oc, R) && !ocupado(Lu, T('10:40'), oc, R) && !ocupado(Lu, T('09:20'), oc, R) && !ocupado(Am, T('10:00'), oc, R), '1. reunião às 10h00 bloqueia 9h40 e 10h20 da mesma pessoa e libera 9h20 e 10h40');
+  ok(ocupado(Lu, T('10:00'), oc, R) && !ocupado(Lu, T('09:00'), oc, R) && !ocupado(Lu, T('11:00'), oc, R) && !ocupado(Am, T('10:00'), oc, R), '1. reunião às 10h00 bloqueia só as 10h00 da mesma pessoa; 09h e 11h ficam livres (sem intervalo)');
 
   oc = { [Lu]: [T('10:10')] };
-  ok(ocupado(Lu, T('10:00'), oc, R) && ocupado(Lu, T('10:20'), oc, R) && !ocupado(Lu, T('11:00'), oc, R), '2. reunião às 10h10 (fora da grade) bloqueia 10h00 e 10h20');
+  ok(ocupado(Lu, T('10:10'), oc, R) && !ocupado(Lu, T('11:00'), oc, R) && !ocupado(Lu, T('10:00'), oc, R), '2. reunião às 10h10 bloqueia só esse minuto; as reuniões em hora inteira vizinhas ficam livres');
 
   oc = {}; const ult = {}, seq = [];
   ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00'].forEach((h, i) => { const [c] = escolherVendedores(T(h), oc, niveis, { ...R, ultima: ult }); seq.push(c); (oc[c] ||= []).push(T(h)); ult[c] = i + 1; });
   ok(seq.every((c, i) => [Lu, Am].includes(c) && (!i || c !== seq[i - 1])) && escolherVendedores(T('09:00'), {}, niveis, { ...R, ultima: { [Lu]: 5, [Am]: 2 } })[0] === Am, '3. Luis e Amanda alternam em 6 marcações seguidas; no empate vai quem recebeu há mais tempo (' + seq.map(x => x.split(' ')[0]).join(', ') + ')');
 
   const em10 = o => escolherVendedores(T('10:00'), o, niveis, R)[0];
-  ok(em10({ [Lu]: [T('10:00')] }) === Am && em10({ [Lu]: [T('10:00')], [Am]: [T('10:20')] }) === Ri && em10({ [Lu]: [T('10:00')], [Am]: [T('10:20')], [Ri]: [T('09:40')] }) === Ga && em10({ [Lu]: [T('10:00')], [Am]: [T('10:20')], [Ri]: [T('09:40')], [Ga]: [T('10:00')] }) === undefined && em10({ [Ri]: [], [Ga]: [] }) !== Ri,
+  ok(em10({ [Lu]: [T('10:00')] }) === Am && em10({ [Lu]: [T('10:00')], [Am]: [T('10:00')] }) === Ri && em10({ [Lu]: [T('10:00')], [Am]: [T('10:00')], [Ri]: [T('10:00')] }) === Ga && em10({ [Lu]: [T('10:00')], [Am]: [T('10:00')], [Ri]: [T('10:00')], [Ga]: [T('10:00')] }) === undefined && em10({ [Ri]: [], [Ga]: [] }) !== Ri,
     '4. Ricardo só entra com Luis e Amanda ocupados; Gabriela só com os três; com os quatro ocupados não há ninguém (CONFLITO)');
 
   const ind = lerIndisponiveis(`Luis Fernando:${DIA}, Amanda Augusto: ${maisDias(-1)}..${maisDias(1)}, lixo`);
@@ -1982,10 +3312,10 @@ async function autotesteAgenda() {
     '5. quem está indisponível no dia (um dia ou período) nunca é escolhido');
 
   const at = (id, h) => ({ id, date_time: new Date(T(h)).toISOString() });
-  let pl = planoRedistribuicao([at('c', '10:40'), at('a', '10:00'), at('b', '10:20')], Ri, { [Ri]: [T('10:00'), T('10:20'), T('10:40')] }, () => niveis, R);
+  let pl = planoRedistribuicao([at('c', '13:00'), at('a', '10:00'), at('b', '11:00')], Ri, { [Ri]: [T('10:00'), T('11:00'), T('13:00')] }, () => niveis, R);
   const porV = {}; for (const p of pl.plano) (porV[p.para] ||= []).push(Date.parse(p.a.date_time));
-  ok(pl.plano.length === 3 && !pl.remarcar.length && pl.plano.every(p => p.para !== Ri) && Object.values(porV).every(l => l.every((t, i) => l.every((u, j) => i === j || Math.abs(t - u) >= 40 * 60_000))), '6a. redistribuição não empilha reuniões vizinhas no mesmo vendedor (' + pl.plano.map(p => p.para.split(' ')[0]).join(', ') + ')');
-  pl = planoRedistribuicao([at('a', '10:00'), at('b', '10:20'), at('c', '11:00')], Ri, {}, () => [[Lu], [Ri]], R);
+  ok(pl.plano.length === 3 && !pl.remarcar.length && pl.plano.every(p => p.para !== Ri) && Object.values(porV).every(l => l.every((t, i) => l.every((u, j) => i === j || Math.abs(t - u) >= 60_000))), '6a. redistribuição não empilha reuniões vizinhas no mesmo vendedor (' + pl.plano.map(p => p.para.split(' ')[0]).join(', ') + ')');
+  pl = planoRedistribuicao([at('a', '10:00'), at('b', '10:00'), at('c', '11:00')], Ri, {}, () => [[Lu], [Ri]], R);
   ok(pl.plano.map(p => p.a.id).join() === 'a,c' && pl.remarcar.map(a => a.id).join() === 'b', '6b. sem vaga a reunião vai para a lista de remarcar e o horário do lead não muda');
 
   const livro = {}, k = chaveAviso('atv1', 'recebeu', 'Luís Fernando ', T('10:00'));
@@ -1996,20 +3326,21 @@ async function autotesteAgenda() {
   const usuarios = [Lu, Am, Ri, Ga].map(x => ({ id: x, name: x, active: true, email: x.split(' ')[0].toLowerCase() + '@teste.local' }));
   globalThis.fetch = async (url, o = {}) => {
     const m = o.method || 'GET', u = String(url).replace(CFG.url, '').split('?')[0], acao = u.includes('/functions/') ? (JSON.parse(o.body || '{}').action || '') : '';
-    chamadas.push(`${m} ${u}${acao ? ' ' + acao : ''}`);
-    const corpo = u.endsWith('list-users') ? usuarios : u.endsWith('whatsapp_numeros') ? [{ id: 'n1', nome: 'teste', estado: 'open' }] : u.endsWith('/activities') ? (m === 'GET' ? agenda : [{ id: 'nova' }]) : {};
+    chamadas.push(`${m} ${u}${acao ? ' ' + acao : ''}`); if (m === 'POST' && u.endsWith('/activities')) { try { ultimoPostAtividade = JSON.parse(o.body); } catch {} }
+    const corpo = u.endsWith('list-users') ? usuarios : u.endsWith('google-calendar-sync') ? { eventId: 'g-teste' } : u.endsWith('whatsapp_numeros') ? [{ id: 'n1', nome: 'teste', estado: 'open' }] : u.endsWith('/activities') ? (m === 'GET' ? agenda : [{ id: 'nova' }]) : {};
     return { ok: true, status: 200, json: async () => corpo, text: async () => JSON.stringify(corpo) };
   };
   anon = 'teste'; sessao = { access_token: 'teste', expires_at: Date.now() / 1000 + 3600, user_id: 'u1' };
+  let ultimoPostAtividade = null;
   const reun = (resp, h) => ({ responsible: resp, date_time: new Date(T(h)).toISOString(), created_at: new Date().toISOString() });
   const conv = { id: 'c1', telefone: '5513999990000', nome_contato: 'Lead Teste', contact_id: null }, antiga = { quando: new Date(T('10:00')).toISOString(), closer: Lu, closerEmail: 'luis@teste.local', atividade: 'antiga', google: 'g1', nome: 'Lead Teste', enviados: {} };
   estado.reunioes.c1 = antiga;
-  agenda = [reun(Lu, '10:00'), reun(Lu, '14:00'), reun(Am, '14:00'), reun(Ri, '14:20'), reun(Ga, '13:40')];
+  agenda = [reun(Lu, '10:00'), reun(Lu, '14:00'), reun(Am, '14:00'), reun(Ri, '14:00'), reun(Ga, '14:00')];
   let erro = null; try { await agendarNoCRM(conv, { nome: 'Lead Teste' }, { data: DIA, hora: '14:00', texto: 'terça às 14h' }, ''); } catch (e) { erro = e; }
   ok(erro?.conflito && estado.reunioes.c1 === antiga && !chamadas.some(c => /^(PATCH|POST \/rest|POST .*google|POST .*whatsapp-send)/.test(c)), '8a. reagendar sem vendedor livre dá CONFLITO e a reunião antiga fica intacta (nada cancelado, nada criado, nenhum aviso)');
 
-  chamadas.length = 0; agenda = [reun(Lu, '10:00'), reun(Am, '10:20'), reun(Ri, '10:20'), reun(Ga, '10:20')];
-  const a = await agendarNoCRM(conv, { nome: 'Lead Teste' }, { data: DIA, hora: '10:20', texto: 'terça às 10h20' }, '');
+  chamadas.length = 0; agenda = [reun(Lu, '10:00'), reun(Am, '11:00'), reun(Ri, '11:00'), reun(Ga, '11:00')];
+  const a = await agendarNoCRM(conv, { nome: 'Lead Teste' }, { data: DIA, hora: '11:00', texto: 'terça às 11h' }, '');
   const iNova = chamadas.indexOf('POST /rest/v1/activities'), iCancela = chamadas.indexOf('PATCH /rest/v1/activities'), envios = () => chamadas.filter(c => c.includes('whatsapp-send')).length;
   ok(a.closer.name === Lu && estado.reunioes.c1.atividade === 'nova' && iNova > -1 && iCancela > iNova && envios() === 1, '8b. reagendar para o horário vizinho fica com o mesmo vendedor; a antiga só é cancelada depois de a nova existir; 1 aviso de remarcada');
   await avisarVendedor(Lu, 'remarcada', { atividade: 'nova', quando: a.quando.toISOString(), nome: 'Lead Teste' }); await avisarVendedor(Lu, 'remarcada', { atividade: 'nova', quando: a.quando, nome: 'Lead Teste' });
@@ -2018,9 +3349,185 @@ async function autotesteAgenda() {
   chamadas.length = 0; delete estado.reunioes.c2; agenda = [reun(Lu, '15:00')];
   const b = await agendarNoCRM({ ...conv, id: 'c2' }, { nome: 'Outro Lead' }, { data: DIA, hora: '15:00', texto: 'terça às 15h' }, '');
   ok(b.closer.name === Am && envios() === 1 && !chamadas.some(c => c.startsWith('PATCH')), '9. reunião nova: vai para quem está livre no primeiro nível e sai 1 aviso de "recebeu"');
+  const sab = Date.parse('2026-11-21T10:00:00-03:00'), dom = Date.parse('2026-11-22T10:00:00-03:00'), seg = h => Date.parse(`2026-11-16T${h}:00-03:00`);
+  ok(precisaAprovacao(sab) && precisaAprovacao(dom) && precisaAprovacao(seg('19:00')) && precisaAprovacao(seg('20:00')) && !precisaAprovacao(seg('18:00')) && !precisaAprovacao(seg('09:00')), '10. precisa do OK do closer: sábado, domingo e segunda a sexta a partir das 19h; horário comercial não');
+  ok(interpretarRespostaCloser('Sim, consigo!') === 'sim' && interpretarRespostaCloser('pode') === 'sim' && interpretarRespostaCloser('👍') === 'sim' && interpretarRespostaCloser('Não consigo nesse horário') === 'nao' && interpretarRespostaCloser('não') === 'nao' && interpretarRespostaCloser('depois te falo') === null && interpretarRespostaCloser('') === null, '11. resposta do closer: sim, não, ou sem entender (espera outra mensagem)');
+  ok(ehFoneCloser('5511999990001') && ehFoneCloser('5511999990009') && !ehFoneCloser('5513900000000'), '12. telefone do closer (principal ou alternativo) é reconhecido; lead não');
+  ok(['Tô muito ocupado agora', 'agora não dá, me chama mais tarde', 'estou dirigindo', 'depois eu te falo', 'me chama amanhã'].every(t => OCUPADO.test(t)) && !['Quero marcar uma reunião', 'Qual o valor da assessoria?', 'Vendo no mercado livre e shopee'].some(t => OCUPADO.test(t)), '13. lead ocupado é reconhecido; conversa normal não é');
+  { const seg0 = Date.parse('2026-11-16T18:30:00-03:00'), antes = Date.now; Date.now = () => seg0; const q = new Date(ateDaPausa(2)), l = new Date(q.toLocaleString('en-US', { timeZone: TZ })); Date.now = antes;
+    ok(l.getDay() === 2 && l.getHours() === 9, '14. pausa de 2h pedida às 18h30 de segunda volta terça às 9h (horário comercial)'); }
+  { const sex = Date.parse('2026-11-20T15:00:00-03:00'), antes = Date.now; Date.now = () => sex; const l = new Date(new Date(ateDaPausa(48)).toLocaleString('en-US', { timeZone: TZ })); Date.now = antes;
+    ok(l.getDay() === 1 && l.getHours() >= 9 && l.getHours() < 19, '15. pausa de 48h pedida na sexta cai na segunda em horário comercial'); }
+  ok(corrigirSaudacao('Luis, tudo certo? Aqui é o David', 'Cassia', ['Luis Horn']) === 'Cassia, tudo certo? Aqui é o David' && corrigirSaudacao('Cassia, bom dia', 'Cassia') === 'Cassia, bom dia' && corrigirSaudacao('Perfeito, anotado', 'Cassia') === 'Perfeito, anotado' && corrigirSaudacao('Amanda, bom dia', 'João Silva') === 'João, bom dia' && corrigirSaudacao('Oi, tudo bem?', 'Cassia') === 'Oi, tudo bem?', '16. nome do cliente: saudação com nome do time ou do formulário vira o nome certo; palavra comum não muda');
+  { chamadas.length = 0; delete estado.reunioes.c3; agenda = [{ id: 'a1', responsible: Lu, date_time: new Date(T('10:00')).toISOString(), google_event_id: 'g9', created_at: new Date().toISOString() }];
+    const b3 = await agendarNoCRM({ id: 'c3', telefone: '5513999990003', nome_contato: 'Cliente Remarca', contact_id: 'ct3' }, { nome: 'Cliente Remarca' }, { data: DIA, hora: '14:00', texto: 'terça às 14h' }, '');
+    ok(!!b3.atividade && chamadas.includes('POST /rest/v1/activities') && chamadas.includes('PATCH /rest/v1/activities') && /RE-AGENDAMENTO/.test(ultimoPostAtividade?.title || '') && /RE-AGENDAMENTO\. Motivo: .+Horário anterior/s.test(ultimoPostAtividade?.notes || ''), '17. remarcação de reunião marcada por outra SDR: cria o novo horário com RE-AGENDAMENTO e o motivo no título e nas notas (Discord/Google), cancela o antigo e libera o horário, sem duplicar'); }
+  ok(['👍', 'Confirmado!', 'sim, pode ser', 'combinado', 'Beleza'].every(t => CONFIRMOU_RE.test(t)) && !['não consigo nesse horário', 'qual o valor?', 'posso mudar o horário?'].some(t => CONFIRMOU_RE.test(t)), '18. confirmação do lead é reconhecida; pedido de mudança ou pergunta não');
+  ok(acharLink({ a: { b: 'Reunião https://meet.google.com/abc-defg-hij fim' } }) === 'https://meet.google.com/abc-defg-hij' && acharLink({ x: 'https://exemplo.com/nada' }) === null && acharLink(null) === null, '19. acha o link da call (Meet/Zoom/Teams) dentro da resposta; outro link não vale');
+  ok(horaFalada(T('09:00')) === 'às nove da manhã' && horaFalada(T('13:30')) === 'à uma e meia da tarde' && horaFalada(T('14:00')) === 'às duas da tarde' && horaFalada(T('12:00')) === 'ao meio-dia' && horaFalada(T('19:30')) === 'às sete e meia da noite', '20. hora falada em português: às nove da manhã, à uma e meia da tarde, ao meio-dia, às sete e meia da noite');
+  ok(saudacaoSP(new Date(2026, 10, 16, 7, 0)) === 'bom dia' && saudacaoSP(new Date(2026, 10, 16, 11, 59)) === 'bom dia' && saudacaoSP(new Date(2026, 10, 16, 12, 0)) === 'boa tarde' && saudacaoSP(new Date(2026, 10, 16, 17, 59)) === 'boa tarde' && saudacaoSP(new Date(2026, 10, 16, 18, 0)) === 'boa noite' && saudacaoSP(new Date(2026, 10, 16, 23, 59)) === 'boa noite', '21. saudação por horário de Brasília: 7h–11h59 bom dia, 12h–17h59 boa tarde, 18h–23h59 boa noite');
+  { const mk = (id, resp, h, cria) => ({ id, responsible: resp, date_time: new Date(T(h)).toISOString(), created_at: cria }), cf = agruparConflitos([mk('a', Lu, '10:00', '2026-11-10T10:00:00Z'), mk('b', Lu, '10:00', '2026-11-12T10:00:00Z'), mk('c', Am, '10:00', '2026-11-11T10:00:00Z'), mk('d', Lu, '11:00', '2026-11-11T10:00:00Z')]);
+    ok(cf.length === 1 && cf[0].id === 'b', '22. conflito de horário: o compromisso mais antigo fica e o mais novo do mesmo closer é o problema; closers diferentes ou horários diferentes não são conflito'); }
+  ok(['Até R$ 7.000', 'R$ 7 Mil a R$40 Mil', 'R$ 40 Mil a R$ 100 Mil', 'R$100 Mil a R$300 Mil', 'R$300 Mil a R$1 Milhão', 'Acima de R$ 1 Milhão', '', null].map(rankFaixa).join() === '1,2,3,4,5,6,0,0', '23. faixa de faturamento vira escala térmica 1 a 6 (0 = sem informação)');
+  { const mk = (id, rank, conf, cria) => ({ a: { id, created_at: cria }, rank, confirmado: conf });
+    ok(escolherVitima([mk('A', 1, false, '2026-11-12T10:00:00Z'), mk('B', 1, true, '2026-11-13T10:00:00Z'), mk('C', 3, false, '2026-11-13T10:00:00Z'), mk('D', 0, false, '2026-11-11T10:00:00Z')], 4)?.a.id === 'D' && escolherVitima([mk('A', 1, true, '2026-11-12T10:00:00Z')], 4) === null && escolherVitima([mk('A', 1, false, '2026-11-12T10:00:00Z')], 1) === null && escolherVitima([mk('C', 3, false, '2026-11-12T10:00:00Z')], 5) === null, '24. prioridade: só desloca lead de até 7 mil que não confirmou, para um lead de faixa maior (>= 7 mil); quem confirmou ou tem faixa alta não é deslocado'); }
+  { const T0 = Date.parse('2026-11-10T12:00:00Z'), mk = (c, d = '2026-11-11T12:00:00Z') => ({ direcao: 'entrada', tipo: 'texto', conteudo: c, enviada_em: d });
+    const s1 = { n: 1, t: T0 }; avaliarEngajamento(s1, [mk('Ok, obrigado!')]); const s2 = { n: 1, t: T0 }; avaliarEngajamento(s2, []); const s3 = { n: 2, t: T0, polite: 1, semResposta: 1 }; avaliarEngajamento(s3, [mk('Tô avaliando, quanto tempo leva pra começar a ver resultado?')]); const s4 = { n: 1, t: T0, avaliado: 1 }; avaliarEngajamento(s4, []);
+    ok(s1.polite === 1 && !s1.semResposta && s2.semResposta === 1 && s3.polite === 0 && s3.semResposta === 0 && !s4.semResposta, '25. engajamento: "ok, obrigado" conta como só educação; silêncio conta como sem resposta; resposta de verdade zera as contas; o mesmo toque não é avaliado duas vezes'); }
+  { const T0 = Date.parse('2026-11-10T12:00:00Z'), mk = c => ({ direcao: 'entrada', tipo: 'texto', conteudo: c, enviada_em: '2026-11-11T12:00:00Z' });
+    const a = { n: 1, t: T0, tipos: ['dica_pratica'] }; avaliarEngajamento(a, [mk('Valeu!')]); const b = { n: 1, t: T0, tipos: ['pergunta_rotina'] }; avaliarEngajamento(b, [mk('Valeu!')]); const c = { n: 1, t: T0, tipos: ['dica_pratica'] }; avaliarEngajamento(c, [mk('quem é você? como pegou meu número?')]); const e = { n: 1, t: T0, tipos: ['retomada'] }; avaliarEngajamento(e, [mk('prefiro só texto, não curto áudio')]);
+    ok(!a.polite && b.polite === 1 && c.encerrado === true && e.soTexto === true && !e.encerrado, '26. "valeu" depois de dica não é desinteresse; "valeu" a uma pergunta direta conta; "quem é você / como pegou meu número" encerra; "só texto" passa o lead para texto'); }
+  { const c1 = estado.img_lead, base = '2026-11-17T14:00:00-03:00'; estado.img_lead = {}; const a0 = podeImagem('x'); marcarImagem('x'); const a1 = podeImagem('x'); estado.img_lead = { y: [30, 40, 50, 60, 70, 80].map(h => Date.now() - h * 3600_000) }; const a2 = podeImagem('y'); estado.img_lead = c1;
+    ok(diaCurto(base) === 'Terça, 17/11' && horaCurta(base) === '14h00' && a0 === true && a1 === false && a2 === false, '27. card de agenda: dia e hora no formato do card; limite de imagens: 1 por dia por lead e 6 na jornada'); }
+  { const mc = { closers: ['Gabriela Rezende', 'Ricardo Gomes'], grade: { 4: { dia: '2026-11-17', h: 10 }, 5: { dia: '2026-11-17', h: 11 } }, pos: { a1: { dia: '2026-11-17', h: 10, closer: 'Gabriela Rezende', lead: 'Jacielle' } } };
+    const cel = '🤖 Jacielle 🔁\nNegociação · 40%\n⏳ não confirmada', base = [[''], [''], [''], ['10:00', cel, ''], ['11:00', '', '']];
+    ok(movimentosNaGrade(mc, base).length === 0, 'P1. planilha igual ao que foi escrito: nenhum movimento');
+    const mv = movimentosNaGrade(mc, [[''], [''], [''], ['10:00', cel, cel], ['11:00', '', '']]); ok(mv.length === 1 && mv[0].id === 'a1' && mv[0].para.closer === 'Ricardo Gomes' && mv[0].para.h === 10, 'P2. célula copiada para o Ricardo na mesma linha: troca de closer');
+    ok(movimentosNaGrade(mc, [[''], [''], [''], ['10:00', '', cel], ['11:00', '', '']]).length === 1, 'P3. célula recortada e colada no Ricardo: troca de closer');
+    ok(movimentosNaGrade(mc, [[''], [''], [''], ['10:00', '', ''], ['11:00', '', '']]).length === 0, 'P4. célula apagada: não mexe em nada');
+    ok(movimentosNaGrade(mc, [[''], [''], ['10:00', cel, '']]) === null, 'P5. linhas fora do lugar: não mexe em nada'); }
   console.log(`\nAUTOTESTE DA AGENDA: ${n} verificações passaram, nenhuma falhou.`);
 }
 
+// ---------- planilha: aba REUNIÕES AGENDADAS (todas as reuniões do CRM; o Apps Script da planilha recebe tipo 'agenda') ----------
+async function linhasReunioes() {
+  const u = await FN('list-users', {}), usuarios = Array.isArray(u) ? u : (u.users || u.data || []), nomeDe = id => usuarios.find(x => x.id === id)?.name || '';
+  const acts = await GETTodos('activities?select=*&type=eq.meeting&order=date_time.desc');
+  const deals = Object.fromEntries((await GETTodos('deals?select=id,title,responsible')).map(d => [d.id, d])), cts = Object.fromEntries((await GETTodos('contacts?select=id,name,phone')).map(c => [c.id, c]));
+  const fmt = d => d ? new Date(d).toLocaleString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  const cabecalho = ['Reunião (data)', 'Hora', 'Lead', 'Telefone', 'Closer', 'SDR', 'Agendado por', 'Marcada em', 'Status', 'Resultado', 'Negócio'];
+  const linhas = acts.map(a => {
+    const d = deals[a.deal_id] || {}, c = cts[a.contact_id] || {}, [dia, hora] = fmt(a.date_time).split(', '), porRadar = /Agendado por .*via WhatsApp/i.test(a.notes || '');
+    return [dia || '', hora || '', c.name || (a.title || '').replace(/^Reunião Place2u & /, ''), String(c.phone || ''), a.responsible || '', d.responsible && d.responsible !== a.responsible ? d.responsible : '', porRadar ? 'Radar IA (David via WhatsApp)' : nomeDe(a.user_id), fmt(a.created_at), a.status === 'done' ? 'realizada' : 'pendente', a.result || '', d.title || ''].map(x => String(x ?? '').replace(/[\t\n\r]+/g, ' '));
+  });
+  return { cabecalho, linhas };
+}
+
+// ---------- planilha: aba AGENDA · PONTO ZERO (quem agendou) e MULTICALENDÁRIO (todas as agendas dos closers) ----------
+const PONTO_ZERO = '2026-11-13T00:00:00-03:00'; // sexta-feira passada: início da medição
+async function dadosDaAgenda() { // reuniões com etapa do CRM, probabilidade, produto indicado e quem agendou
+  const u = await FN('list-users', {}), usuarios = Array.isArray(u) ? u : (u.users || u.data || []), nomeDe = id => usuarios.find(x => x.id === id)?.name || '';
+  const desde = new Date(Date.parse(PONTO_ZERO)).toISOString(), ate = new Date(Date.now() + 12 * 864e5).toISOString();
+  const acts = await GETTodos(`activities?select=*&type=eq.meeting&date_time=lte.${ate}&or=(created_at.gte.${desde},date_time.gte.${new Date(Date.now() - 864e5).toISOString()})&order=date_time.asc`);
+  const dealIds = [...new Set(acts.map(a => a.deal_id).filter(Boolean))], ctIds = [...new Set(acts.map(a => a.contact_id).filter(Boolean))];
+  const deals = {}, cts = {}, campos = {}, etapas = Object.fromEntries((await GET('funnel_stages?select=id,name,funnel_id')).map(e => [e.id, e.name.trim()])), funis = Object.fromEntries((await GET('funnels?select=id,name')).map(f => [f.id, f.name]));
+  const etapaFunil = Object.fromEntries((await GET('funnel_stages?select=id,funnel_id')).map(e => [e.id, funis[e.funnel_id] || '']));
+  for (const lote of chunks(dealIds, 80)) { for (const d of await GET(`deals?select=id,title,status,probability,stage_id,responsible&id=in.(${lote.join(',')})`)) deals[d.id] = d;
+    for (const v of await GET(`custom_field_values?select=entity_id,field_id,value&entity_id=in.(${lote.join(',')})&field_id=in.(${CRM.campos.produto_ideal},${CRM.campos.faturamento})`)) (campos[v.entity_id] ||= {})[v.field_id] = v.value; }
+  for (const lote of chunks(ctIds, 80)) for (const c of await GET(`contacts?select=id,name,phone&id=in.(${lote.join(',')})`)) cts[c.id] = c;
+  return acts.map(a => {
+    const d = deals[a.deal_id] || {}, c = cts[a.contact_id] || {}, cf = campos[a.deal_id] || {}, porRadar = /Agendado por .*via WhatsApp/i.test(a.notes || ''), criador = nomeDe(a.user_id);
+    const classe = porRadar ? 'SDR David (IA)' : (/^david/i.test(criador) ? 'David (manual no CRM)' : (CFG.ordem.flat().includes(normNome(criador)) && !/rayssa|gabriela|julia/i.test(criador) ? 'Closer/outro' : 'SDR humana')), reag = /RE-AGENDAMENTO/i.test(a.notes || '') || /RE-AGENDAMENTO/i.test(a.title || '');
+    return { id: a.id, quando: a.date_time, criada: a.created_at, lead: c.name || (a.title || '').replace(/^Reunião Place2u & /, '').replace(/ \(RE-AGENDAMENTO\)$/, ''), tel: String(c.phone || ''), closer: a.responsible || '', quem: porRadar ? 'David (IA)' : criador, classe, status: a.status === 'done' ? (/cancel/i.test(a.result || '') ? 'cancelada' : 'realizada') : 'pendente', resultado: a.result || '', reag,
+      etapa: d.stage_id ? `${etapas[d.stage_id] || ''}${etapaFunil[d.stage_id] ? ' (' + etapaFunil[d.stage_id] + ')' : ''}` : '', prob: d.probability ?? '', produto: cf[CRM.campos.produto_ideal] || '', faixa: cf[CRM.campos.faturamento] || '', negocio: d.title || '', negocioStatus: d.status || '' };
+  });
+}
+const fmtDH = d => { const [dia, hora] = new Date(d).toLocaleString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).split(', '); return [dia, hora]; };
+// faturamento em escala térmica: do frio (até 7 mil) ao quente (acima de 1 milhão)
+const FAIXAS_NOME = ['sem faturamento', 'Até 7 mil', '7 a 40 mil', '40 a 100 mil', '100 a 300 mil', '300 mil a 1 mi', 'Acima de 1 mi'], FAIXAS_COR = ['#FFFFFF', '#DCE6F2', '#FFF2B3', '#FFD28A', '#FF9F6B', '#F26B5B', '#D93A3A'];
+function rankFaixa(f) { const x = norm(String(f || '')).trim(); if (!x) return 0; if (/^ate/.test(x)) return 1; if (/acima/.test(x)) return 6; const n = +(x.match(/\d+/) || [0])[0]; return n === 7 ? 2 : n === 40 ? 3 : n === 100 ? 4 : n === 300 ? 5 : 0; }
+const confTxt = r => r.status !== 'pendente' ? '' : (estado.reoferta?.[r.id] && !estado.confirmou?.[r.id] ? '🟠 remarcação pedida' : `${estado.confirmou?.[r.id] ? '✅ confirmada' : '⏳ não confirmada'}${r.reag ? ' · 🔁 reagendada' : ''}`);
+function abaPontoZero(linhas) {
+  const dados = linhas.filter(r => Date.parse(r.criada) >= Date.parse(PONTO_ZERO)).sort((a, b) => Date.parse(a.quando) - Date.parse(b.quando));
+  const L = 16, pad = (arr) => [...arr, ...Array(L - arr.length).fill('')], cab = ['Reunião (data)', 'Hora', 'Lead', 'Telefone', 'Closer', 'Quem agendou', 'Classificação', 'Re-agendamento', 'Marcada em', 'Status', 'Etapa do CRM', 'Probabilidade (%)', 'Produto indicado', 'Faturamento', 'Negócio', 'Confirmação'];
+  const por = {}; for (const r of dados) { (por[r.classe] ||= { n: 0, real: 0 }).n++; if (r.status === 'realizada') por[r.classe].real++; }
+  const valores = [], fundos = [], negrito = [], branco = Array(L).fill('#FFFFFF'); const add = (v, f, b) => { valores.push(pad(v)); fundos.push(f || branco); if (b) negrito.push(valores.length); };
+  add(['PONTO ZERO', '', 'Reuniões marcadas desde sexta 13/11, por quem agendou · cor da linha = faixa de faturamento (frio → quente)'], Array(L).fill('#FFF1E8'), true);
+  add(['Faturamento', '', ...FAIXAS_NOME.slice(1)], pad(['#F5F5F5', '#F5F5F5', ...FAIXAS_COR.slice(1)]).map(c => c || '#FFFFFF'), true);
+  add(['Classificação', 'Marcadas', 'Realizadas'], Array(L).fill('#FFE9DA'), true);
+  for (const [k, v] of Object.entries(por)) add([k, v.n, v.real]);
+  add(['Total', dados.length, dados.filter(r => r.status === 'realizada').length], null, true);
+  add([]); const linhaCab = valores.length + 1; add(cab, Array(L).fill('#FFD9C2'), true);
+  for (const r of dados) { const [d, h] = fmtDH(r.quando), [dm, hm] = fmtDH(r.criada); add([d, h, r.lead, r.tel, r.closer, r.quem, r.classe, r.reag ? 'sim' : '', `${dm} ${hm}`, r.status, r.etapa, r.prob === '' ? '' : Number(r.prob), r.produto, r.faixa, r.negocio, confTxt(r)], Array(L).fill(FAIXAS_COR[rankFaixa(r.faixa)])); }
+  return { nome: 'AGENDA · PONTO ZERO', valores, fundos, larguras: [90, 55, 170, 120, 130, 120, 120, 90, 120, 80, 220, 90, 140, 130, 200, 170], congelarLinhas: linhaCab, negritoLinhas: negrito, textoCols: [4] };
+}
+function abaMulticalendario(linhas) {
+  const closers = CFG.ordem.flat().map(n => linhas.find(r => normNome(r.closer) === n)?.closer || n.replace(/\b\w/g, c => c.toUpperCase())), horas = []; for (let h = 8; h <= 20; h++) horas.push(h);
+  const cores = ['#FFE3CC', '#DDEBFF', '#E5F5DD', '#F3E1FF', '#FFF3C4'], valores = [], fundos = [], negrito = [], W = closers.length + 1, grade = {}, pos = {};
+  const fix = a => { const r = a.slice(0, W); while (r.length < W) r.push(''); return r; };
+  valores.push(fix(['MULTI-CALENDÁRIO', 'Cada célula: lead · etapa do CRM · prob. de fechamento · produto indicado', '🤖 marcada pelo SDR David (IA)', '👤 marcada por SDR humana', '🔁 re-agendamento · ✅ confirmada · ⏳ não confirmada · 🟠 remarcação pedida', '✔ já realizada · Para repassar: copie a célula do lead e cole na coluna do outro closer, na mesma linha'] )); fundos.push(Array(W).fill('#FFD9C2')); negrito.push(1);
+  valores.push(fix(['Cor = faturamento', ...FAIXAS_NOME.slice(1)])); fundos.push(fix(['#F5F5F5', ...FAIXAS_COR.slice(1)])); negrito.push(2);
+  const hojeSP = diaSP(Date.now()), proximos = []; for (let i = 0; i < 10; i++) { const d = diaSP(Date.now() + i * 864e5); const dow = new Date(d + 'T12:00:00-03:00').getDay(); if (dow !== 0 || linhas.some(r => diaSP(Date.parse(r.quando)) === d)) proximos.push(d); }
+  for (const dia of proximos) {
+    const dd = new Date(dia + 'T12:00:00-03:00'), nome = dd.toLocaleDateString('pt-BR', { timeZone: TZ, weekday: 'long', day: '2-digit', month: '2-digit' });
+    valores.push([nome.toUpperCase() + (dia === hojeSP ? ' · HOJE' : ''), ...closers]); fundos.push(['#FFB98A', ...closers.map((_, i) => cores[i % cores.length])]); negrito.push(valores.length);
+    for (const h of horas) {
+      const linha = [`${String(h).padStart(2, '0')}:00`], fundo = ['#F5F5F5'];
+      for (const c of closers) {
+        const ms = linhas.filter(r => normNome(r.closer) === normNome(c) && r.status !== 'cancelada' && diaSP(Date.parse(r.quando)) === dia && +new Date(r.quando).toLocaleString('en-GB', { timeZone: TZ, hour: '2-digit', hour12: false }) === h);
+        linha.push(ms.map(r => `${r.classe === 'SDR David (IA)' ? '🤖' : '👤'} ${r.lead}${r.reag ? ' 🔁' : ''}\n${[r.etapa.replace(/ \(.*\)$/, ''), r.prob !== '' ? r.prob + '%' : '', r.produto, r.faixa ? FAIXAS_NOME[rankFaixa(r.faixa)] : ''].filter(Boolean).join(' · ')}${r.status === 'realizada' ? ' ✔' : ''}${confTxt(r) ? '\n' + confTxt(r) : ''}`).join('\n──\n')); for (const r of ms) if (r.status === 'pendente') pos[r.id] = { dia, h, closer: c, lead: r.lead };
+        fundo.push(!ms.length ? '#FFFFFF' : FAIXAS_COR[Math.max(...ms.map(r => rankFaixa(r.faixa)))]);
+      }
+      if (linha.slice(1).some(Boolean) || (h >= 9 && h <= 19)) { valores.push(linha); fundos.push(fundo); grade[valores.length] = { dia, h }; }
+    }
+    valores.push(Array(W).fill('')); fundos.push(Array(W).fill('#FFFFFF'));
+  }
+  return { nome: 'MULTICALENDÁRIO', valores, fundos, larguras: [70, ...closers.map(() => 230)], congelarLinhas: 2, negritoLinhas: negrito, textoCols: [1], grade, closers, pos };
+}
+async function postarAba(aba) { // envia uma aba inteira ao Apps Script (em lotes de 300 linhas)
+  for (let i = 0; i === 0 || i < aba.valores.length; i += 300) {
+    const r = await fetch(CFG.webhookBF, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tipo: 'aba', modo: i === 0 ? 'substituir' : 'acrescentar', nome: aba.nome, valores: aba.valores.slice(i, i + 300), fundos: aba.fundos.slice(i, i + 300), ...(i === 0 ? { larguras: aba.larguras, congelarLinhas: aba.congelarLinhas, negritoLinhas: aba.negritoLinhas, textoCols: aba.textoCols } : {}) }), redirect: 'follow' });
+    if (!r.ok) throw new Error(`webhook aba ${aba.nome} ${r.status}`);
+  }
+}
+const nomesDaCelula = t => String(t || '').split('\n──\n').map(b => b.split('\n')[0].replace(/^(🤖|👤)\s*/u, '').replace(/\s*✔\s*$/u, '').replace(/\s*🔁\s*$/u, '').trim()).filter(Boolean);
+function movimentosNaGrade(mc, valores) { // compara o que a planilha mostra com o que o radar escreveu: devolve [{ id, lead, de, para: { dia, h, closer } }]
+  const onde = {};
+  for (const [row, g] of Object.entries(mc.grade)) { const lin = valores[row - 1]; if (!lin || String(lin[0]).slice(0, 2) !== String(g.h).padStart(2, '0')) return null; // layout diferente do que foi escrito: não mexe
+    mc.closers.forEach((c, i) => { for (const n of nomesDaCelula(lin[i + 1])) (onde[norm(n)] ||= []).push({ dia: g.dia, h: g.h, closer: c }); }); }
+  const out = [];
+  for (const [id, p] of Object.entries(mc.pos)) {
+    if (Object.values(mc.pos).filter(x => norm(x.lead) === norm(p.lead)).length > 1) continue; // dois agendamentos do mesmo lead: ambíguo, não mexe
+    const novo = (onde[norm(p.lead)] || []).filter(l => !(l.dia === p.dia && l.h === p.h && normNome(l.closer) === normNome(p.closer)));
+    if (novo.length === 1) out.push({ id, lead: p.lead, de: p, para: novo[0] });
+  }
+  return out;
+}
+async function movimentosDaPlanilha(forcar = false) { // célula do lead colada na coluna de outro closer (MULTICALENDÁRIO) → troca o closer no CRM e no Google Agenda
+  const mc = estado.multical; if (!mc || !CFG.webhookBF || SIMULAR || MODO_MANUAL || (!forcar && Date.now() - (estado.multical_lido || 0) < 45_000)) return;
+  estado.multical_lido = Date.now();
+  const r = await fetch(CFG.webhookBF, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tipo: 'ler', nome: 'MULTICALENDÁRIO' }), redirect: 'follow' }), j = await r.json().catch(() => null);
+  if (!j?.valores) return; const movs = movimentosNaGrade(mc, j.valores); if (!movs?.length) return;
+  estado.multical_feito ||= {}; let cl = null;
+  for (const m of movs) {
+    const chave = `${m.id}|${m.para.dia}|${m.para.h}|${normNome(m.para.closer)}`; if (estado.multical_feito[chave]) continue; estado.multical_feito[chave] = Date.now(); salvar();
+    try {
+      const [a] = await GET(`activities?select=id,title,type,notes,date_time,responsible,contact_id,deal_id,google_event_id&id=eq.${m.id}&status=eq.pending`); if (!a) continue;
+      if (m.para.dia !== m.de.dia || m.para.h !== m.de.h) { alertar(`⚠️ Planilha: ${m.lead} foi movido para outro horário (${m.para.dia} ${m.para.h}h). Troca de horário não é automática (o lead precisa ser avisado). Ajuste no CRM ou me peça para remarcar.`, [CFG.alerta]).catch(() => {}); log({ ev: 'planilha_mudou_horario', atividade: m.id, lead: m.lead, para: m.para }); continue; }
+      cl ||= await carregarClosers(); const para = cl.todos.find(x => normNome(x.name) === normNome(m.para.closer)); if (!para || normNome(a.responsible) === normNome(para.name)) continue;
+      const res = await reatribuirAtividade(a, para, { forcar: true, motivo: 'repasse feito na planilha' });
+      await notaAtividade(m.id, `📋 Repasse feito na planilha: de ${a.responsible} para ${para.name} (${new Date().toLocaleString('pt-BR', { timeZone: TZ })}).`).catch(() => {});
+      if (estado.aceite?.[m.id]) estado.aceite[m.id] = { closer: para.name, status: 'fila', tentados: [...new Set([...(estado.aceite[m.id].tentados || []), a.responsible, para.name])], quando: a.date_time, criada: Date.now() };
+      salvar(); log({ ev: 'planilha_troca_closer', atividade: m.id, lead: m.lead, de: a.responsible, para: para.name, res });
+    } catch (e) { log({ ev: 'erro_planilha_troca_closer', atividade: m.id, lead: m.lead, erro: String(e).slice(0, 200) }); alertar(`⚠️ Planilha: não consegui passar ${m.lead} para ${m.para.closer}: ${String(e.message || e).slice(0, 140)}`, [CFG.alerta]).catch(() => {}); }
+  }
+  for (const [k, t] of Object.entries(estado.multical_feito)) if (Date.now() - t > 2 * 864e5) delete estado.multical_feito[k];
+}
+const DIAS_REGUA = { curiosidade: [0, 3, 7, 11, 14, 18], reativacao: [0, 3, 6, 10, 14, 19, 23], closer: [], negociacao: [], sdr: [] };
+function abaEmailReguas() {
+  const L = 9, cab = ['Lead', 'E-mail', 'Régua', 'Entrou em', 'Dias na régua', 'E-mail atual (estimado)', 'Etapa de origem no CRM', 'Situação', 'Texto personalizado'], v = [], f = [], hoje = Date.now();
+  const lin = Object.entries(estado.email_ac || {}).filter(([, x]) => x.regua && !x.erro).sort((a, b) => (b[1].t || 0) - (a[1].t || 0));
+  const porRegua = {}; for (const [, x] of lin) porRegua[AC_REGUAS[x.regua]?.nome || x.regua] = (porRegua[AC_REGUAS[x.regua]?.nome || x.regua] || 0) + 1;
+  v.push(['E-MAIL · RÉGUAS DO ACTIVECAMPAIGN', 'Quem está recebendo e em qual régua · atualizado a cada sincronização', '', '', '', '', '', '', '']); f.push(Array(L).fill('#FFF1E8'));
+  v.push(['Total na fila de e-mail', lin.length, ...Object.entries(porRegua).flat(), ...Array(Math.max(0, L - 2 - Object.keys(porRegua).length * 2)).fill('')].slice(0, L)); f.push(Array(L).fill('#FFE9DA'));
+  v.push(Array(L).fill('')); f.push(Array(L).fill('#FFFFFF')); v.push(cab); f.push(Array(L).fill('#FFD9C2'));
+  const cor = { curiosidade: '#E5F5DD', reativacao: '#FFF3C4', closer: '#DDEBFF', negociacao: '#F3E1FF', sdr: '#FFE3CC' };
+  for (const [, x] of lin) { const dias = Math.floor((hoje - x.t) / 864e5), passos = DIAS_REGUA[x.regua] || [], k = passos.length ? passos.filter(d => d <= dias).length : 0;
+    const sit = x.concluida ? 'concluída' : x.respondeu ? 'respondeu: saiu da régua' : passos.length && k >= passos.length && dias > passos[passos.length - 1] + 2 ? 'concluída' : 'em andamento';
+    v.push([x.nome || '', x.email || '', AC_REGUAS[x.regua]?.nome || x.regua, new Date(x.t).toLocaleString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }), dias, passos.length ? `e-mail ${Math.max(1, Math.min(k, passos.length))} de ${passos.length}` : 'sequência da régua', x.etapa || '', sit, x.texto ? String(x.texto).slice(0, 220) : '']); f.push(Array(L).fill(cor[x.regua] || '#FFFFFF')); }
+  return { nome: 'E-MAIL · RÉGUAS', valores: v, fundos: f, larguras: [170, 210, 220, 110, 80, 150, 230, 160, 420], congelarLinhas: 4, negritoLinhas: [1, 2, 4], textoCols: [] };
+}
+async function sincronizarAbasAgenda() { try { await movimentosDaPlanilha(true); } catch (e) { log({ ev: 'erro_planilha_movimentos', erro: String(e).slice(0, 150) }); } const linhas = await dadosDaAgenda(); await postarAba(abaPontoZero(linhas)); await postarAba(abaEmailReguas()); const mcAba = abaMulticalendario(linhas); await postarAba(mcAba); estado.multical = { grade: mcAba.grade, closers: mcAba.closers, pos: mcAba.pos, t: Date.now() }; salvar(); log({ ev: 'abas_agenda_planilha', reunioes: linhas.length }); }
+async function sincronizarAgenda(forcar = false) { // 1x por hora (ou quando uma reunião é marcada): reescreve a aba em lotes
+  if (!CFG.webhookBF || SIMULAR || (!forcar && Date.now() - (estado.agenda_planilha_em || 0) < 900_000)) return; // a cada 15 min, e na hora quando uma reunião é marcada, remarcada ou trocada de closer
+  const { cabecalho, linhas } = await linhasReunioes();
+  for (let i = 0; i === 0 || i < linhas.length; i += 400) {
+    const r = await fetch(CFG.webhookBF, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tipo: 'agenda', modo: i === 0 ? 'substituir' : 'acrescentar', cabecalho, linhas: linhas.slice(i, i + 400) }), redirect: 'follow' });
+    if (!r.ok) throw new Error('webhook agenda ' + r.status);
+  }
+  estado.agenda_planilha_em = Date.now(); salvar(); log({ ev: 'agenda_planilha', linhas: linhas.length });
+  try { await sincronizarAbasAgenda(); } catch (e) { log({ ev: 'erro_abas_agenda', erro: String(e).slice(0, 200) }); } // ponto zero + multicalendário
+}
 async function rodada() {
   if (fs.existsSync(path.join(HERE, 'PAUSADO'))) return;
   const nivelRisco = await gerirRisco();
@@ -2029,18 +3536,40 @@ async function rodada() {
   let convs = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem,ultima_mensagem_em,aguardando_resposta_desde&status=eq.aberta&aguardando_resposta_desde=not.is.null&order=aguardando_resposta_desde.asc&limit=100`);
   if (SO_UMA) convs = SIMULAR && MSG_FAKE ? await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem,ultima_mensagem_em,aguardando_resposta_desde&id=eq.${SO_UMA}`) : convs.filter(c => c.id === SO_UMA);
   try { await drenarConfirmacoes(); } catch (e) { log({ ev: 'erro_confirmacao', erro: String(e).slice(0, 150) }); } // antes das respostas: confirmação de reunião tem a vez
+  try { await processarAprovacoes(); } catch (e) { log({ ev: 'erro_aprovacoes', erro: String(e).slice(0, 150) }); } // OK dos closers para reunião fora do expediente
   for (const c of convs) { try { await tratar(c); } catch (e) { if (!e.ritmo) log({ ev: 'erro_conversa', conversa: c.id, erro: String(e) }); } await gravarNotas(); } // notas do CRM só depois dos envios da conversa
-  await drenarFilaMidia();
+  await drenarFilaMidia(); await drenarFilaMidia(); // até 2 mídias por rodada (imagem ou card primeiro; áudio em segundo plano)
   await boasVindas();
   await lembretes();
+  if (fs.existsSync(PEDIDO_AUDIO_CONF) && !audioConfOcupado) { fs.unlinkSync(PEDIDO_AUDIO_CONF); audioConfirmarTodos(false, false, 'perguntar', { todos: true }).catch(e => log({ ev: 'erro_audio_conf_todos', erro: String(e).slice(0, 200) })); } // pedido do David (todos com reunião hoje): roda em segundo plano, dentro do serviço (um só processo envia)
+  if (!globalThis.__emailRodando) { globalThis.__emailRodando = true; emailMarketing().catch(e => log({ ev: 'erro_email_ac', erro: String(e).replace(AC_KEY, '***').slice(0, 150) })).finally(() => { globalThis.__emailRodando = false; }); }
+  try { } catch (e) { log({ ev: 'erro_email_ac', erro: String(e).replace(AC_KEY, '***').slice(0, 150) }); }
+  try { await nutricaoNegociacao(); } catch (e) { log({ ev: 'erro_nutricao', erro: String(e).slice(0, 150) }); }
+  try { await aceiteDosClosers(); } catch (e) { log({ ev: 'erro_aceite', erro: String(e).slice(0, 150) }); }
+  try { await lembretesCloser(); } catch (e) { log({ ev: 'erro_lembrete_closer', erro: String(e).slice(0, 150) }); }
+  try { await processarPrioridades(); } catch (e) { log({ ev: 'erro_prioridade', erro: String(e).slice(0, 150) }); }
+  try { await corrigirAgenda(); } catch (e) { log({ ev: 'erro_corrigir_agenda', erro: String(e).slice(0, 150) }); }
+  try { await reofertarNaoConfirmados(); } catch (e) { log({ ev: 'erro_reoferta', erro: String(e).slice(0, 150) }); }
+  try { await enviarLinkDaCall(); } catch (e) { log({ ev: 'erro_link_call', erro: String(e).slice(0, 150) }); }
+  if (CFG.audio && CFG.audioConf && !audioConfOcupado) setTimeout(() => audioConfirmarTodos(false, true, 'segundo').catch(e => log({ ev: 'erro_audio_conf_todos', erro: String(e).slice(0, 200) })), 20_000); // 25 min antes: quem não respondeu recebe a confirmação de novo
+  if (CFG.audio && CFG.audioConf) audioConfirmarTodos(false, true).catch(e => log({ ev: 'erro_audio_conf_todos', erro: String(e).slice(0, 200) })); // confirmação em áudio, direta (substitui o texto)
+  if (!(CFG.audio && CFG.audioConf)) try { await confirmarReunioesDoDia(); } catch (e) { log({ ev: 'erro_confirmacao_dia', erro: String(e).slice(0, 150) }); }
+  try { await posReuniao(); } catch (e) { log({ ev: 'erro_pos_reuniao', erro: String(e).slice(0, 150) }); }
+  try { await feedbackReuniao(); } catch (e) { log({ ev: 'erro_feedback', erro: String(e).slice(0, 150) }); }
+  try { await ensinoCadencia(); } catch (e) { log({ ev: 'erro_ensino', erro: String(e).slice(0, 150) }); }
+  try { await retomarPausadas(); } catch (e) { log({ ev: 'erro_retomada_pausa', erro: String(e).slice(0, 150) }); }
   try { await pedidosManuais(); } catch (e) { log({ ev: 'erro_pedidos', erro: String(e).slice(0, 150) }); }
   try { await cobrancas(); } catch (e) { log({ ev: 'erro_cobrancas', erro: String(e).slice(0, 150) }); }
   await gravarNotas();
   try { await disparoInscritos(nivelRisco); } catch (e) { log({ ev: 'erro_inscritos', erro: String(e).slice(0, 150) }); }
   try { await reengajar(nivelRisco); } catch (e) { log({ ev: 'erro_reengajar', erro: String(e).slice(0, 150) }); }
+  try { await retomarFunil(nivelRisco); } catch (e) { log({ ev: 'erro_funil', erro: String(e).slice(0, 150) }); }
+  try { await funilSemConversa(); } catch (e) { log({ ev: 'erro_funil_novas', erro: String(e).slice(0, 150) }); }
   if (!nivelRisco && fs.existsSync(FILA40K) && Date.now() - (estado.ultimo_lote_40k || 0) >= CFG.fila40kIntervaloMin * 60_000) { const antes = Object.keys(estado.disparos).length; await abordagem40k(CFG.fila40kLote); if (Object.keys(estado.disparos).length > antes) { estado.ultimo_lote_40k = Date.now(); salvar(); } }
   await followups();
   await reenviarPendentes();
+  try { await movimentosDaPlanilha(); } catch (e) { log({ ev: 'erro_planilha_movimentos', erro: String(e).slice(0, 150) }); }
+  try { await sincronizarAgenda(); } catch (e) { log({ ev: 'erro_agenda_planilha', erro: String(e).slice(0, 150) }); }
   if (!nivelRisco && !abordagemPausada() && CFG.disparoHora > 0 && CFG.disparoLote > 0 && Date.now() - (estado.ultimo_lote || 0) >= CFG.disparoIntervaloMin * 60_000) { const antes = Object.keys(estado.disparos).length; const sn = await sinaisDeRisco().catch(() => null); await disparar(loteAquecido(CFG.disparoLote, sn)); if (Object.keys(estado.disparos).length > antes) { estado.ultimo_lote = Date.now(); salvar(); } }
   if (Date.now() - (estado.diagnostico_em || 0) > 3600_000) { try { await diagnosticoRisco(false); } catch (e) { log({ ev: 'erro_diagnostico', erro: String(e).slice(0, 120) }); } estado.diagnostico_em = Date.now(); salvar(); }
   if (Date.now() - (estado.aprendeu_em || 0) > 3600_000) { try { await aprender(); } catch (e) { log({ ev: 'erro_aprender', erro: String(e) }); } estado.aprendeu_em = Date.now(); salvar(); }
@@ -2048,6 +3577,7 @@ async function rodada() {
 
 (async () => {
   if (flag('--autoteste-conhecimento')) { autotesteConhecimento(); return; }
+  if (flag('--autoteste-funil')) { autotesteFunil(); return; }
   if (AUTOTESTE) { await autotesteAgenda(); return; } // antes de qualquer login ou leitura do CRM
   if (TESTE) { // offline, a partir do export do inbox
     const dados = JSON.parse(fs.readFileSync(TESTE, 'utf8'));
@@ -2085,7 +3615,7 @@ async function rodada() {
   if (flag('--lembretes-teste')) { await sinaisDeRisco().catch(() => null); await lembretes(); return; } // só simula (SIMULAR + MODO_MANUAL): mostra os lembretes que sairiam, não envia e não grava estado
   if (flag('--fila40k')) { console.log('fila 40k+:', await montarFila40k(), 'leads →', FILA40K); return; }
   if (flag('--fila40k-teste')) { await abordagem40k(+arg('--fila40k-teste', 2)); return; }
-  if (flag('--enviar-texto')) { const i = process.argv.indexOf('--enviar-texto'); const [cid, texto] = process.argv.slice(i + 1, i + 3); const [conv] = await GET(`whatsapp_conversas?select=id,telefone,numero_id,nome_contato,contact_id&id=eq.${cid}`); try { await enviar(conv, [semTravessao(texto)]); } catch (e) { const n = await numeroEnvio(); const res = await FN('whatsapp-send', { numero_id: n.id, telefone: conv.telefone, contact_id: conv.contact_id || null, texto: semTravessao(texto) }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; console.log('(enviado pelo número ativo', n.nome, 'porque o da conversa falhou)'); } console.log('✓ enviado para', conv.nome_contato || conv.telefone); return; }
+  if (flag('--enviar-texto')) { const i = process.argv.indexOf('--enviar-texto'); const [cid, texto] = process.argv.slice(i + 1, i + 3); const [conv] = await GET(`whatsapp_conversas?select=id,telefone,numero_id,nome_contato,contact_id&id=eq.${cid}`); try { await enviar(conv, [semTravessao(texto)]); } catch (e) { const n = await numeroEnvio(); const res = await crm({ numero_id: n.id, telefone: conv.telefone, contact_id: conv.contact_id || null, texto: semTravessao(texto) }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; console.log('(enviado pelo número ativo', n.nome, 'porque o da conversa falhou)'); } console.log('✓ enviado para', conv.nome_contato || conv.telefone); return; }
   if (flag('--cancelar')) { // node radar.mjs --cancelar <atividade_id> "motivo"  → cancela no CRM e no Google e avisa o vendedor; o serviço tira do estado na rodada seguinte
     const i = process.argv.indexOf('--cancelar'); const [atvId, motivo] = process.argv.slice(i + 1, i + 3);
     const [atv] = await GET(`activities?select=id,title,responsible,date_time,contact_id,google_event_id&id=eq.${atvId}`); if (!atv) throw new Error('atividade não encontrada');
@@ -2095,6 +3625,103 @@ async function rodada() {
     if (Date.parse(atv.date_time) > Date.now()) await avisarVendedor(atv.responsible, 'perdeu', await refDaAtividade(atv), { motivo: motivo || 'cancelada' });
     console.log('✓ cancelada:', atv.title, '(', atv.responsible, ')'); return;
   }
+  if (flag('--reunioes-tsv')) { const { cabecalho, linhas } = await linhasReunioes(); console.log([cabecalho, ...linhas].map(l => l.join('\t')).join('\n')); return; }
+  if (flag('--audio-closer')) { // node radar.mjs --audio-closer arquivo.ogg "Nome do closer": manda um áudio já gerado para o WhatsApp do closer (nº de CLOSERS_TELEFONES)
+    const i = process.argv.indexOf('--audio-closer'), [arq, nome] = process.argv.slice(i + 1, i + 3), tel = CFG.closerFones[normNome(nome || '')];
+    if (!tel || !arq || !fs.existsSync(arq)) { console.log('✗ closer sem telefone ou arquivo inexistente'); return; }
+    const midia = { base64: `data:audio/ogg;base64,${fs.readFileSync(arq).toString('base64')}`, nome: path.basename(arq), tipo: 'audio', mime: 'audio/ogg' };
+    const [c] = await GET(`whatsapp_conversas?select=id,numero_id&telefone=in.(${variantesTel(tel).join(',')})&order=ultima_mensagem_em.desc&limit=1`);
+    const n = await numeroEnvio(); const res = await crm(c ? { conversa_id: c.id, texto: '', midia } : { numero_id: n.id, telefone: tel, contact_id: null, texto: '', midia });
+    if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; console.log('✓ áudio enviado para ' + nome); return;
+  }
+  if (flag('--card-agenda-teste')) { // manda um card de agenda de exemplo ao ALERTA_TELEFONE
+    const [c] = await GET(`whatsapp_conversas?select=id,telefone,numero_id,nome_contato&telefone=eq.${CFG.alerta}&order=ultima_mensagem_em.desc&limit=1`); if (!c) { console.log('✗ sem conversa com o seu número'); return; }
+    const q = new Date(Date.now() + 26 * 3600_000); await enviarCardAgenda({ conv: c, t: Date.now(), d: { nome: 'David', quando: q, closer: 'Luis Fernando', canal: 'Mercado Livre', antiga: flag('--novo') ? new Date(q.getTime() - 24 * 3600_000) : null } }); console.log('✓ card enviado ao seu WhatsApp'); return;
+  }
+  if (flag('--imagem-teste')) { // node radar.mjs --imagem-teste anuncio "descrição" → gera, põe a marca d'água e manda para o ALERTA_TELEFONE
+    const i = process.argv.indexOf('--imagem-teste'), tipo = ESTILO_IMAGEM[process.argv[i + 1]] ? process.argv[i + 1] : 'anuncio', pedido = process.argv[i + 2] || 'Organizador de cozinha em bambu, em uma bancada clara, luz natural';
+    if (!CFG.openaiKey) { console.log('✗ falta OPENAI_API_KEY no .env'); return; }
+    const arq = await gerarImagemIA(tipo, pedido); if (!arq) { console.log('✗ não gerou (veja o log: erro_imagem_ia)'); return; }
+    console.log('✓ imagem gerada: ' + arq);
+    const [c] = await GET(`whatsapp_conversas?select=id&telefone=eq.${CFG.alerta}&order=ultima_mensagem_em.desc&limit=1`);
+    if (c) { await enviarMidia(c.id, arq, 'Teste de imagem IA com a marca d\'água Place2u'); console.log('✓ enviada ao seu WhatsApp'); } return;
+  }
+  if (flag('--closers')) { // só leitura: usuários do CRM e o que dá para saber da agenda conectada
+    const u = await FN('list-users', {}), arr = Array.isArray(u) ? u : (u.users || u.data || []);
+    console.log('campos de um usuário: ' + Object.keys(arr[0] || {}).join(', '));
+    for (const x of arr.filter(x => x.active)) console.log(`${x.name} · ${x.email} · ` + Object.entries(x).filter(([k]) => /google|calend|agenda|token|sync/i.test(k)).map(([k, v]) => `${k}=${typeof v === 'string' && v.length > 20 ? '<oculto>' : v}`).join(' '));
+    return;
+  }
+  if (flag('--sonda')) { // só leitura: quais tabelas existem (nomes separados por vírgula) e as colunas delas, sem valores
+    for (const t of String(arg('--sonda', '')).split(',').filter(Boolean)) { try { const r = await fetch(`${CFG.url}/rest/v1/${t}?select=*&limit=1`, { headers: await hdr() }); const j = r.ok ? await r.json() : null; console.log(`${t}: ${r.status}${j ? ' · colunas: ' + Object.keys(j[0] || {}).join(', ') + ' · linhas amostra: ' + j.length : ''}`); } catch (e) { console.log(t + ': erro ' + String(e).slice(0, 80)); } }
+    return;
+  }
+  if (flag('--links-reuniao')) { // só leitura: onde está o link da call? (não imprime o link, só mostra de onde ele vem)
+    const acts = await GET(`activities?select=id,title,date_time,responsible,notes,google_event_id,google_synced&type=eq.meeting&status=eq.pending&date_time=gte.${new Date().toISOString()}&order=date_time.asc&limit=12`);
+    for (const a of acts) { const m = String(a.notes || '').match(/https?:\/\/\S+/g) || []; console.log(`${new Date(a.date_time).toLocaleString('pt-BR', { timeZone: TZ })} · ${a.responsible} · google=${a.google_synced ? 'sim' : 'nao'} · links nas notas: ${m.map(u => new URL(u).host).join(', ') || 'nenhum'}`); }
+    return;
+  }
+  if (flag('--sonda-logs')) { // só leitura: formato dos logs de integração de uma reunião (não imprime links nem valores sensíveis)
+    const [a] = await GET(`activities?select=id&type=eq.meeting&status=eq.pending&google_synced=eq.true&date_time=gte.${new Date().toISOString()}&order=date_time.asc&limit=1`);
+    let ls = await GET(`integration_logs?select=integration,action,entity_type,entity_id,status,http_status,details,response,created_at&entity_id=eq.${a?.id}&order=created_at.desc&limit=10`); if (!ls.length) ls = await GET('integration_logs?select=integration,action,entity_type,entity_id,status,http_status,details,response,created_at&order=created_at.desc&limit=12');
+    const forma = v => v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === 'string' ? (/meet\.google|zoom|https?:/.test(x) ? '<link>' : x.slice(0, 30)) : forma(x)])) : v;
+    console.log('atividade', a?.id, '· logs:', ls.length); for (const l of ls) console.log(JSON.stringify({ integ: l.integration, acao: l.action, tipo: l.entity_type, st: l.status, http: l.http_status, details: forma(l.details), response: forma(l.response) }).slice(0, 500));
+    return;
+  }
+  if (flag('--dores-export')) { // só leitura: junta dores, objeções e o que os leads disseram (45 dias) para a análise de frameworks; sem telefone nem e-mail
+    const campo = (id) => GETTodos(`custom_field_values?select=entity_id,value&field_id=eq.${id}&value=not.is.null`);
+    const dores = (await campo(CRM.campos.dor)).map(v => String(v.value).slice(0, 400)).filter(x => x.length > 8), obj = (await campo(CRM.campos.objetivos)).map(v => String(v.value).slice(0, 300)).filter(x => x.length > 8);
+    const desde = new Date(Date.now() - 45 * 864e5).toISOString(), msgs = await GETTodos(`whatsapp_mensagens?select=conversa_id,direcao,tipo,conteudo&direcao=eq.entrada&tipo=eq.texto&enviada_em=gte.${desde}&order=enviada_em.desc&limit=6000`);
+    const lead = msgs.map(m => String(m.conteudo || '').replace(/\+?\d[\d\s().-]{8,}\d/g, '[tel]').replace(/\S+@\S+/g, '[email]').trim()).filter(t => t.length > 25).slice(0, 2500);
+    fs.mkdirSync(path.join(HERE, 'scratch'), { recursive: true }); fs.writeFileSync(path.join(HERE, 'scratch', 'dores.json'), JSON.stringify({ dores, objetivos: obj, falas_de_leads: lead }, null, 1));
+    console.log(`dores ${dores.length} · objetivos ${obj.length} · falas ${lead.length}`); return;
+  }
+  if (flag('--etapas')) { // só leitura: funis e etapas do CRM
+    const fs_ = await GET('funnels?select=id,name'), et = await GET('funnel_stages?select=id,name,funnel_id');
+    for (const f of fs_) console.log(f.name + ': ' + et.filter(e => e.funnel_id === f.id).map(e => e.name.trim()).join(' > '));
+    return;
+  }
+  if (flag('--sonda-google')) { // só leitura: tenta ações inofensivas da função de calendário para achar uma que diga se a agenda do usuário está conectada
+    const email = arg('--sonda-google', 'luis.fernando@place2u.com.br');
+    for (const action of ['status', 'check', 'connection-status', 'is-connected', 'list']) { try { const r = await FN('google-calendar-sync', { action, responsibleEmail: email }); console.log(action + ': ' + JSON.stringify(r).replace(/[A-Za-z0-9_-]{40,}/g, '<oculto>').slice(0, 200)); } catch (e) { console.log(action + ': ' + String(e).slice(0, 160)); } }
+    return;
+  }
+  if (flag('--audio-confirmar-todos')) { if (flag('--previa')) { await audioConfirmarTodos(true, false, 'perguntar', { todos: true }); return; } fs.mkdirSync(path.dirname(PEDIDO_AUDIO_CONF), { recursive: true }); fs.writeFileSync(PEDIDO_AUDIO_CONF, new Date().toISOString()); console.log('✓ pedido gravado: o serviço gera os áudios e envia na próxima rodada, no ritmo anti-queda'); return; }
+  if (flag('--funil-novas-previa')) { await funilSemConversa(true); return; }
+  if (flag('--abas-previa')) { // só leitura: o que iria para as abas AGENDA · PONTO ZERO e MULTICALENDÁRIO
+    const l = await dadosDaAgenda(), pz = abaPontoZero(l), mc = abaMulticalendario(l); const por = {}; for (const r of l.filter(r => Date.parse(r.criada) >= Date.parse(PONTO_ZERO))) por[r.classe] = (por[r.classe] || 0) + 1;
+    console.log(`reuniões lidas: ${l.length} · marcadas desde 13/11 por classe: ${JSON.stringify(por)} · linhas ponto zero: ${pz.valores.length} · linhas multicalendário: ${mc.valores.length}`);
+    for (const r of l.filter(r => Date.parse(r.criada) >= Date.parse(PONTO_ZERO)).slice(0, 4)) console.log(`  ${r.lead} | ${r.closer} | ${r.classe} (${r.quem}) | ${r.etapa} | ${r.prob}% | ${r.produto}`);
+    console.log(mc.valores.slice(0, 8).map(x => x.map(c => String(c).split('\n')[0].slice(0, 28)).join(' | ')).join('\n')); return;
+  }
+  if (flag('--email-teste')) { // node radar.mjs --email-teste seu@email.com [sdr|closer|negociacao|reativacao]: cria o contato no AC com texto da IA e aplica a tag da régua (aciona a automação para esse e-mail)
+    const i = process.argv.indexOf('--email-teste'), email = process.argv[i + 1], chave = process.argv[i + 2] || 'sdr', regua = AC_REGUAS[chave];
+    if (!AC_URL || !AC_KEY || !EMAIL_RE.test(email || '') || !regua) { console.log('uso: --email-teste email [sdr|closer|negociacao|reativacao] (e a chave do AC no .env)'); return; }
+    const ct = { name: 'David do Valle (teste)', email, phone: '' }, conv = { id: null, telefone: '', nome_contato: ct.name, contact_id: null };
+    const r = await textoDoEmail(regua, ct, { ...conv, nicho: 'marketplace' }); console.log('texto IA (' + r.texto.split(/\s+/).length + ' palavras): ' + r.texto + '\nfonte: ' + (r.fonte || '-') + ' · case: ' + (r.case || '-'));
+    const acId = await acSync(ct, { NICHO: 'Utilidades domésticas', MARKETPLACE: 'Mercado Livre', FATURAMENTO: 'R$ 7 Mil a R$40 Mil', ETAPA: 'Teste', PIPELINE: 'Teste', EMPRESA: 'Place2u (teste)', CASE_PROVA: r.case, TEXTO_IA: r.texto });
+    await acTag(acId, regua.tag); console.log('✓ contato ' + acId + ' no AC com a tag ' + regua.tag + ': a ' + regua.nome + ' foi acionada para esse e-mail'); return;
+  }
+  if (flag('--email-previa')) { console.log('E-mail marketing: quem entraria em cada régua (nada é enviado)'); await emailMarketing(true); return; }
+  if (flag('--nutricao-previa')) { console.log('Acompanhamento em áudio (negociação): quem receberia agora (nada é enviado)'); await nutricaoNegociacao(true); return; }
+  if (flag('--corrigir-previa')) { // só leitura: o que a correção de agenda faria agora (nada é alterado nem enviado)
+    const agora = Date.now(), daOrdem = new Set(CFG.ordem.flat());
+    const acts = (await GET(`activities?select=id,title,date_time,responsible,contact_id,google_synced,created_at&type=eq.meeting&status=eq.pending&date_time=gte.${new Date(agora + 45 * 60_000).toISOString()}&date_time=lte.${new Date(agora + 36 * 3600_000).toISOString()}&order=date_time.asc&limit=150`)).filter(a => daOrdem.has(normNome(a.responsible)));
+    const conf = agruparConflitos(acts); console.log(`Reuniões nas próximas 36h: ${acts.length} · conflitos de horário: ${conf.length} · sem agenda Google: ${acts.filter(a => !a.google_synced).length}`);
+    for (const a of conf) console.log(`  conflito: ${a.title} · ${quandoTxt(a.date_time)} · ${a.responsible}`);
+    for (const a of acts.filter(a => !a.google_synced)) console.log(`  sem Google: ${a.title} · ${quandoTxt(a.date_time)} · ${a.responsible}`);
+    for (const a of acts.filter(a => precisaAprovacao(new Date(a.date_time)))) console.log(`  fora do expediente: ${a.title} · ${quandoTxt(a.date_time)} · ${a.responsible} · lead quente: ${a.contact_id && await leadQuenteDoContato(a.contact_id) ? 'sim (pediria OK ao closer)' : 'não (nada a fazer)'}`);
+    return;
+  }
+  if (flag('--numeros')) { for (const n of await GET('whatsapp_numeros?select=id,nome,telefone,ativo,estado&order=nome.asc')) console.log(`${n.nome} · ${String(n.telefone || '').replace(/^(\d{4})\d+(\d{2})$/, '$1…$2')} · ${n.estado} · ${n.ativo ? 'ativo' : 'inativo'}`); return; }
+  if (flag('--dbg-convs')) { for (const q of ['status=eq.aberta', 'status=eq.aberta&aguardando_resposta_desde=is.null', 'aguardando_resposta_desde=is.null', '']) { const r = await GET(`whatsapp_conversas?select=id,status,aguardando_resposta_desde&${q}&limit=1000`); console.log(q || '(todas)', r.length, JSON.stringify([...new Set(r.map(x => x.status))])); } return; }
+  if (flag('--imagens-frameworks')) { for (const a of Object.keys(IMG_FW)) { try { console.log(a, '→', await imagemDoFramework(a)); } catch (e) { console.log(a, 'ERRO', String(e).slice(0, 120)); } } return; }
+  if (flag('--feedback-previa')) { console.log('Pergunta de como foi a reunião: quem receberia (nada é enviado):'); await feedbackReuniao(true); return; }
+  if (flag('--ensino-amostra')) { console.log('Cadência de ensino: mensagens geradas para os 3 primeiros (nada é enviado):'); await ensinoCadencia('amostra'); return; }
+  if (flag('--ensino-previa')) { console.log('Cadência de ensino: quem receberia agora (nada é enviado):'); await ensinoCadencia(true); return; }
+  if (flag('--pos-reuniao-previa')) { console.log('Acompanhamentos pós-reunião que sairiam agora (nada é enviado):'); await posReuniao(true); return; }
+  if (flag('--confirmacoes-previa')) { console.log('Confirmações que sairiam agora (nada é enviado):'); await confirmarReunioesDoDia(true); return; }
+  if (flag('--sincronizar-agenda')) { await sincronizarAgenda(true); console.log('✓ aba REUNIÕES AGENDADAS enviada à planilha'); return; }
   if (flag('--agenda')) { // só leitura: regra em vigor, reuniões por vendedor, conflitos e próximos horários livres
     const oc = await agendaOcupada(true), cl = await carregarClosers(), ind = indisponiveis();
     console.log(`ordem: ${CFG.ordem.map(n => n.join(' + ')).join(' > ')} · bloqueio de ${CFG.bloqueioMin} min · fora do horário comercial: ${CFG.closersFora.join(', ')}`);
@@ -2121,6 +3748,9 @@ async function rodada() {
     if (remarcar.length) await alertar(`⚠️ ${quem.name} está fora de ${de}${ate !== de ? ' a ' + ate : ''} e ${remarcar.length} reunião(ões) não têm outro vendedor livre. Precisa remarcar com o lead:\n\n${remarcar.map(linha).join('\n')}\n\n${CFG.url}/inbox`);
     console.log(`\nFeito: ${plano.length} no plano, ${remarcar.length} para remarcar${remarcar.length ? ' (lista enviada ao David)' : ''}.\nPara o radar não marcar reunião nova com ${quem.name} nesse período, ponha no .env: CLOSERS_INDISPONIVEIS=${quem.name}:${de}${ate !== de ? '..' + ate : ''}`); return;
   }
+  if (flag('--funil-lista')) { await funilLista(); return; } // só leitura
+  if (flag('--funil-simular')) { await funilSimular(+arg('--funil-simular', 3) || 3); return; } // gera e imprime; não envia nem grava
+  if (flag('--funil-retomar')) { if (!estado.funil_pausado) { console.log('a retomada do funil não está pausada: nada foi gravado'); return; } fs.mkdirSync(path.dirname(FUNIL_LIBERAR), { recursive: true }); fs.writeFileSync(FUNIL_LIBERAR, new Date().toISOString()); console.log('pedido gravado: o serviço libera a retomada do funil na próxima rodada (' + estado.funil_pausado + ')'); return; }
   if (flag('--campanha-retomar')) { if (estado.campanha) { delete estado.campanha.pausado; salvar(); } console.log('campanha retomada'); return; }
   if (flag('--campanha-montar')) { const r = await montarCampanha(); console.log(JSON.stringify(r)); return; } // node radar.mjs --campanha-montar  (só monta a fila; não envia)
   if (flag('--risco')) { await sinaisDeRisco().catch(() => null); console.log(await diagnosticoRisco(false)); return; }

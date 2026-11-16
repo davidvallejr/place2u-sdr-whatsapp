@@ -1,0 +1,122 @@
+[
+ {
+  "nome": "por-que-place2u",
+  "regex": "(qual (e )?o diferencial|o que (voces|vcs) fazem|por que (voces|vcs|a place)|diferente das outras|outra (agencia|assessoria)|ja contratei|nao tive retorno|como (voces|vcs) (trabalham|garantem)|vale a pena contratar|desconfi)",
+  "trilha": [
+   "fw-posicionamento-autoridade.md",
+   "fw-ads-diagnostico.md",
+   "fwc-roas-equilibrio.md"
+  ]
+ },
+ {
+  "nome": "margem-aperta",
+  "regex": "(margem|nao sobra|zero a zero|prejuizo|lucro (baixo|pouco|some)|vendo muito e nao|concorrente (mais )?barato|guerra de preco|nao sei (meu )?lucro)",
+  "trilha": [
+   "fw-precificacao.md",
+   "fwb-lucro-por-pedido.md",
+   "fwd-ciclo-de-caixa.md",
+   "fwc-roas-equilibrio.md",
+   "fwd-reinvestimento.md",
+   "fwb-curva-abc-margem.md",
+   "fw-posicionamento-autoridade.md"
+  ]
+ },
+ {
+  "nome": "ads-sem-retorno",
+  "regex": "(\\bads\\b|\\broas\\b|\\bacos\\b|campanha|anuncios? pago|queima(ndo)? (de )?verba|invisto em ads|trafego pago)",
+  "trilha": [
+   "fw-ads-diagnostico.md",
+   "fwd-estado-da-conta.md",
+   "fwc-roas-equilibrio.md",
+   "fwd-ads-entrar-escalar-reduzir.md",
+   "fwc-ads-roas-funil-orcamento.md",
+   "fwd-conversao-benchmark.md",
+   "fwb-medir-antes-depois.md",
+   "fw-posicionamento-autoridade.md"
+  ]
+ },
+ {
+  "nome": "produto-qual",
+  "regex": "(qual produto|produto campeao|mais vendido|produto que (mais )?vende|curva abc|tirar (de )?linha|abacaxi|estrela)",
+  "trilha": [
+   "fwb-curva-abc-margem.md",
+   "fwd-ritmo-e-tendencia.md",
+   "fw-estrategia-crescimento.md",
+   "fwd-gargalo-ao-escalar.md",
+   "fwc-roas-equilibrio.md",
+   "fwb-medir-antes-depois.md"
+  ]
+ },
+ {
+  "nome": "caixa-apertado",
+  "regex": "(capital de giro|fluxo de caixa|caixa (apertado|zerado|negativo)|sem caixa|dinheiro (parado|travado))",
+  "trilha": [
+   "fw-ciclos-operacao.md",
+   "fwd-ciclo-de-caixa.md",
+   "fwb-lucro-por-pedido.md",
+   "fwd-reinvestimento.md",
+   "fwb-full-estoque-parado.md",
+   "fwb-cobertura-reposicao.md"
+  ]
+ },
+ {
+  "nome": "estoque-compras",
+  "regex": "(estoque (acabou|zerou|sobrando|baixo|parado)|ruptura|reposicao|falta (de )?produto|fornecedor|lote minimo|quanto (comprar|repor)|giro)",
+  "trilha": [
+   "fwb-cobertura-reposicao.md",
+   "fwd-ritmo-e-tendencia.md",
+   "fw-ciclos-operacao.md",
+   "fwd-gargalo-ao-escalar.md",
+   "fwb-full-estoque-parado.md",
+   "fwb-lucro-por-pedido.md"
+  ]
+ },
+ {
+  "nome": "anuncio-nao-converte",
+  "regex": "(nao converte|poucas? (visitas?|vendas?)|nao aparece|sem visibilidade|nao vende|pouca conversao|muito clique)",
+  "trilha": [
+   "fw-ads-diagnostico.md",
+   "fwd-conversao-benchmark.md",
+   "fw-metodo-place-aida.md",
+   "fwd-estado-da-conta.md",
+   "fw-pesquisa-mercado.md",
+   "fwb-medir-antes-depois.md",
+   "fw-posicionamento-autoridade.md"
+  ]
+ },
+ {
+  "nome": "escala-travada",
+  "regex": "(escalar|escala|estagnad|nao cresce|vendas? paradas?|inconsistente|por onde comecar|tudo ao mesmo tempo|nao sei o que priorizar)",
+  "trilha": [
+   "fw-estrategia-crescimento.md",
+   "fwd-gargalo-ao-escalar.md",
+   "fwb-foco-pouco-e-ordem.md",
+   "fwd-reinvestimento.md",
+   "fw-metodo-place-aida.md",
+   "fwc-roas-equilibrio.md",
+   "fw-posicionamento-autoridade.md"
+  ]
+ },
+ {
+  "nome": "comecar",
+  "regex": "(nunca vendi|\\bdo zero|comecar a vender|iniciante|acabei de (abrir|subir))",
+  "trilha": [
+   "fwa-comecar-do-zero.md",
+   "fw-pesquisa-mercado.md",
+   "fwd-ritmo-e-tendencia.md",
+   "fw-precificacao.md",
+   "fwc-roas-equilibrio.md"
+  ]
+ },
+ {
+  "nome": "pesquisa-mercado",
+  "regex": "(pesquisa de mercado|vale a pena (entrar|lancar|vender)|validar (produto|nicho)|o que vender|produto novo|lancamento)",
+  "trilha": [
+   "fw-pesquisa-mercado.md",
+   "fw-precificacao.md",
+   "fwd-ritmo-e-tendencia.md",
+   "fwc-roas-equilibrio.md",
+   "fw-metodo-place-aida.md"
+  ]
+ }
+]
