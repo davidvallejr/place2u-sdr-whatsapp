@@ -64,6 +64,11 @@ const CFG = {
   sorteioPct: env.SORTEIO_ORACULO_PCT === undefined || env.SORTEIO_ORACULO_PCT === '' ? 50 : +env.SORTEIO_ORACULO_PCT, resgateH: +env.SORTEIO_RESGATE_H || 2, // sorteio dos leads novos: % que fica só com o Oráculo (0 desliga); grupo humano sem resposta em N h é socorrido
   sdrsLigacao: (env.SDRS_LIGACAO || 'Gabriela Rezende, Rayssa Silva, Julia Aguiar').split(',').map(x => x.trim()).filter(Boolean), // quem recebe as ligações que o Oráculo passa
   resumoHoras: (env.RESUMO_HORAS || '8,11,14,16').split(',').map(Number).filter(n => n >= 0 && n < 24), resumoDias: (env.RESUMO_DIAS || '1,2,3,4,5').split(',').map(Number), // resumo do dia no WhatsApp de cada vendedor (horas e dias da semana: 0=dom)
+  time: (env.TIME_PAPEIS || 'Amanda Augusto:closer, Luis Fernando:closer, Ricardo Gomes:closer, David do valle:closer, Gabriela Rezende:treinamento, Rayssa Silva:treinamento, Julia Aguiar:sdr').split(',').map(x => x.split(':').map(y => y.trim())).filter(x => x[0]).map(([nome, papel]) => ({ nome, papel: papel || 'closer' })), // quem recebe o pipeline review e conversa com o mentor
+  timeFones: (env.TIME_TELEFONES || '').split(',').map(x => x.split(':')).filter(p => p.length === 2).reduce((o, [n, t]) => (o[n.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')] = t.replace(/\D/g, ''), o), {}), // telefones do time que não estão em CLOSERS_TELEFONES (ex.: Julia)
+  mentorTime: env.MENTOR_TIME !== 'nao',
+  metas: (env.META_VENDAS || '').split(',').map(x => x.split(':').map(y => y.trim())).filter(x => x[0] && x[1]).reduce((o, [n, v, r]) => (o[n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')] = { vendas: +v || null, valor: +String(r || '').replace(/\D/g, '') || null }, o), {}), // META_VENDAS="Nome:vendas:valor, ..." (sem meta: sugerida)
+  metaHoras: (env.META_HORAS || '8,14').split(',').map(Number),
   mentorHora: +(env.MENTOR_HORA ?? 9), mentorPorVendedor: +env.MENTOR_POR_VENDEDOR || 3, mentorMaxDia: +env.MENTOR_MAX_DIA || 40, mentorNota: env.MENTOR_NOTA_CRM !== 'nao', // mentor de negociação: hora do envio diário, negócios por vendedor, teto do dia, nota no negócio do CRM
   semantica: env.SEMANTICA !== 'nao', concorrencia: Math.max(1, +env.CONCORRENCIA || 3), // conversas pensadas ao mesmo tempo (o envio segue um a um, no ritmo)
   fwImgDia: +env.FW_IMG_DIA || 3, frameworkSempre: env.FRAMEWORK_SEMPRE !== 'nao', // toda resposta ensina um framework (FRAMEWORK_SEMPRE=nao volta ao modo por tema) maxHora: +env.MAX_POR_HORA || 40, maxConvDia: +env.MAX_POR_CONVERSA_DIA || 5, maxRespostaHora: +env.MAX_RESPOSTA_HORA || 40, maxRespostasConvDia: +env.MAX_RESPOSTAS_CONVERSA_DIA || 80, ativaMin: +env.CONVERSA_ATIVA_MIN || 90, ativaJanelaH: +env.CONVERSA_ATIVA_JANELA_H || 3, // conversa ativa: lead respondendo agora → o Oráculo continua respondendo a qualquer hora (texto, framework, imagem)
@@ -1583,7 +1588,8 @@ function blocoDoTime() { // respostas do time às dúvidas pendentes e correçõ
   if (Date.now() - timeCache.t < 300_000) return timeCache.txt;
   const ler = n => { try { return fs.readFileSync(path.join(HERE, '..', 'painel', 'dados', n), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
   const resp = ler('respostas-conhecimento.jsonl').filter(x => x.pergunta && x.resposta).slice(-40), corr = ler('auditoria.jsonl').filter(x => x.nota === 'ruim' && x.comentario).slice(-15);
-  timeCache = { t: Date.now(), txt: (resp.length ? `## Respostas do time (fonte da verdade para estas dúvidas)\n${resp.map(x => `- P: ${x.pergunta}\n  R: ${x.resposta}`).join('\n')}\n\n` : '') + (corr.length ? `## Correções do time (respostas suas que o time marcou como ruins: não repita)\n${corr.map(x => `- Você disse: "${String(x.mensagem || '').slice(0, 160)}" → problema: ${x.comentario}`).join('\n')}\n\n` : '') };
+  let campo = []; try { campo = fs.readFileSync(CAMPO_TIME, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(x => ['objecao', 'argumento', 'ideia', 'caso'].includes(x.tipo)).slice(-20); } catch { }
+  timeCache = { t: Date.now(), txt: (campo.length ? `## Do campo (o que os vendedores contaram: objeções reais, argumentos e casos que funcionaram; use como referência, sem citar o vendedor)\n${campo.map(x => `- [${x.tipo}] ${x.resumo}`).join('\n')}\n\n` : '') + (resp.length ? `## Respostas do time (fonte da verdade para estas dúvidas)\n${resp.map(x => `- P: ${x.pergunta}\n  R: ${x.resposta}`).join('\n')}\n\n` : '') + (corr.length ? `## Correções do time (respostas suas que o time marcou como ruins: não repita)\n${corr.map(x => `- Você disse: "${String(x.mensagem || '').slice(0, 160)}" → problema: ${x.comentario}`).join('\n')}\n\n` : '') };
   return timeCache.txt;
 }
 
@@ -1593,27 +1599,30 @@ async function ritmoDoVendedor(nome) {
   const c = ritmoCache[nome]; if (c && Date.now() - c.t < 600_000) return c.r;
   const d180 = new Date(Date.now() - 180 * 864e5).toISOString(), q = encodeURIComponent(nome);
   const [ganhos, reunioes] = await Promise.all([GETTodos(`deals?select=value,created_at,won_at&status=eq.won&responsible=eq.${q}&won_at=gte.${d180}`), GETTodos(`activities?select=date_time,status,result&type=eq.meeting&responsible=eq.${q}&date_time=gte.${d180}&date_time=lte.${new Date().toISOString()}`)]);
-  const r = VEND.ritmo({ ganhos, reunioes }); ritmoCache[nome] = { t: Date.now(), r }; return r;
+  const r = VEND.ritmo({ ganhos, reunioes }); Object.defineProperty(r, 'ganhos', { value: ganhos, enumerable: false }); ritmoCache[nome] = { t: Date.now(), r }; return r;
 }
 async function fraseDoVendedor(nome) { try { return VEND.fraseRitmo(await ritmoDoVendedor(nome), nome); } catch (e) { log({ ev: 'erro_ritmo_vendedor', vendedor: nome, erro: String(e).slice(0, 120) }); return ''; } }
 async function dadosDoVendedor(nome) {
   etapasNome ||= Object.fromEntries((await GET('funnel_stages?select=id,name')).map(x => [x.id, x.name]));
   const q = encodeURIComponent(nome), hoje = diaSP(Date.now()), ini = new Date(hoje + 'T00:00:00-03:00').toISOString(), fim = new Date(hoje + 'T23:59:59-03:00').toISOString();
-  const [rit, reunHoje, abertos, pend, feitas, ganhosHoje] = await Promise.all([
+  const [rit, reunHoje, abertos, pend, feitas, ganhosHoje, futuras7, noShows] = await Promise.all([
     ritmoDoVendedor(nome),
     GET(`activities?select=id,title,date_time,status,result,contacts(name)&type=eq.meeting&responsible=eq.${q}&date_time=gte.${ini}&date_time=lte.${fim}&order=date_time.asc`),
-    GETTodos(`deals?select=id,title,value,stage_id,updated_at&status=eq.open&responsible=eq.${q}`),
+    GETTodos(`deals?select=id,title,value,stage_id,updated_at,probability&status=eq.open&responsible=eq.${q}`),
     GET(`activities?select=id,title,type,date_time,contacts(name),deals(title)&status=eq.pending&responsible=eq.${q}&type=neq.meeting&date_time=lte.${fim}&order=date_time.asc&limit=60`),
     GET(`activities?select=id&status=eq.done&responsible=eq.${q}&completed_at=gte.${ini}&limit=200`).catch(() => []),
     GET(`deals?select=title,value&status=eq.won&responsible=eq.${q}&won_at=gte.${ini}`),
+    GET(`activities?select=id&type=eq.meeting&status=eq.pending&responsible=eq.${q}&date_time=gte.${new Date().toISOString()}&date_time=lte.${new Date(Date.now() + 7 * 864e5).toISOString()}`).catch(() => []),
+    GET(`activities?select=id,result&type=eq.meeting&responsible=eq.${q}&date_time=gte.${new Date(Date.now() - 30 * 864e5).toISOString()}&date_time=lte.${new Date().toISOString()}`).catch(() => []),
   ]);
   const hm = t => new Date(t).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }), dias = t => Math.floor((Date.now() - Date.parse(t)) / 864e5);
   const TESTE_RE = /\bteste\b|^[a-z]{1,7}$/i; // negócio e atividade de teste ou digitado à toa não entram no resumo
-  const ab = abertos.filter(d => !TESTE_RE.test(String(d.title || '').trim())).map(d => ({ titulo: String(d.title || '').split('|')[0].trim().slice(0, 40), valor: Number(d.value || 0), etapa: String(etapasNome[d.stage_id] || 'sem etapa').trim(), dias: dias(d.updated_at) }));
+  const ab = abertos.filter(d => !TESTE_RE.test(String(d.title || '').trim())).map(d => ({ titulo: String(d.title || '').split('|')[0].trim().slice(0, 40), valor: Number(d.value || 0), prob: Number(d.probability || 0), etapa: String(etapasNome[d.stage_id] || 'sem etapa').trim(), dias: dias(d.updated_at) }));
+  const porEtapa = Object.values(ab.reduce((o, d) => { const x = (o[d.etapa] ||= { etapa: d.etapa, n: 0, valor: 0, parados: 0 }); x.n++; x.valor += d.valor; if (d.dias >= 3) x.parados++; return o; }, {})), previsto = ab.reduce((s, d) => s + d.valor * d.prob / 100, 0);
   const NEGOC = /negocia|aceite|pagamento|proposta|apresenta/i;
   const parados = ab.filter(d => d.dias >= 5).sort((a, b) => b.valor - a.valor || b.dias - a.dias), naoAvancou = ab.filter(d => NEGOC.test(d.etapa) && d.dias >= 3).sort((a, b) => b.dias - a.dias);
   const paradosSo = parados.filter(p => !naoAvancou.includes(p));
-  return { nome, ritmo: rit, reunioesHoje: reunHoje.map(r => ({ status: r.status, date_time: r.date_time, hora: hm(r.date_time), lead: r.contacts?.name || String(r.title || '').replace(/^Reunião Place2u & /, '') })),
+  return { nome, porEtapa, previsto, abertos: ab, futuras7: futuras7.length, noShows30: noShows.filter(a => /no.?show|n[aã]o compareceu/i.test(a.result || '')).length, meta: VEND.metaDoMes(rit.ganhos || [], new Date(), CFG.metas[normNome(nome)]), ritmo: rit, reunioesHoje: reunHoje.map(r => ({ status: r.status, date_time: r.date_time, hora: hm(r.date_time), lead: r.contacts?.name || String(r.title || '').replace(/^Reunião Place2u & /, '') })),
     avancou: ab.filter(d => d.dias === 0 && NEGOC.test(d.etapa)), naoAvancou, parados: paradosSo, valorParado: paradosSo.reduce((s, d) => s + d.valor, 0),
     atividades: pend.filter(a => !TESTE_RE.test(String(a.title || '').trim()) && !/\bteste\b/i.test(a.contacts?.name || '') && !/\bteste\b/i.test(a.deals?.title || '')).map(a => ({ titulo: (String(a.title || a.type).slice(0, 50) + ((a.contacts?.name || a.deals?.title) && !String(a.title || '').includes(a.contacts?.name || '§') ? ' · ' + String(a.contacts?.name || a.deals?.title).split('|')[0].trim().slice(0, 30) : '')), hora: Date.parse(a.date_time) >= Date.parse(ini) ? hm(a.date_time) : '', vencida: Date.parse(a.date_time) < Date.parse(ini) })),
     feitoHoje: feitas, ganhosHoje: ganhosHoje.map(g => ({ titulo: String(g.title || '').split('|')[0].trim(), valor: Number(g.value || 0) })) };
@@ -1623,17 +1632,19 @@ async function resumosVendedores(forcar = null) { // 8h, 11h, 14h e 16h (RESUMO_
   if (MODO_MANUAL && !forcar) return;
   const sp = agoraSP(), h = sp.getHours(), k0 = `${diaSP(Date.now())}|${h}`;
   if (!forcar && (!CFG.resumoDias.includes(sp.getDay()) || !CFG.resumoHoras.includes(h) || sp.getMinutes() > 40)) return;
-  const nomes = forcar ? [forcar] : [...new Set([...CFG.ordem.flat(), ...CFG.closersFora])];
-  const cl = await carregarClosers();
+  const nomes = forcar ? [forcar] : [...new Set(CFG.time.map(p => p.nome))];
+  const cl = await carregarClosers(), nossos = new Set((await GET('whatsapp_numeros?select=telefone').catch(() => [])).flatMap(n => variantesTel(normTel(n.telefone || ''))));
   for (const n of nomes) {
     const u = cl.todos.find(x => normNome(x.name) === normNome(n)); if (!u?.active && !forcar) continue;
-    const nome = u?.name || n, tel = CFG.closerFones[normNome(nome)], k = `${k0}|${normNome(nome)}`;
-    if (!tel || (!forcar && estado.resumos_vendedor[k])) continue;
+    const nome = u?.name || n, tel = foneDoTime(nome), k = `${k0}|${normNome(nome)}`;
+    if (!tel || variantesTel(tel).some(v => nossos.has(v)) || (!forcar && estado.resumos_vendedor[k])) continue; // sem telefone, ou o telefone é um número nosso (não manda para si mesmo)
     try {
-      const txt = VEND.resumo(await dadosDoVendedor(nome), { hora: `${h}h`, link: `Abrir no CRM: ${CFG.url}` });
+      const dv = await dadosDoVendedor(nome), txt = VEND.resumo(dv, { hora: `${h}h`, link: `Abrir no CRM: ${CFG.url}`, pergunta: CFG.mentorTime ? VEND.perguntaDoDia(nome, k0) : '' });
+      const txtMeta = (forcar || CFG.metaHoras.includes(h)) ? VEND.mensagemMeta(dv, dv.meta) : ''; // meta do mês + caminhos: mensagem separada, às 8h e 14h
       if (!forcar) { estado.resumos_vendedor[k] = Date.now(); salvar(); }
-      if (process.argv.includes('--so-mostrar')) { console.log(`\n=== para ${nome} (${tel})\n${txt}`); continue; }
+      if (process.argv.includes('--so-mostrar')) { console.log(`\n=== para ${nome} (${tel})\n${txt}${txtMeta ? '\n\n--- mensagem separada ---\n' + txtMeta : ''}`); continue; }
       const enviado = await alertar(txt, [tel]); log({ ev: 'resumo_vendedor', vendedor: nome, hora: h, enviado: !!enviado });
+      if (txtMeta && enviado) { const ok2 = await alertar(txtMeta, [tel]); log({ ev: 'meta_vendedor', vendedor: nome, meta: dv.meta, enviado: !!ok2 }); }
     } catch (e) { log({ ev: 'erro_resumo_vendedor', vendedor: nome, erro: String(e).slice(0, 160) }); }
   }
   for (const k of Object.keys(estado.resumos_vendedor)) if (Date.now() - estado.resumos_vendedor[k] > 3 * 864e5) delete estado.resumos_vendedor[k];
@@ -1700,9 +1711,60 @@ async function mentorRodada() { // seg–sex na MENTOR_HORA: os N negócios mais
   }
 }
 
+// ---------- time: quem é quem, e o mentor que conversa com vendedores e SDRs (o que eles contam vira base) ----------
+const foneDoTime = nome => CFG.closerFones[normNome(nome)] || CFG.timeFones[normNome(nome)] || null;
+function pessoaDoTime(tel) { const vs = new Set(variantesTel(normTel(tel || ''))); const p = CFG.time.find(x => { const f = foneDoTime(x.nome); return f && variantesTel(normTel(f)).some(v => vs.has(v)); }); return p || null; }
+const CAMPO_TIME = path.join(HERE, 'conhecimento-time.jsonl'); // o que o time contou ao mentor (objeções, ideias, casos, feedback): entra no prompt dos leads
+const SCHEMA_TIME = JSON.stringify({ type: 'object', additionalProperties: false, properties: {
+  mensagem: { type: 'string', description: 'a resposta ao vendedor no WhatsApp: até ~900 caracteres, parágrafos curtos, sem travessão' },
+  aprendizado: { type: ['object', 'null'], additionalProperties: false, description: 'o que o vendedor ENSINOU nesta mensagem e serve para o Oráculo usar com os leads (objeção real do campo, argumento que funcionou, ideia de abordagem, caso de cliente, crítica ao processo). null se ele só perguntou ou cumprimentou', properties: { tipo: { type: 'string', enum: ['objecao', 'argumento', 'ideia', 'caso', 'feedback_processo', 'feedback_oraculo'] }, resumo: { type: 'string', description: '1 a 2 frases, generalizável, sem dado pessoal do cliente' } }, required: ['tipo', 'resumo'] },
+}, required: ['mensagem', 'aprendizado'] });
+async function tratarTime(conv, msgsPre, pessoa) {
+  if (!CFG.mentorTime || !pessoa) return;
+  const msgs = msgsPre || (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=24`)).reverse();
+  if (SIMULAR && MSG_FAKE && conv.id === SO_UMA) msgs.push({ id: 'fake-' + Date.now(), direcao: 'entrada', tipo: 'texto', conteudo: MSG_FAKE, enviada_em: new Date(Date.now() - 600_000).toISOString() }); // simulação: mensagem fingida do vendedor
+  const ult = msgs[msgs.length - 1]; if (!ult || ult.direcao !== 'entrada' || estado.respondidas[conv.id] === ult.id) return;
+  if (!SIMULAR && (Date.now() - Date.parse(ult.enviada_em)) / 1000 < 25) return; // deixa terminar de digitar
+  if (!TESTE) await transcrever(msgs);
+  const txt = ult.tipo === 'audio' ? (estado.transcricoes[ult.id] || '') : (ult.conteudo || '');
+  if (!txt.trim() || interpretarRespostaCloser(txt)) { estado.respondidas[conv.id] = ult.id; salvar(); return; } // SIM/NÃO da reunião: o fluxo de aceite cuida
+  if (!SIMULAR && (Date.now() - Date.parse(ult.enviada_em) > 6 * 3600_000 || /^\W*(o+k+|blz|beleza|valeu|vlw|obrigad[oa]|brigad[oa]|show|top|certo|fechado|combinado|perfeito|👍|🙏|👊|✅)+[\s\W]*$/iu.test(txt.trim()))) { estado.respondidas[conv.id] = ult.id; salvar(); return; } // mensagem antiga ou só um "ok": o mentor fala quando tem conteúdo
+  const h = agoraSP().getHours(); if (!SIMULAR && (h < 7 || h >= 22)) return; // fora disso responde de manhã
+  if (!SIMULAR && !podeEnviarAgora('resposta', conv.id)) return;
+  let dados = null; try { dados = await dadosDoVendedor(pessoa.nome); } catch { }
+  const fmt = t => new Date(t).toLocaleString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const conversa = msgs.slice(-16).map(m => `${fmt(m.enviada_em)} ${m.direcao === 'entrada' ? pessoa.nome.split(' ')[0].toUpperCase() : 'VOCÊ (Oráculo)'}: ${(m.tipo === 'audio' ? '[áudio] ' + (estado.transcricoes[m.id] || '') : (m.conteudo || '[' + m.tipo + ']')).slice(0, 600)}`).join('\n');
+  let campo = []; try { campo = fs.readFileSync(CAMPO_TIME, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).slice(-12); } catch { }
+  const papelTxt = { closer: 'vendedor (closer): faz as reuniões e fecha', treinamento: 'em treinamento para closer', sdr: 'SDR: qualifica e agenda reuniões' }[pessoa.papel] || pessoa.papel;
+  const prompt = `## MODO MENTOR DO TIME (você NÃO fala com lead; fala com alguém do time da Place2u, que sabe que você é o Oráculo, a IA de vendas da Place2u)
+Você é o mentor de vendas de ${pessoa.nome} (${papelTxt}). Seja parceiro, direto e prático, como um sócio experiente. Em cada resposta:
+1) responda primeiro o que ele perguntou ou contou, com profundidade de verdade (técnica de vendas, SPIN, P.O.N.T.E., gatilhos com fatos reais, ou a conta matemática que ajuda a mostrar valor ao cliente: margem, ROAS de equilíbrio, retorno do investimento, payback, custo de não agir — mostre a fórmula e um exemplo com números);
+2) se ele citar um cliente ou uma objeção, entregue algo pronto para usar (a frase, o áudio curto ou a pergunta certa);
+3) termine com UMA pergunta aberta que puxe feedback ou aprendizado dele (a maior objeção, uma ideia de quebra, o que achou do lead que o Oráculo passou, o que mudaria no processo). Varie a pergunta.
+Com o time pode falar de preço, condições e números internos. Nunca invente case, número ou regra. Português simples, tratando por "tu".
+
+## Pipeline dele agora
+${dados ? `Ritmo: ${VEND.fraseRitmo(dados.ritmo, pessoa.nome) || 'sem vendas no histórico'}\nFunil: ${dados.porEtapa.map(x => `${x.etapa} ${x.n}`).join(' · ') || 'vazio'}\nTravados: ${dados.naoAvancou.slice(0, 5).map(g => `${g.titulo} (${g.etapa}, ${g.dias} dias${g.valor ? ', R$ ' + Math.round(g.valor).toLocaleString('pt-BR') : ''})`).join(' · ') || 'nenhum'}\nReuniões hoje: ${dados.reunioesHoje.map(r => r.hora + ' ' + r.lead).join(' · ') || 'nenhuma'}` : '(sem dados do CRM agora)'}
+
+## O que o time já contou ao mentor (para conectar ideias)
+${campo.map(c => `- [${c.tipo}] ${c.pessoa}: ${c.resumo}`).join('\n') || '- nada ainda'}
+
+## Conversa com ${pessoa.nome.split(' ')[0]} (mais antiga → mais recente)
+${conversa}
+
+Agora: ${agoraSP().toLocaleString('pt-BR')}. Responda só o JSON.`;
+  let r; try { r = await gerarA(prompt, { schema: SCHEMA_TIME }); } catch (e) { log({ ev: 'erro_mentor_time', conversa: conv.id, erro: String(e).slice(0, 150) }); return; }
+  const msg = semTravessao(String(r.mensagem || '').trim()); if (!msg) return;
+  log({ ev: 'mentor_time', conversa: conv.id, pessoa: pessoa.nome, papel: pessoa.papel, aprendizado: r.aprendizado || undefined, mensagem: msg.slice(0, 400), simulado: SIMULAR });
+  if (SIMULAR) { console.log(`\n=== MENTOR → ${pessoa.nome}\n  » ${msg}\n  aprendizado: ${JSON.stringify(r.aprendizado)}`); return r; }
+  estado.respondidas[conv.id] = ult.id; salvar();
+  if (r.aprendizado?.resumo) fs.appendFileSync(CAMPO_TIME, JSON.stringify({ t: new Date().toISOString(), pessoa: pessoa.nome, papel: pessoa.papel, tipo: r.aprendizado.tipo, resumo: String(r.aprendizado.resumo).slice(0, 400), texto: txt.slice(0, 600) }) + '\n');
+  try { const res = await crm({ numero_id: conv.numero_id, telefone: conv.telefone, contact_id: null, texto: msg }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(conv.id, 'resposta'); } catch (e) { if (!e.ritmo) log({ ev: 'erro_mentor_time_envio', conversa: conv.id, erro: String(e).slice(0, 150) }); }
+}
+
 // ---------- uma conversa ----------
 async function tratar(conv, msgsPre) {
-  if (ehFoneCloser(conv.telefone)) return; // conversa com o próprio closer (resposta ao pedido de OK): o Oráculo não responde como SDR
+  { const pessoa = pessoaDoTime(conv.telefone); if (pessoa || ehFoneCloser(conv.telefone)) return tratarTime(conv, msgsPre, pessoa); } // conversa com alguém do time: nunca como SDR; o mentor responde (SIM/NÃO da reunião segue no fluxo de aceite)
   const idade = (Date.now() - new Date(conv.aguardando_resposta_desde)) / 1000;
   if (!TESTE && idade < CFG.esperaMinS) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', '!TESTE && idade < CFG.esperaMinS'.slice(0,80)); return; } // lead ainda pode estar digitando
   const msgs = msgsPre || (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=60`)).reverse();
