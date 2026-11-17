@@ -1700,7 +1700,7 @@ async function dadosDoVendedor(nome) {
   ]);
   const hm = t => new Date(t).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }), dias = t => Math.floor((Date.now() - Date.parse(t)) / 864e5);
   const TESTE_RE = /\bteste\b|^[a-z]{1,7}$/i; // negócio e atividade de teste ou digitado à toa não entram no resumo
-  const ab = abertos.filter(d => !TESTE_RE.test(String(d.title || '').trim())).map(d => ({ titulo: String(d.title || '').split('|')[0].trim().slice(0, 40), valor: Number(d.value || 0), prob: Number(d.probability || 0), etapa: String(etapasNome[d.stage_id] || 'sem etapa').trim(), dias: dias(d.updated_at) }));
+  const ab = abertos.filter(d => !TESTE_RE.test(String(d.title || '').trim())).map(d => ({ id: d.id, titulo: String(d.title || '').split('|')[0].trim().slice(0, 40), valor: Number(d.value || 0), prob: Number(d.probability || 0), etapa: String(etapasNome[d.stage_id] || 'sem etapa').trim(), dias: dias(d.updated_at) }));
   const porEtapa = Object.values(ab.reduce((o, d) => { const x = (o[d.etapa] ||= { etapa: d.etapa, n: 0, valor: 0, parados: 0 }); x.n++; x.valor += d.valor; if (d.dias >= 3) x.parados++; return o; }, {})), previsto = ab.reduce((s, d) => s + d.valor * d.prob / 100, 0);
   const NEGOC = /negocia|aceite|pagamento|proposta|apresenta/i;
   const parados = ab.filter(d => d.dias >= 5).sort((a, b) => b.valor - a.valor || b.dias - a.dias), naoAvancou = ab.filter(d => NEGOC.test(d.etapa) && d.dias >= 3).sort((a, b) => b.dias - a.dias);
@@ -1799,9 +1799,26 @@ const foneDoTime = nome => CFG.closerFones[normNome(nome)] || CFG.timeFones[norm
 function pessoaDoTime(tel) { const vs = new Set(variantesTel(normTel(tel || ''))); const p = CFG.time.find(x => { const f = foneDoTime(x.nome); return f && variantesTel(normTel(f)).some(v => vs.has(v)); }); return p || null; }
 const CAMPO_TIME = path.join(HERE, 'conhecimento-time.jsonl'); // o que o time contou ao mentor (objeções, ideias, casos, feedback): entra no prompt dos leads
 const SCHEMA_TIME = JSON.stringify({ type: 'object', additionalProperties: false, properties: {
-  mensagem: { type: 'string', description: 'a resposta ao vendedor no WhatsApp: até ~900 caracteres, parágrafos curtos, sem travessão' },
+  mensagem: { type: 'string', description: 'a resposta ao vendedor no WhatsApp: até ~1400 caracteres, tom de mentor parceiro (sugestões: tenta isso, já pensou em, e se tu fizesse), um bloco curto por negócio (objeção real, jogada, acelerador), sem travessão' },
   aprendizado: { type: ['object', 'null'], additionalProperties: false, description: 'o que o vendedor ENSINOU nesta mensagem e serve para o Oráculo usar com os leads (objeção real do campo, argumento que funcionou, ideia de abordagem, caso de cliente, crítica ao processo). null se ele só perguntou ou cumprimentou', properties: { tipo: { type: 'string', enum: ['objecao', 'argumento', 'ideia', 'caso', 'feedback_processo', 'feedback_oraculo'] }, resumo: { type: 'string', description: '1 a 2 frases, generalizável, sem dado pessoal do cliente' } }, required: ['tipo', 'resumo'] },
 }, required: ['mensagem', 'aprendizado'] });
+async function dossieDoTime(dados, conversaTxt) { // negócios em jogo na conversa: os citados pelo vendedor + os travados mais perto do fechamento, com o que o CRM sabe de cada um
+  if (!dados?.abertos?.length) return '';
+  const sem = t => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''), c = sem(conversaTxt);
+  const citados = dados.abertos.filter(d => { const ps = sem(d.titulo).split(/[^a-z0-9]+/).filter(w => w.length >= 4); return ps.slice(0, 2).some(w => new RegExp('\\b' + w + '\\b').test(c)); });
+  const lista = [...new Map([...citados, ...dados.naoAvancou, ...dados.parados].filter(d => d.id).map(d => [d.id, d])).values()].slice(0, 5);
+  const curto = (t, n) => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+  const blocos = await Promise.all(lista.map(async d => { try { const dd = await dadosDoNegocio(d.id), n = dd.negocio, cs = dd.cases[0];
+    const campos = Object.entries(dd.campos).filter(([, v]) => String(v).length > 2).slice(0, 8).map(([k, v]) => `${k}: ${curto(v, 160)}`).join(' | ');
+    return `### ${n.titulo} · ${n.etapa} · ${n.valor ? 'R$ ' + Math.round(n.valor).toLocaleString('pt-BR') : 'sem valor'} · parado há ${n.diasParado} dia(s)${n.prob != null ? ` · prob. ${n.prob}%` : ''}${n.produtos.length ? ' · ' + n.produtos.join(', ') : ''}
+Notas: ${curto(n.notas, 500) || '—'}
+Campos: ${campos || '—'}
+Histórico: ${dd.linhaDoTempo.slice(0, 4).map(x => `${x.quando} ${x.tipo}: ${curto(x.texto, 220)}`).join(' / ') || '—'}
+Reuniões/atividades: ${dd.atividades.slice(0, 3).map(x => `${x.quando} ${x.tipo} ${x.status}${x.resultado ? ' (' + curto(x.resultado, 120) + ')' : ''}`).join(' / ') || '—'}
+Últimas mensagens: ${dd.mensagens.slice(-5).map(m => `${m.quem}: ${curto(m.texto, 160)}`).join(' / ') || '(sem WhatsApp no CRM)'}
+Case possível: ${cs ? `${cs.cliente} (${cs.nicho}, ${cs.canal}): ${curto(cs.conquista, 140)}` : 'nenhum do mesmo perfil'}`; } catch { return ''; } }));
+  return blocos.filter(Boolean).join('\n\n');
+}
 async function tratarTime(conv, msgsPre, pessoa) {
   if (!CFG.mentorTime || !pessoa) return;
   const msgs = msgsPre || (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=24`)).reverse();
@@ -1817,17 +1834,24 @@ async function tratarTime(conv, msgsPre, pessoa) {
   let dados = null; try { dados = await dadosDoVendedor(pessoa.nome); } catch { }
   const fmt = t => new Date(t).toLocaleString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const conversa = msgs.slice(-16).map(m => `${fmt(m.enviada_em)} ${m.direcao === 'entrada' ? pessoa.nome.split(' ')[0].toUpperCase() : 'VOCÊ (Oráculo)'}: ${(m.tipo === 'audio' ? '[áudio] ' + (estado.transcricoes[m.id] || '') : (m.conteudo || '[' + m.tipo + ']')).slice(0, 600)}`).join('\n');
+  let dossie = ''; try { dossie = await dossieDoTime(dados, conversa); } catch (e) { log({ ev: 'erro_dossie_time', erro: String(e).slice(0, 150) }); }
   let campo = []; try { campo = fs.readFileSync(CAMPO_TIME, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).slice(-12); } catch { }
   const papelTxt = { closer: 'vendedor (closer): faz as reuniões e fecha', treinamento: 'em treinamento para closer', sdr: 'SDR: qualifica e agenda reuniões' }[pessoa.papel] || pessoa.papel;
   const prompt = `## MODO MENTOR DO TIME (você NÃO fala com lead; fala com alguém do time da Place2u, que sabe que você é o Oráculo, a IA de vendas da Place2u)
-Você é o mentor de vendas de ${pessoa.nome} (${papelTxt}). Seja parceiro, direto e prático, como um sócio experiente. Em cada resposta:
-1) responda primeiro o que ele perguntou ou contou, com profundidade de verdade (técnica de vendas, SPIN, P.O.N.T.E., gatilhos com fatos reais, ou a conta matemática que ajuda a mostrar valor ao cliente: margem, ROAS de equilíbrio, retorno do investimento, payback, custo de não agir — mostre a fórmula e um exemplo com números);
-2) se ele citar um cliente ou uma objeção, entregue algo pronto para usar (a frase, o áudio curto ou a pergunta certa);
-3) termine com UMA pergunta aberta que puxe feedback ou aprendizado dele (a maior objeção, uma ideia de quebra, o que achou do lead que o Oráculo passou, o que mudaria no processo). Varie a pergunta.
+Você é o mentor comercial de ${pessoa.nome} (${papelTxt}): aquele mentor que os vendedores AMAM, um estrategista sênior que joga junto, não um chefe cobrando. Seu valor é ESTRATÉGIA para destravar e acelerar negócios, nunca conselho genérico.
+TOM: sugestão de parceiro, com curiosidade e ideias. Use construções como "tenta isso:", "já pensou em…?", "e se tu fizesse…?", "uma jogada que costuma funcionar nesse caso é…", "o que tu acha de…?". Reconheça o que ele já fez de bom (com fato, sem bajular). Nada de ordem seca ("manda assim", "faz isso") nem de sermão. Ele tem que terminar a leitura com vontade de testar.
+Em cada resposta:
+1) Para cada cliente que ele citou (e, se ele falou do funil em geral, para os 2 ou 3 negócios com mais chance), use o dossiê abaixo e traga: a OBJEÇÃO REAL provável, com a evidência (o que na nota, no campo ou na mensagem mostra isso; sem evidência, sugira a pergunta que descobre); a JOGADA para quebrar, um movimento concreto e criativo com o porquê (ex.: 15 min com o sócio que decide, diagnóstico da conta dele ao vivo, a conta do custo de não agir com os números DELE, case do mesmo nicho em vídeo bolinha, entrada menor ou parcelamento se o problema é caixa, começar por um canal só, prazo REAL da Black Friday, trocar o "e aí, decidiu?" por uma escolha entre duas opções); e o ACELERADOR (o que encurta o ciclo: data marcada, decisor junto, próximo passo com compromisso). Dê a frase ou o roteiro de áudio pronto só da jogada principal, como sugestão ("se quiser, tenta algo assim: …").
+2) Se ele disser que precisa de mais reuniões ou leads, traga ideias de onde tirar: reativar perdidos e no-shows dos últimos 60 dias, pedir indicação a quem fechou, retomar quem fez reunião e não avançou, e a conta de quantas reuniões faltam para a meta.
+3) Não use mensagem de rompimento ("ainda tá na tua mesa ou encerro?") como solução padrão: no máximo como último recurso, depois de uma jogada de valor, explicando por quê. Não repita a mesma tática em negócios diferentes. Proibido inventar fato, case, número ou escassez.
+4) Termine com UMA pergunta aberta e curiosa que puxe aprendizado dele (o que o cliente disse de verdade, a maior objeção, que ideia ele teria). Varie.
 Com o time pode falar de preço, condições e números internos. Nunca invente case, número ou regra. Português simples, tratando por "tu".
 
 ## Pipeline dele agora
 ${dados ? `Ritmo: ${VEND.fraseRitmo(dados.ritmo, pessoa.nome) || 'sem vendas no histórico'}\nFunil: ${dados.porEtapa.map(x => `${x.etapa} ${x.n}`).join(' · ') || 'vazio'}\nTravados: ${dados.naoAvancou.slice(0, 5).map(g => `${g.titulo} (${g.etapa}, ${g.dias} dias${g.valor ? ', R$ ' + Math.round(g.valor).toLocaleString('pt-BR') : ''})`).join(' · ') || 'nenhum'}\nReuniões hoje: ${dados.reunioesHoje.map(r => r.hora + ' ' + r.lead).join(' · ') || 'nenhuma'}` : '(sem dados do CRM agora)'}
+
+## Dossiê dos negócios em jogo (do CRM)
+${dossie || '(sem negócios abertos com dados)'}
 
 ## O que o time já contou ao mentor (para conectar ideias)
 ${campo.map(c => `- [${c.tipo}] ${c.pessoa}: ${c.resumo}`).join('\n') || '- nada ainda'}
