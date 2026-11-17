@@ -88,7 +88,7 @@ for (const r of ROTAS.filter(x => !soRota || x.rota === soRota)) {
 
 if (!soRota) {
   console.log('Servidor');
-  await caso('rotas na tabela, sem repetição', () => { assert.equal(ROTAS.length, 27); assert.equal(new Set(ROTAS.map(r => r.rota)).size, ROTAS.length); assert.equal(new Set(ROTAS.map(r => r.arquivo)).size, ROTAS.length); });
+  await caso('rotas na tabela, sem repetição', () => { assert.equal(ROTAS.length, 31); assert.equal(new Set(ROTAS.map(r => r.rota)).size, ROTAS.length); assert.equal(new Set(ROTAS.map(r => r.arquivo)).size, ROTAS.length); });
   await caso('rota que não existe devolve 404 com o painel em volta', async () => { const r = await fetch(base + '/nao-existe'); assert.equal(r.status, 404); assert.match(await r.text(), /class="topo"/); });
   await caso('arquivos estáticos: app.css e app.js', async () => { for (const a of ['/app.css', '/app.js']) { const r = await fetch(base + a); assert.equal(r.status, 200, a); assert.ok((await r.text()).length > 500, a); } });
   await caso('nada fora de public/ é servido', async () => {

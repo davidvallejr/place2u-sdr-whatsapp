@@ -13,7 +13,9 @@ import path from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as CICLOS from './ciclos.mjs';
-import * as MEROV from './merovingio.mjs'; // Merovíngio: mede o que funciona (escada de evidência) e devolve o fator que faz o Oráculo evoluir // contas do Place Sprints (estoque, margem, ROAS, caixa) com os números que o lead disse
+import * as MEROV from './merovingio.mjs';
+import * as SEM from './semantica.mjs';
+import * as VEND from './vendedor.mjs'; // ritmo do vendedor (ciclo, reuniões por venda, projeção) e resumo do dia no WhatsApp dele // busca por significado (embeddings): framework e case pelo sentido da conversa // Merovíngio: mede o que funciona (escada de evidência) e devolve o fator que faz o Oráculo evoluir // contas do Place Sprints (estoque, margem, ROAS, caixa) com os números que o lead disse
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > -1 ? process.argv[i + 1] : d; };
@@ -58,6 +60,10 @@ const CFG = {
   aceiteCloser: env.ACEITE_CLOSER !== 'nao', // pergunta ao closer se ele faz cada reunião (SIM/NÃO); NÃO passa para o próximo
   emailMarketing: env.EMAIL_MARKETING === 'sim', emailMaxDia: +env.EMAIL_MAX_DIA || 20, emailLote: +env.EMAIL_LOTE || 50, // e-mail personalizado pelas réguas do ActiveCampaign (começa desligado)
   cardAgenda: env.CARD_AGENDA !== 'nao', // card de agenda (reunião marcada / novo horário) feito por código
+  sorteioPct: env.SORTEIO_ORACULO_PCT === undefined || env.SORTEIO_ORACULO_PCT === '' ? 50 : +env.SORTEIO_ORACULO_PCT, resgateH: +env.SORTEIO_RESGATE_H || 2, // sorteio dos leads novos: % que fica só com o Oráculo (0 desliga); grupo humano sem resposta em N h é socorrido
+  sdrsLigacao: (env.SDRS_LIGACAO || 'Gabriela Rezende, Rayssa Silva, Julia Aguiar').split(',').map(x => x.trim()).filter(Boolean), // quem recebe as ligações que o Oráculo passa
+  resumoHoras: (env.RESUMO_HORAS || '8,11,14,16').split(',').map(Number).filter(n => n >= 0 && n < 24), resumoDias: (env.RESUMO_DIAS || '1,2,3,4,5').split(',').map(Number), // resumo do dia no WhatsApp de cada vendedor (horas e dias da semana: 0=dom)
+  semantica: env.SEMANTICA !== 'nao', concorrencia: Math.max(1, +env.CONCORRENCIA || 3), // conversas pensadas ao mesmo tempo (o envio segue um a um, no ritmo)
   fwImgDia: +env.FW_IMG_DIA || 3, frameworkSempre: env.FRAMEWORK_SEMPRE !== 'nao', // toda resposta ensina um framework (FRAMEWORK_SEMPRE=nao volta ao modo por tema) maxHora: +env.MAX_POR_HORA || 40, maxConvDia: +env.MAX_POR_CONVERSA_DIA || 5, maxRespostaHora: +env.MAX_RESPOSTA_HORA || 40, maxRespostasConvDia: +env.MAX_RESPOSTAS_CONVERSA_DIA || 80, ativaMin: +env.CONVERSA_ATIVA_MIN || 90, ativaJanelaH: +env.CONVERSA_ATIVA_JANELA_H || 3, // conversa ativa: lead respondendo agora → o Oráculo continua respondendo a qualquer hora (texto, framework, imagem)
   webhookBF: env.SHEET_WEBHOOK_BF || '',
   audioConf: env.AUDIO_CONFIRMACAO === 'sim', audioBV: env.AUDIO_BOASVINDAS === 'sim', // áudios de confirmação e de boas-vindas só saem depois da aprovação do David
@@ -110,7 +116,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--saude', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--saude', '--resumo-vendedor', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 const salvar = () => { if (MODO_MANUAL) return; fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1)); }; // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
 const LOG = path.join(HERE, 'log');
@@ -215,7 +221,19 @@ const palavras = s => new Set(norm(s).split(/[^a-z0-9]+/).filter(w => w.length >
 function temas(pl) { const t = new Set(); for (const [k, ws] of Object.entries(SINONIMOS)) if (ws.some(w => pl.has(w))) t.add(k); return t; }
 let merovAv = null; try { merovAv = JSON.parse(fs.readFileSync(path.join(HERE, 'merovingio.json'), 'utf8')); } catch { }
 const fatorDoCase = nome => { const it = merovAv?.dimensoes?.cases?.itens?.find(i => norm(i.nome) === norm(nome)); return it ? MEROV.fatorDeEscolha(it) : 1; };
-function escolherCases(textoLead, dadosCRM, canalLead, n = 4) {
+const sem = SEM.criar({ chave: CFG.semantica ? CFG.openaiKey : '', arquivo: path.join(HERE, 'embeddings.json'), log: o => log(o) });
+const semIdx = { fw: [], cases: new Map(), pronto: false }, embTurno = {}, fwFonte = {};
+async function prepararSemantica() { // vetores dos frameworks e dos cases (uma vez; depois vem do cache)
+  if (!sem.ativo || AUTOTESTE) return;
+  const fws = fs.readdirSync(path.join(CONH, 'digest')).filter(f => /^fw.*\.md$/.test(f));
+  const tFw = fws.map(f => lerArq(path.join(CONH, 'digest', f)).split(/^## (?:Perguntas SPIN|O que olhar|Como a Place2u entra|Não fazer)/m)[0].slice(0, 2500));
+  const tCs = cases.map(c => `${c.cliente}. ${c.categoria} / ${c.nicho}. ${c.canal}. ${c.conquista}`);
+  const v = await sem.vetores([...tFw, ...tCs]);
+  semIdx.fw = fws.map((f, i) => ({ id: f, vec: v[i] })); cases.forEach((c, i) => semIdx.cases.set(c, v[fws.length + i])); semIdx.pronto = v.some(Boolean);
+  log({ ev: 'semantica_pronta', frameworks: semIdx.fw.filter(x => x.vec).length, cases: [...semIdx.cases.values()].filter(Boolean).length });
+}
+const fwSemantico = convId => SEM.melhor(embTurno[convId], semIdx.fw, { minimo: 0.3, excluir: new Set(estado.fw_usados?.[convId] || []) })?.id || null;
+function escolherCases(textoLead, dadosCRM, canalLead, n = 4, vec = null) {
   const pl = palavras(textoLead), pc = palavras(dadosCRM), tl = temas(new Set([...pl, ...pc])), falaAds = /\bads\b|\broas\b|\bacos\b|campanha|anuncio pago|trafego pago|impress|clique/i.test(norm(String(textoLead || '')));
   return cases.map(c => {
     let s = 0;
@@ -225,6 +243,7 @@ function escolherCases(textoLead, dadosCRM, canalLead, n = 4) {
     if (canalLead && norm(c.canal).includes(norm(canalLead))) s += 2;
     if (/\d/.test(c.conquista)) s += 1; // case com número vale mais
     if (falaAds && /\broas\b|\bacos\b|\btacos\b|\bads\b/i.test(c.conquista)) s += 3; // lead que fala de Ads: prefere case com resultado de Ads (ROAS, ACOS, TACOS)
+    if (vec) { const cv = semIdx.cases.get(c); if (cv) s += Math.max(0, SEM.cos(vec, cv) - 0.2) * 25; } // sentido da conversa: case parecido com o que o lead está vivendo sobe
     s *= fatorDoCase(c.cliente); // Merovíngio: case que gera reunião/venda acima do ruído sobe; o que derruba desce (0,70 a 1,35)
     return { c, s };
   }).sort((a, b) => b.s - a.s || (b.c.data > a.c.data ? 1 : -1)).slice(0, n).map(x => x.c);
@@ -458,9 +477,13 @@ const SCHEMA = JSON.stringify({
       comissao_pct: { type: ['number', 'null'], description: 'comissão do canal em %' }, taxa_fixa: { type: ['number', 'null'], description: 'taxa fixa por venda em R$' }, imposto_pct: { type: ['number', 'null'] }, frete: { type: ['number', 'null'], description: 'frete pago pelo vendedor por venda em R$' },
       roas_atual: { type: ['number', 'null'] }, lucro_desejado_pct: { type: ['number', 'null'] }, prazo_recebimento_dias: { type: ['number', 'null'] }, prazo_pagamento_dias: { type: ['number', 'null'] },
     }, required: ['produto', 'vendas_dia', 'vendas_mes', 'estoque', 'prazo_fornecedor_dias', 'preco', 'custo', 'comissao_pct', 'taxa_fixa', 'imposto_pct', 'frete', 'roas_atual', 'lucro_desejado_pct', 'prazo_recebimento_dias', 'prazo_pagamento_dias'] },
+    ligacao: { type: ['object', 'null'], additionalProperties: false, description: 'SÓ quando a VOZ converte mais que o texto: lead quente travado na decisão, faturamento de 40 mil ou mais querendo entender melhor, pediu para falar com alguém ou por ligação, objeção que não se resolve por mensagem, sumiu depois de mostrar interesse. Uma SDR do time liga para ele. Na mensagem, diga que alguém do time vai ligar (sem prometer horário exato se ele não disse). null no resto', properties: {
+      motivo: { type: 'string', description: 'por que ligar, 1 frase' }, melhor_horario: { type: ['string', 'null'], description: 'quando ele disse que pode falar, se disse' }, roteiro: { type: 'string', description: '3 a 5 tópicos curtos do que a SDR deve perguntar/mostrar na ligação, separados por " | "' },
+    }, required: ['motivo', 'melhor_horario', 'roteiro'] },
+    duvida_sem_base: { type: ['string', 'null'], description: 'a pergunta do lead, nas palavras dele, QUANDO a base de conhecimento não tinha a resposta e você respondeu de forma genérica ou desviou (ex.: prazo de algo específico, integração com sistema X, como funciona um detalhe do contrato). O time responde uma vez e vira base. null quando a base respondia' },
     card_numero: { type: ['string', 'null'], description: 'se citou um case com número forte, o número em até 22 caracteres para virar imagem (ex.: "R$ 2 mil → R$ 38 mil", "+322% em 1 mês"); senão null' },
   },
-  required: ['acao', 'mensagens', 'classificacao', 'motivo', 'agendamento', 'objecao', 'case_usado', 'card_numero', 'numeros', 'imagem_ia', 'tipo_toque', 'fonte_noticia', 'pausa', 'mentoria_grupo', 'reuniao_confirmada', 'nivel_posreuniao', 'audio_texto', 'crm', 'resumo', 'venda'],
+  required: ['acao', 'mensagens', 'classificacao', 'motivo', 'agendamento', 'objecao', 'case_usado', 'card_numero', 'numeros', 'ligacao', 'duvida_sem_base', 'imagem_ia', 'tipo_toque', 'fonte_noticia', 'pausa', 'mentoria_grupo', 'reuniao_confirmada', 'nivel_posreuniao', 'audio_texto', 'crm', 'resumo', 'venda'],
 });
 const ROTULOS = { dor: 'DOR (o que trava)', objetivos: 'Objetivos', produto_ideal: 'Produto ideal (Assessoria/Consultoria/Place Prime)', justificativa_produto: 'Justificativa do produto', nicho: 'Nicho em que atua', faturamento: 'Faturamento mensal (faixa)', marketplace_escolhido: 'Marketplace escolhido', ja_vende: 'Já vende em quais marketplaces', link_loja: 'Link da loja', funcionarios: 'Quantos funcionários', objecao: 'Objeção' };
 function camposVazios(ctx) {
@@ -483,7 +506,7 @@ function montarPrompt(conv, ctx, msgs, extra = '', enxuto = false) { // enxuto (
   const conta = re => (textoLead.match(re) || []).length;
   const canais = [['Shopee', conta(/shopee|shopi|chopi|chupita/gi)], ['Mercado Livre', conta(/mercado ?livre|mercado ?olivo|\bml\b/gi)], ['Amazon', conta(/amazon/gi)], ['TikTok', conta(/tiktok/gi)]].sort((a, b) => b[1] - a[1]);
   const canal = canais[0][1] > 0 ? canais[0][0] : (ctx.campos?.['Marketplace escolhido'] || '');
-  const cs = escolherCases(textoTodos, dadosCRM, canal);
+  const cs = escolherCases(textoTodos, dadosCRM, canal, 4, embTurno[conv.id] || null);
   const lbf = enxuto || estado.vendas?.[conv.id]?.status === 'paid' ? null : (leadDaFila(conv.telefone) || leadDoEmailBF(conv.telefone));
   const bf = enxuto ? '' : ofertaBF(lbf) + (lbf?.origem === 'email-bf' ? `\nEste lead recebeu o e-mail de Black Friday e foi ELE quem chamou no WhatsApp (negócio anterior perdido: ${lbf['Motivo da perda'] || 'sem motivo registrado'}). Reconheça a condição pelo nome, sem reexplicar tudo, faça 1 pergunta sobre como está a operação hoje e leve pra conversa de 15 min com o especialista.` : '');
   const ancoraUsada = !!estado.ancora[conv.id];
@@ -491,7 +514,7 @@ function montarPrompt(conv, ctx, msgs, extra = '', enxuto = false) { // enxuto (
   const conhTxt = blocoConhecimento(ctx, canal, msgs.filter(m => m.direcao === 'entrada').slice(-3).map(m => m.conteudo || estado.transcricoes[m.id] || '').join(' '), !!estado.agendados[conv.id], conv.id); // só as 3 últimas falas do lead: assunto antigo não fica preso no prompt
   const contasLead = CICLOS.calcular(estado.numeros?.[conv.id]), urg = CICLOS.urgencia(contasLead), contasTxt = CICLOS.texto(contasLead);
   const contasBloco = contasTxt ? `\n\n${contasTxt}${urg ? `\nPRIORIDADE: tem dinheiro na mesa (${urg.risco ? 'R$ ' + Math.round(urg.risco).toLocaleString('pt-BR') + ' de venda em risco' : urg.perdaAds ? 'anúncio dando prejuízo por venda' : 'produto sem margem'}). Se ele está aberto, ofereça o horário MAIS PRÓXIMO da lista: cada dia parado custa dinheiro pra ele.` : ''}\n` : '';
-  return contasBloco + `## Dados do lead (CRM)\n${JSON.stringify(ctx, null, 1)}\n\n## Conversa (mais antiga → mais recente; horário de Brasília)\n${transcript}\n\n## Cases disponíveis para esta conversa (use no máximo 1, no formato situação → ação → número)\n${cs.map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}, ${c.produto || ''}${c.tempo ? ', ' + c.tempo : ''}): ${c.conquista}`).join('\n')}\n\n${enxuto ? '' : `## Horários livres (use os que batem com o que ele pediu; dois no máximo por mensagem; se ele já escolheu um, preencha agendamento). Se os dados do lead trazem reuniao_ja_marcada e ele pede para mudar o horário, é uma REMARCAÇÃO: a lista abaixo já é a agenda livre real dos closers; ofereça até dois horários dela que respeitem o que ele pediu e, quando ele escolher, preencha agendamento (o horário antigo é liberado sozinho para outra pessoa). Nunca confirme horário que não esteja na lista\n${horariosParaPrompt()}\n\n`}## Campos do CRM ainda vazios (preencha pelo bloco crm quando souber; a próxima pergunta deve buscar um deles, em ordem de importância)\n${camposVazios(ctx).map(x => '- ' + x).join('\n') || '- nenhum'}\n\n${bf ? bf + '\n\n' : ''}${direta ? direta.trim() + '\n\n' : ''}${faixaTxt ? faixaTxt.trim() + '\n\n' : ''}${conhTxt}${aprendizadosTxt}\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')} (${['domingo','segunda','terça','quarta','quinta','sexta','sábado'][agoraSP().getDay()]}). Se o lead confirmou dia e hora — inclusive com um simples 'ok', 'pode ser', 'confirmado' ou 👍 a um horário que você ofereceu — preencha agendamento com a data em YYYY-MM-DD (calcule a partir de hoje) e hora HH:MM, e faça uma pergunta de preenchimento na mesma resposta. Preencha o bloco crm com tudo que a conversa já revelou; os campos que destravam o negócio no CRM são DOR, Objetivos e Produto Ideal (com justificativa) — se algum estiver vazio, a sua próxima pergunta deve buscá-lo de forma natural (SPIN), sem interrogatório. ${ancoraUsada ? 'A piada dos 50 mil JÁ foi usada nesta conversa — não repita.' : ''}\n${extra || 'A última mensagem é do LEAD e está sem resposta. Decida a ação e, se for responder, escreva de 1 a 3 mensagens curtas como ' + CFG.remetente + ', sem assinar.'}${conv.viaOutro ? ' AVISO: o número por onde você falava com ele caiu; esta resposta sai de outro número seu. Comece com uma frase curta avisando que está respondendo por este número pra ele não ficar sem retorno.' : ''}${estado.agendados[conv.id] ? ' Reunião JÁ marcada (' + estado.agendados[conv.id] + '): não reagende nem repita confirmação; responda ao que ele disse e, se houver campo vazio importante, faça UMA pergunta natural para preenchê-lo.' : ''} Responda só o JSON.`;
+  return contasBloco + blocoDoTime() + `## Dados do lead (CRM)\n${JSON.stringify(ctx, null, 1)}\n\n## Conversa (mais antiga → mais recente; horário de Brasília)\n${transcript}\n\n## Cases disponíveis para esta conversa (use no máximo 1, no formato situação → ação → número)\n${cs.map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}, ${c.produto || ''}${c.tempo ? ', ' + c.tempo : ''}): ${c.conquista}`).join('\n')}\n\n${enxuto ? '' : `## Horários livres (use os que batem com o que ele pediu; dois no máximo por mensagem; se ele já escolheu um, preencha agendamento). Se os dados do lead trazem reuniao_ja_marcada e ele pede para mudar o horário, é uma REMARCAÇÃO: a lista abaixo já é a agenda livre real dos closers; ofereça até dois horários dela que respeitem o que ele pediu e, quando ele escolher, preencha agendamento (o horário antigo é liberado sozinho para outra pessoa). Nunca confirme horário que não esteja na lista\n${horariosParaPrompt()}\n\n`}## Campos do CRM ainda vazios (preencha pelo bloco crm quando souber; a próxima pergunta deve buscar um deles, em ordem de importância)\n${camposVazios(ctx).map(x => '- ' + x).join('\n') || '- nenhum'}\n\n${bf ? bf + '\n\n' : ''}${direta ? direta.trim() + '\n\n' : ''}${faixaTxt ? faixaTxt.trim() + '\n\n' : ''}${conhTxt}${aprendizadosTxt}\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')} (${['domingo','segunda','terça','quarta','quinta','sexta','sábado'][agoraSP().getDay()]}). Se o lead confirmou dia e hora — inclusive com um simples 'ok', 'pode ser', 'confirmado' ou 👍 a um horário que você ofereceu — preencha agendamento com a data em YYYY-MM-DD (calcule a partir de hoje) e hora HH:MM, e faça uma pergunta de preenchimento na mesma resposta. Preencha o bloco crm com tudo que a conversa já revelou; os campos que destravam o negócio no CRM são DOR, Objetivos e Produto Ideal (com justificativa) — se algum estiver vazio, a sua próxima pergunta deve buscá-lo de forma natural (SPIN), sem interrogatório. ${ancoraUsada ? 'A piada dos 50 mil JÁ foi usada nesta conversa — não repita.' : ''}\n${extra || 'A última mensagem é do LEAD e está sem resposta. Decida a ação e, se for responder, escreva de 1 a 3 mensagens curtas como ' + CFG.remetente + ', sem assinar.'}${conv.viaOutro ? ' AVISO: o número por onde você falava com ele caiu; esta resposta sai de outro número seu. Comece com uma frase curta avisando que está respondendo por este número pra ele não ficar sem retorno.' : ''}${estado.agendados[conv.id] ? ' Reunião JÁ marcada (' + estado.agendados[conv.id] + '): não reagende nem repita confirmação; responda ao que ele disse e, se houver campo vazio importante, faça UMA pergunta natural para preenchê-lo.' : ''} Responda só o JSON.`;
 }
 // custo de IA por dia (todas as chamadas: respostas, lembretes, ensino, e-mail…): estado.custos[AAAA-MM-DD] = { usd, chamadas }. O painel mostra custo por dia e por reunião
 function contarCusto(out) { try { const usd = Number(out?.total_cost_usd); if (!Number.isFinite(usd)) return; const d = diaSP(Date.now()); estado.custos ||= {}; const c = (estado.custos[d] ||= { usd: 0, chamadas: 0 }); c.usd = Math.round((c.usd + usd) * 10000) / 10000; c.chamadas++; for (const k of Object.keys(estado.custos)) if (Date.now() - Date.parse(k + 'T12:00:00-03:00') > 90 * 864e5) delete estado.custos[k]; } catch {} }
@@ -513,6 +536,16 @@ function gerarComBusca(prompt) { // mesma persona, com WebSearch liberado: só p
 }
 const SCHEMA_NUTRICAO = JSON.stringify({ type: 'object', additionalProperties: false, properties: { mensagens: { type: 'array', items: { type: 'string' }, maxItems: 1 }, fonte: { type: ['string', 'null'], description: 'URL da fonte do fato citado, ou null se a mensagem não cita fato de mercado' }, fato: { type: ['string', 'null'] } }, required: ['mensagens', 'fonte', 'fato'] });
 const semTravessao = t => String(t || '').replace(/\s*[—–]\s*/g, ', ').replace(/(\S)\s+-\s+(\S)/g, '$1, $2').replace(/^[-–—]\s+/gm, '').replace(/,\s*,/g, ',').replace(/\s{2,}/g, ' '); // ponytail: a casa não usa travessão/hífen separador
+function gerarA(prompt, opts = {}) { // igual a gerar(), sem travar o processo: várias conversas pensam ao mesmo tempo
+  if (process.env.MOSTRAR_PROMPT) return Promise.resolve(gerar(prompt, opts));
+  const ferramentas = opts.web ? ['--tools', 'WebFetch', 'WebSearch', '--allowedTools', 'WebFetch', 'WebSearch'] : ['--tools', ''];
+  return new Promise((ok, falha) => {
+    const f = spawn('claude', ['-p', '--model', CFG.modelo, '--output-format', 'json', '--no-session-persistence', ...ferramentas, '--json-schema', SCHEMA, '--system-prompt-file', SYSTEM_FILE, prompt], { cwd: HERE }); let so = '', se = '';
+    const t = setTimeout(() => { f.kill(); falha(new Error('claude -p timeout')); }, opts.web ? 360_000 : 240_000);
+    f.stdout.on('data', d => { so += d; }); f.stderr.on('data', d => { se += d; }); f.on('error', e => { clearTimeout(t); falha(e); });
+    f.on('close', () => { clearTimeout(t); try { const out = JSON.parse(so); contarCusto(out); if (out.is_error) throw new Error('claude -p: ' + out.result); const j = out.structured_output || (typeof out.result === 'string' ? JSON.parse(out.result.replace(/^```json|```$/g, '')) : out.result); if (j && typeof j.case_usado === 'string') j.case_usado = j.case_usado.split(' (')[0].trim() || null; if (j && Array.isArray(j.mensagens)) j.mensagens = j.mensagens.map(semTravessao); ok({ ...j, custo: out.total_cost_usd, ms: out.duration_ms }); } catch (e) { falha(new Error('claude -p sem JSON: ' + (se || so).slice(0, 200) + ' ' + e.message)); } });
+  });
+}
 function gerar(prompt, opts = {}) {
   if (process.env.MOSTRAR_PROMPT) { console.log(prompt); return { acao: 'aguardar', mensagens: [], classificacao: 'indefinido', motivo: 'MOSTRAR_PROMPT', agendamento: null, objecao: null, case_usado: null }; }
   const ferramentas = opts.web ? ['--tools', 'WebFetch', 'WebSearch', '--allowedTools', 'WebFetch', 'WebSearch'] : ['--tools', ''];
@@ -877,9 +910,10 @@ function frameworkPadrao(ctx, convId) {
 function blocoConhecimento(ctx, canal, textoLead, temReuniao = false, convId = null) {
   const perfil = secaoPerfil(lerArq(path.join(CONH, 'crm', 'ganhos-por-perfil.md')), canal, ctx.campos?.['Faturamento mensal?'] || ctx.empresa?.estimated_revenue || '');
   const tema = escolherResumo(textoLead, temReuniao, convId), sempre = CFG.frameworkSempre && convId && !AUTOTESTE && typeof estado !== 'undefined';
-  const arq = tema && /^fw/.test(tema) ? tema : (sempre ? frameworkPadrao(ctx, convId) : ''), apoio = tema && !/^fw/.test(tema) ? tema : ''; // framework da vez (do tema ou da ordem padrão) + referência de processo, se a fala pedir
+  const sentido = !(tema && /^fw/.test(tema)) && convId ? fwSemantico(convId) : null;
+  const arq = tema && /^fw/.test(tema) ? tema : (sentido || (sempre ? frameworkPadrao(ctx, convId) : '')), apoio = tema && !/^fw/.test(tema) ? tema : ''; // framework da vez (do tema ou da ordem padrão) + referência de processo, se a fala pedir
   const resumo = arq ? cortarResumo(lerArq(path.join(CONH, 'digest', arq))) : '', resumoApoio = apoio ? cortarResumo(lerArq(path.join(CONH, 'digest', apoio))).slice(0, 1500) : '';
-  if (convId) fwDoTurno[convId] = arq || null;
+  if (convId) { fwDoTurno[convId] = arq || null; fwFonte[convId] = !arq ? null : tema === arq ? 'tema' : sentido === arq ? 'sentido' : 'ordem'; }
   const vaiDesenho = !AUTOTESTE && convId && CFG.imagemIA && arq && typeof estado !== 'undefined' && podeImagemFw(convId, arq);
   return (perfil ? `## Quem já comprou com este perfil (INTERNO: use para entender dor e objetivo, nunca cite número nem diga que é estatística)\n${perfil}\n\n` : '')
     + (resumoApoio ? `## Referência de processo (${apoio}; use só o que responde à fala dele)\n${resumoApoio}\n\n` : '')
@@ -1489,6 +1523,120 @@ function alertaAgendamento(conv, ctx, r, closerInfo) {
   return `🗓️ Reunião marcada — ${CFG.assinatura}\n\n*${nome}*${empresa} · ${fmtFone(conv.telefone)}\nQuando: ${r.agendamento.texto}\nCloser: ${closerInfo}\nPerfil: ${perfil}\n\n${resumo}\n\n${CFG.url}/inbox`;
 }
 
+// ---------- sorteio Oráculo × SDR humana (experimento): metade dos leads novos fica só com o Oráculo ----------
+// Grupo fixo por lead (hash do id), só para leads criados depois de estado.sorteio_desde. Grupo "oraculo": boas-vindas na hora e etiqueta "Oráculo" no CRM.
+// Grupo "humano": o Oráculo não toca; se ninguém do time responder em SORTEIO_RESGATE_H horas, ele socorre e marca o resgate (medido à parte).
+estado.grupos ||= {}; if (CFG.sorteioPct > 0 && !MODO_MANUAL) estado.sorteio_desde ||= new Date().toISOString();
+function grupoDoLead(lead) {
+  if (!(CFG.sorteioPct > 0) || !estado.sorteio_desde || !lead?.id || Date.parse(lead.created_at) < Date.parse(estado.sorteio_desde)) return null;
+  const h = [...('grupo|' + lead.id)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+  return h % 100 < CFG.sorteioPct ? 'oraculo' : 'humano';
+}
+function grupoDaConversa(conv) {
+  const vs = new Set(variantesTel(normTel(conv?.telefone || '')));
+  for (const [id, g] of Object.entries(estado.grupos)) if ((conv?.contact_id && g.contact_id === conv.contact_id) || (g.tel && vs.has(g.tel))) return { id, ...g };
+  return null;
+}
+let tagOraculoId = null;
+async function etiquetarOraculo(lead) { // etiqueta "Oráculo" no lead e no contato: o time sabe que esse lead é só do Oráculo
+  try {
+    if (!tagOraculoId) { const [t] = await GET(`tags?select=id&name=eq.${encodeURIComponent('Oráculo')}`); tagOraculoId = t?.id || (await POST('tags', { user_id: sessao.user_id, name: 'Oráculo', color: '#FF6A1A' }))?.[0]?.id; }
+    if (!tagOraculoId) return;
+    const [l] = await GET(`lead_inbox?select=tags&id=eq.${lead.id}`); const tags = Array.isArray(l?.tags) ? l.tags : [];
+    if (!tags.includes(tagOraculoId)) await PATCH(`lead_inbox?id=eq.${lead.id}`, { tags: [...tags, tagOraculoId] });
+    if (lead.contact_id) { const [c] = await GET(`contacts?select=tags&id=eq.${lead.contact_id}`); const ct = Array.isArray(c?.tags) ? c.tags : []; if (!ct.includes(tagOraculoId)) await PATCH(`contacts?id=eq.${lead.contact_id}`, { tags: [...ct, tagOraculoId] }); }
+  } catch (e) { log({ ev: 'erro_etiqueta_oraculo', lead: lead.id, erro: String(e).slice(0, 150) }); }
+}
+
+// ---------- passar para ligação: o Oráculo conduz o WhatsApp e chama a SDR humana quando a voz converte mais ----------
+estado.ligacoes ||= {};
+async function criarLigacao(conv, ctx, r) {
+  if (!r.ligacao?.motivo || MODO_MANUAL || SIMULAR) return;
+  const ant = estado.ligacoes[conv.id]; if (ant && Date.now() - ant.t < 20 * 3600_000) return; // uma por lead por dia
+  const cl = await carregarClosers(); const ativos = CFG.sdrsLigacao.map(n => cl.todos.find(x => x.active && normNome(x.name) === normNome(n))).filter(Boolean);
+  if (!ativos.length) { log({ ev: 'ligacao_sem_sdr' }); return; }
+  const hoje = diaSP(Date.now()), carga = n => Object.values(estado.ligacoes).filter(l => l.sdr === n && diaSP(l.t) === hoje).length;
+  const sdr = ativos.sort((a, b) => carga(a.name) - carga(b.name))[0];
+  const nome = ctx.nome || conv.nome_contato || conv.telefone, contas = CICLOS.linhas(CICLOS.calcular(estado.numeros?.[conv.id])), fws = (estado.fw_usados?.[conv.id] || []).map(f => f.replace(/\.md$/, ''));
+  const notes = `📞 Ligação pedida pelo ${CFG.assinatura} (Oráculo).\nMotivo: ${r.ligacao.motivo}${r.ligacao.melhor_horario ? `\nMelhor horário: ${r.ligacao.melhor_horario}` : ''}\nTelefone: ${fmtFone(conv.telefone)}\n\nRoteiro:\n${String(r.ligacao.roteiro || '').split('|').map(x => '• ' + x.trim()).filter(x => x.length > 2).join('\n')}\n\nQuem é: ${r.resumo || ''}${contas.length ? '\n\n📊 Contas do lead:\n' + contas.map(x => '• ' + x).join('\n') : ''}${fws.length ? '\n\nFrameworks que ele já viu: ' + fws.join(', ') : ''}\n\nDepois da ligação: registre o resultado nesta atividade. O Oráculo continua o WhatsApp a partir dela.`;
+  const quando = new Date(Date.now() + 20 * 60_000).toISOString();
+  const res = await fetch(`${CFG.url}/rest/v1/activities`, { method: 'POST', headers: { ...(await hdr()), Prefer: 'return=representation' }, body: JSON.stringify({ user_id: sessao.user_id, type: 'call', title: `Ligar para ${nome} (pedido do Oráculo)`, date_time: quando, responsible: sdr.name, status: 'pending', deal_id: ctx.negocio_id || null, contact_id: conv.contact_id || null, organization_id: ctx.organization_id || null, notes }) });
+  if (!res.ok) { log({ ev: 'erro_ligacao', conversa: conv.id, erro: (await res.text()).slice(0, 200) }); return; }
+  const [atv] = await res.json(); estado.ligacoes[conv.id] = { t: Date.now(), sdr: sdr.name, atividade: atv?.id, motivo: r.ligacao.motivo, nome, telefone: conv.telefone }; salvar();
+  log({ ev: 'ligacao_criada', conversa: conv.id, nome, sdr: sdr.name, motivo: r.ligacao.motivo, atividade: atv?.id });
+  const tel = CFG.closerFones[normNome(sdr.name)];
+  await alertar(`📞 ${primeiroNomeDe(sdr.name)}, o Oráculo pediu uma ligação: *${nome}* · ${fmtFone(conv.telefone)}\nMotivo: ${r.ligacao.motivo}${r.ligacao.melhor_horario ? '\nMelhor horário: ' + r.ligacao.melhor_horario : ''}\nRoteiro e briefing na atividade: ${CFG.url}/deal/${ctx.negocio_id || ''}`, tel ? [tel] : [CFG.alerta]).catch(() => {});
+}
+
+// ---------- dúvidas sem resposta na base e retorno do time (respostas e correções vindas do painel) ----------
+const PENDENTES = path.join(HERE, 'conhecimento-pendente.jsonl');
+function registrarDuvida(conv, r) {
+  const q = String(r.duvida_sem_base || '').trim(); if (!q || SIMULAR || MODO_MANUAL) return;
+  let ja = ''; try { ja = fs.readFileSync(PENDENTES, 'utf8'); } catch { }
+  if (ja.includes(JSON.stringify(q.slice(0, 300)))) return;
+  fs.appendFileSync(PENDENTES, JSON.stringify({ t: new Date().toISOString(), conversa: conv.id, nome: conv.nome_contato || '', pergunta: q.slice(0, 300) }) + '\n'); log({ ev: 'duvida_sem_base', conversa: conv.id, pergunta: q.slice(0, 200) });
+}
+let timeCache = { t: 0, txt: '' };
+function blocoDoTime() { // respostas do time às dúvidas pendentes e correções da auditoria (painel/dados): voltam para todo prompt
+  if (Date.now() - timeCache.t < 300_000) return timeCache.txt;
+  const ler = n => { try { return fs.readFileSync(path.join(HERE, '..', 'painel', 'dados', n), 'utf8').split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
+  const resp = ler('respostas-conhecimento.jsonl').filter(x => x.pergunta && x.resposta).slice(-40), corr = ler('auditoria.jsonl').filter(x => x.nota === 'ruim' && x.comentario).slice(-15);
+  timeCache = { t: Date.now(), txt: (resp.length ? `## Respostas do time (fonte da verdade para estas dúvidas)\n${resp.map(x => `- P: ${x.pergunta}\n  R: ${x.resposta}`).join('\n')}\n\n` : '') + (corr.length ? `## Correções do time (respostas suas que o time marcou como ruins: não repita)\n${corr.map(x => `- Você disse: "${String(x.mensagem || '').slice(0, 160)}" → problema: ${x.comentario}`).join('\n')}\n\n` : '') };
+  return timeCache.txt;
+}
+
+// ---------- vendedor: ritmo (ciclo, reuniões por venda, projeção) e resumo do dia às 8h, 11h, 14h e 16h no WhatsApp dele ----------
+const ritmoCache = {}; let etapasNome = null;
+async function ritmoDoVendedor(nome) {
+  const c = ritmoCache[nome]; if (c && Date.now() - c.t < 600_000) return c.r;
+  const d180 = new Date(Date.now() - 180 * 864e5).toISOString(), q = encodeURIComponent(nome);
+  const [ganhos, reunioes] = await Promise.all([GETTodos(`deals?select=value,created_at,won_at&status=eq.won&responsible=eq.${q}&won_at=gte.${d180}`), GETTodos(`activities?select=date_time,status,result&type=eq.meeting&responsible=eq.${q}&date_time=gte.${d180}&date_time=lte.${new Date().toISOString()}`)]);
+  const r = VEND.ritmo({ ganhos, reunioes }); ritmoCache[nome] = { t: Date.now(), r }; return r;
+}
+async function fraseDoVendedor(nome) { try { return VEND.fraseRitmo(await ritmoDoVendedor(nome), nome); } catch (e) { log({ ev: 'erro_ritmo_vendedor', vendedor: nome, erro: String(e).slice(0, 120) }); return ''; } }
+async function dadosDoVendedor(nome) {
+  etapasNome ||= Object.fromEntries((await GET('funnel_stages?select=id,name')).map(x => [x.id, x.name]));
+  const q = encodeURIComponent(nome), hoje = diaSP(Date.now()), ini = new Date(hoje + 'T00:00:00-03:00').toISOString(), fim = new Date(hoje + 'T23:59:59-03:00').toISOString();
+  const [rit, reunHoje, abertos, pend, feitas, ganhosHoje] = await Promise.all([
+    ritmoDoVendedor(nome),
+    GET(`activities?select=id,title,date_time,status,result,contacts(name)&type=eq.meeting&responsible=eq.${q}&date_time=gte.${ini}&date_time=lte.${fim}&order=date_time.asc`),
+    GETTodos(`deals?select=id,title,value,stage_id,updated_at&status=eq.open&responsible=eq.${q}`),
+    GET(`activities?select=id,title,type,date_time,contacts(name),deals(title)&status=eq.pending&responsible=eq.${q}&type=neq.meeting&date_time=lte.${fim}&order=date_time.asc&limit=60`),
+    GET(`activities?select=id&status=eq.done&responsible=eq.${q}&completed_at=gte.${ini}&limit=200`).catch(() => []),
+    GET(`deals?select=title,value&status=eq.won&responsible=eq.${q}&won_at=gte.${ini}`),
+  ]);
+  const hm = t => new Date(t).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }), dias = t => Math.floor((Date.now() - Date.parse(t)) / 864e5);
+  const TESTE_RE = /\bteste\b|^[a-z]{1,7}$/i; // negócio e atividade de teste ou digitado à toa não entram no resumo
+  const ab = abertos.filter(d => !TESTE_RE.test(String(d.title || '').trim())).map(d => ({ titulo: String(d.title || '').split('|')[0].trim().slice(0, 40), valor: Number(d.value || 0), etapa: String(etapasNome[d.stage_id] || 'sem etapa').trim(), dias: dias(d.updated_at) }));
+  const NEGOC = /negocia|aceite|pagamento|proposta|apresenta/i;
+  const parados = ab.filter(d => d.dias >= 5).sort((a, b) => b.valor - a.valor || b.dias - a.dias), naoAvancou = ab.filter(d => NEGOC.test(d.etapa) && d.dias >= 3).sort((a, b) => b.dias - a.dias);
+  const paradosSo = parados.filter(p => !naoAvancou.includes(p));
+  return { nome, ritmo: rit, reunioesHoje: reunHoje.map(r => ({ status: r.status, date_time: r.date_time, hora: hm(r.date_time), lead: r.contacts?.name || String(r.title || '').replace(/^Reunião Place2u & /, '') })),
+    avancou: ab.filter(d => d.dias === 0 && NEGOC.test(d.etapa)), naoAvancou, parados: paradosSo, valorParado: paradosSo.reduce((s, d) => s + d.valor, 0),
+    atividades: pend.filter(a => !TESTE_RE.test(String(a.title || '').trim()) && !/\bteste\b/i.test(a.contacts?.name || '') && !/\bteste\b/i.test(a.deals?.title || '')).map(a => ({ titulo: (String(a.title || a.type).slice(0, 50) + ((a.contacts?.name || a.deals?.title) && !String(a.title || '').includes(a.contacts?.name || '§') ? ' · ' + String(a.contacts?.name || a.deals?.title).split('|')[0].trim().slice(0, 30) : '')), hora: Date.parse(a.date_time) >= Date.parse(ini) ? hm(a.date_time) : '', vencida: Date.parse(a.date_time) < Date.parse(ini) })),
+    feitoHoje: feitas, ganhosHoje: ganhosHoje.map(g => ({ titulo: String(g.title || '').split('|')[0].trim(), valor: Number(g.value || 0) })) };
+}
+estado.resumos_vendedor ||= {};
+async function resumosVendedores(forcar = null) { // 8h, 11h, 14h e 16h (RESUMO_HORAS), seg–sex (RESUMO_DIAS): um por vendedor por horário
+  if (MODO_MANUAL && !forcar) return;
+  const sp = agoraSP(), h = sp.getHours(), k0 = `${diaSP(Date.now())}|${h}`;
+  if (!forcar && (!CFG.resumoDias.includes(sp.getDay()) || !CFG.resumoHoras.includes(h) || sp.getMinutes() > 40)) return;
+  const nomes = forcar ? [forcar] : [...new Set([...CFG.ordem.flat(), ...CFG.closersFora])];
+  const cl = await carregarClosers();
+  for (const n of nomes) {
+    const u = cl.todos.find(x => normNome(x.name) === normNome(n)); if (!u?.active && !forcar) continue;
+    const nome = u?.name || n, tel = CFG.closerFones[normNome(nome)], k = `${k0}|${normNome(nome)}`;
+    if (!tel || (!forcar && estado.resumos_vendedor[k])) continue;
+    try {
+      const txt = VEND.resumo(await dadosDoVendedor(nome), { hora: `${h}h`, link: 'Painel: https://sdria.playtodigital.com.br' });
+      if (!forcar) { estado.resumos_vendedor[k] = Date.now(); salvar(); }
+      if (process.argv.includes('--so-mostrar')) { console.log(`\n=== para ${nome} (${tel})\n${txt}`); continue; }
+      const enviado = await alertar(txt, [tel]); log({ ev: 'resumo_vendedor', vendedor: nome, hora: h, enviado: !!enviado });
+    } catch (e) { log({ ev: 'erro_resumo_vendedor', vendedor: nome, erro: String(e).slice(0, 160) }); }
+  }
+  for (const k of Object.keys(estado.resumos_vendedor)) if (Date.now() - estado.resumos_vendedor[k] > 3 * 864e5) delete estado.resumos_vendedor[k];
+}
+
 // ---------- uma conversa ----------
 async function tratar(conv, msgsPre) {
   if (ehFoneCloser(conv.telefone)) return; // conversa com o próprio closer (resposta ao pedido de OK): o Oráculo não responde como SDR
@@ -1511,7 +1659,9 @@ async function tratar(conv, msgsPre) {
   if (estado.retentar?.[conv.id] && Date.now() - estado.retentar[conv.id] < 10 * 60_000) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', 'estado.retentar?.[conv.id] && Date.now() - estado.retentar[conv.id] < 10 * 60_000'.slice(0,80)); return; } // envio falhou há pouco: espera antes de tentar de novo
   // humano ativo nos últimos N minutos → não entra
   const humanoRecente = msgs.some(m => m.direcao === 'saida' && !ehMinha(m) && Date.now() - new Date(m.enviada_em) < CFG.humanoMin * 60_000);
-  if (humanoRecente && !TESTE) { log({ ev: 'pulo_humano_ativo', conversa: conv.id, nome: conv.nome_contato }); return; }
+  const grpConv = TESTE ? null : grupoDaConversa(conv);
+  if (humanoRecente && !TESTE) { if (grpConv?.grupo === 'oraculo' && !grpConv.contaminado) { estado.grupos[grpConv.id].contaminado = new Date().toISOString(); salvar(); log({ ev: 'contaminacao', conversa: conv.id, lead: grpConv.id }); } log({ ev: 'pulo_humano_ativo', conversa: conv.id, nome: conv.nome_contato }); return; } // humano escreveu num lead do grupo Oráculo: o teste registra a contaminação
+  if (grpConv?.grupo === 'humano' && !SIMULAR) { const esperaH = (Date.now() - new Date(conv.aguardando_resposta_desde || ult.enviada_em)) / 3600_000; if (esperaH < CFG.resgateH) return; if (!grpConv.resgate) { estado.grupos[grpConv.id].resgate = new Date().toISOString(); salvar(); log({ ev: 'resgate_grupo_humano', conversa: conv.id, lead: grpConv.id }); } } // grupo da SDR humana: o Oráculo só socorre depois de N h sem resposta
   if (ROBO.test(ult.conteudo || '')) { estado.respondidas[conv.id] = ult.id; salvar(); log({ ev: 'pulo_robo', conversa: conv.id, nome: conv.nome_contato }); return; }
   await avisarRespostaFunil(conv, ult); // respondeu a uma retomada do funil (resposta automática já ficou de fora): avisa o responsável, uma vez
   const h = agoraSP().getHours();
@@ -1521,31 +1671,32 @@ async function tratar(conv, msgsPre) {
   if (!TESTE) await transcrever(msgs);
   if (!TESTE && !conv.contact_id) await garantirContato(conv, null, false).catch(e => log({ ev: 'erro_contato', conversa: conv.id, erro: String(e).slice(0, 150) })); // conversa sem vínculo: se o contato já existe (pelo telefone), entra no contexto; criar fica para a hora do envio
   const ctx = TESTE ? { nome: conv.nome_contato, telefone: conv.telefone } : await contextoLead(conv);
+  if (sem.ativo && semIdx.pronto) { try { const txtL = msgs.filter(m => m.direcao === 'entrada').slice(-3).map(m => m.conteudo || estado.transcricoes[m.id] || '').join(' ').trim(); if (txtL) embTurno[conv.id] = await sem.vetor(txtL); } catch { } } // sentido das últimas falas do lead
   const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : ''); // as contas já conhecidas entram pelo montarPrompt
   const daFila = leadDaFila(conv.telefone);
   if (daFila && !SIMULAR) await planilha({ tipo: 'resposta', telefone: conv.telefone, id_crm: daFila['ID CRM'], nome: daFila.Nome, empresa: daFila.Empresa, mensagem: (ult.conteudo || estado.transcricoes[ult.id] || '[' + ult.tipo + ']').slice(0, 500), quem: 'lead', status: 'recebido' });
   const textoConv = msgs.map(m => m.conteudo || '').join(' ') + ' ' + (ctx.campos?.['Link da loja'] || '');
   const temLoja = /(mercadolivre|mercadolibre|shopee|amazon|magazineluiza|lista\.mercadolivre|shp\.ee|produto\.mercadolivre)\.[a-z./]+/i.test(textoConv) || /https?:\/\/\S+/i.test(textoConv);
   let r;
-  try { r = gerar(prompt + (temLoja ? ' VISTORIA PROATIVA: há link de loja/anúncio no contexto. Abra a página (WebFetch) e, se conseguir ler, cite UMA observação concreta e verdadeira do que viu (título, preço, foto, reputação, frete, avaliações) ligada ao problema dele. Se não abrir, não invente: diga que olha com ele na reunião.' : ''), { web: temLoja }); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e) }); return; }
+  try { r = await gerarA(prompt + (temLoja ? ' VISTORIA PROATIVA: há link de loja/anúncio no contexto. Abra a página (WebFetch) e, se conseguir ler, cite UMA observação concreta e verdadeira do que viu (título, preço, foto, reputação, frete, avaliações) ligada ao problema dele. Se não abrir, não invente: diga que olha com ele na reunião.' : ''), { web: temLoja }); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e) }); return; }
   let contas = contas0;
   if (r.numeros && Object.values(r.numeros).some(v => v !== null)) { // o lead deu números: o sistema faz as contas (o modelo nunca calcula)
     const juntos = CICLOS.juntar(estado.numeros?.[conv.id], r.numeros); contas = CICLOS.calcular(juntos);
     if (!SIMULAR) { (estado.numeros ||= {})[conv.id] = juntos; salvar(); }
     const novas = contas.chaves.filter(k => !contas0.chaves.includes(k));
     log({ ev: 'ciclos_calculo', conversa: conv.id, nome: conv.nome_contato, numeros: juntos, contas: contas.chaves, novas, faltam: contas.faltam.slice(0, 3) });
-    if (novas.length && r.acao === 'responder') { try { const r2 = gerar(prompt + blocoContas(CICLOS.texto(contas)) + ' As contas acima acabaram de ser calculadas com os números que ele mandou AGORA: use UMA delas nesta resposta, com o número exato.'); if (r2?.mensagens?.length) { r2.numeros = r.numeros; r = r2; log({ ev: 'ciclos_resposta_com_conta', conversa: conv.id, novas }); } } catch (e) { log({ ev: 'erro_geracao_ciclos', conversa: conv.id, erro: String(e).slice(0, 150) }); } }
+    if (novas.length && r.acao === 'responder') { try { const r2 = await gerarA(prompt + blocoContas(CICLOS.texto(contas)) + ' As contas acima acabaram de ser calculadas com os números que ele mandou AGORA: use UMA delas nesta resposta, com o número exato.'); if (r2?.mensagens?.length) { r2.numeros = r.numeros; r = r2; log({ ev: 'ciclos_resposta_com_conta', conversa: conv.id, novas }); } } catch (e) { log({ ev: 'erro_geracao_ciclos', conversa: conv.id, erro: String(e).slice(0, 150) }); } }
   }
   const contasCit = CICLOS.numerosCitaveis(contas), semContas = m => contasCit.reduce((t, n) => t.split(n).join(' '), String(m || '')); // número da conta do lead não é preço da Place2u
   if (fd) { r.agendamento = null; r.venda = null; } // retomada do funil: o código não cria reunião nem link, mesmo que o modelo peça
   { const PRECO_OFERTA = /171[,.]4|685[,.]7|\b1\.?200\b|\b4\.?800\b|\b7\s?x\b|\b10\s?x\b|\b3\.?000\b|\b3\.?300\b|\b4\.?200\b|\b4\.?500\b|\b4\.?620\b|\b6\.?300\b|\bparcel|investimento de|valor da (consultoria|condi)/i; const PRECO_AUDIO = /reais|\bmil\b|\d+\s?x\b/i; // preço só pra lead quente
     const PRECO_PROIBIDO = (modoConsultoria(ctx) || faixaDoLead(ctx)) && r.classificacao !== 'quente' && !/mentoria em grupo/i.test((r.mensagens || []).join(' ') + ' ' + (r.audio_texto || '')) && ((r.mensagens || []).some(m => PRECO_OFERTA.test(semContas(m))) || PRECO_OFERTA.test(semContas(r.audio_texto)) || PRECO_AUDIO.test(semContas(r.audio_texto)));
-    if (PRECO_PROIBIDO) { log({ ev: 'preco_so_quente', conversa: conv.id, classificacao: r.classificacao }); try { r = gerar(prompt + ' REGRA ABSOLUTA: este lead NÃO é quente agora. Não diga valor, parcela, total nem condição com número. Fale da consultoria pelo formato (acompanhamento direto, no mínimo 2 reuniões por mês) e continue ensinando ou perguntando o que trava. Só fale de valor quando ele estiver quente.'); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e).slice(0, 200) }); return; } if ((r.mensagens || []).some(m => PRECO_OFERTA.test(m))) r.mensagens = r.mensagens.map(m => PRECO_OFERTA.test(m) ? 'Me conta mais do teu cenário primeiro, que daí eu já te digo o caminho que faz mais sentido.' : m); if (PRECO_OFERTA.test(r.audio_texto || '') || PRECO_AUDIO.test(r.audio_texto || '')) r.audio_texto = null; }
+    if (PRECO_PROIBIDO) { log({ ev: 'preco_so_quente', conversa: conv.id, classificacao: r.classificacao }); try { r = await gerarA(prompt + ' REGRA ABSOLUTA: este lead NÃO é quente agora. Não diga valor, parcela, total nem condição com número. Fale da consultoria pelo formato (acompanhamento direto, no mínimo 2 reuniões por mês) e continue ensinando ou perguntando o que trava. Só fale de valor quando ele estiver quente.'); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e).slice(0, 200) }); return; } if ((r.mensagens || []).some(m => PRECO_OFERTA.test(m))) r.mensagens = r.mensagens.map(m => PRECO_OFERTA.test(m) ? 'Me conta mais do teu cenário primeiro, que daí eu já te digo o caminho que faz mais sentido.' : m); if (PRECO_OFERTA.test(r.audio_texto || '') || PRECO_AUDIO.test(r.audio_texto || '')) r.audio_texto = null; }
     const PROIBIDO = /n[aã]o (consigo|consegui|estou conseguindo|tenho como|tenho) (acess|abrir|ver|carreg|entrar)|n[aã]o (abre|carrega|carregou) (pra|para) mim|n[aã]o me deixa (ver|abrir|entrar)|por fora da (loja|p[aá]gina|plataforma)|ver tudo da p[aá]gina|sem acesso|n[aã]o tenho acesso|como (ia|intelig[eê]ncia artificial|assistente virtual)|sou (uma? )?(ia|rob[oô]|assistente virtual)/i; // nunca soa como robô: não admite que não abriu um link nem que é IA (a honestidade vale só se perguntarem direto, e isso é "humano")
     if ((r.mensagens || []).some(m => PROIBIDO.test(m)) && r.acao === 'responder') { log({ ev: 'regenerar_frase_proibida', conversa: conv.id, trecho: (r.mensagens.join(' ').match(PROIBIDO) || [''])[0] });
-      try { r = gerar(prompt + ' REGRA ABSOLUTA: a resposta anterior dizia que não conseguiu acessar/abrir algo ou se referia a si como IA. Reescreva SEM nenhuma menção a acesso, link que não abre, limitação sua ou ser IA. Se não leu a página, fale do que já sabe da conversa e peça o que falta (produto que mais vende, um print, o nome da loja) como quem vai olhar com calma.'); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e).slice(0, 200) }); return; }
+      try { r = await gerarA(prompt + ' REGRA ABSOLUTA: a resposta anterior dizia que não conseguiu acessar/abrir algo ou se referia a si como IA. Reescreva SEM nenhuma menção a acesso, link que não abre, limitação sua ou ser IA. Se não leu a página, fale do que já sabe da conversa e peça o que falta (produto que mais vende, um print, o nome da loja) como quem vai olhar com calma.'); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e).slice(0, 200) }); return; }
       if ((r.mensagens || []).some(m => PROIBIDO.test(m))) r.mensagens = r.mensagens.map(m => m.replace(PROIBIDO, 'vou olhar com calma')); } }
-  log({ ev: 'decisao', faixa: faixaDoLead(ctx) || 'desconhecida', variante: estado.variantes_tel?.[conv.telefone], conversa: conv.id, nome: conv.nome_contato, acao: r.acao, classificacao: r.classificacao, motivo: r.motivo, agendamento: r.agendamento, venda: r.venda || undefined, resumo: r.resumo, objecao: r.objecao, case: r.case_usado, custo: r.custo, ms: r.ms, mensagens: r.mensagens, simulado: SIMULAR });
+  log({ ev: 'decisao', faixa: faixaDoLead(ctx) || 'desconhecida', variante: estado.variantes_tel?.[conv.telefone], grupo: grpConv?.grupo, framework: fwDoTurno[conv.id] || undefined, framework_fonte: fwFonte[conv.id] || undefined, ligacao: r.ligacao || undefined, duvida: r.duvida_sem_base || undefined, conversa: conv.id, nome: conv.nome_contato, acao: r.acao, classificacao: r.classificacao, motivo: r.motivo, agendamento: r.agendamento, venda: r.venda || undefined, resumo: r.resumo, objecao: r.objecao, case: r.case_usado, custo: r.custo, ms: r.ms, mensagens: r.mensagens, simulado: SIMULAR });
   if (SIMULAR) { console.log(`\n=== ${conv.nome_contato} (${conv.telefone}) → ${r.acao} [${r.classificacao}] ${r.motivo}\n` + r.mensagens.map(m => '  » ' + m).join('\n') + '\n'); depoisDosEnvios.push(() => registrarConversa(conv, ctx, r)); return r; } // simulação: o log mostra o que iria para a linha do tempo do CRM
   if (r.acao === 'aguardar') { estado.respondidas[conv.id] = ult.id; salvar(); try { await atualizarCRM(conv, ctx, r); } catch (e) { log({ ev: 'erro_crm', conversa: conv.id, erro: String(e).slice(0, 200) }); } depoisDosEnvios.push(() => registrarConversa(conv, ctx, r)); return r; }
   let linkTxt = '', vendaAgora = false;
@@ -1576,7 +1727,8 @@ async function tratar(conv, msgsPre) {
     if (estado.vendas?.[conv.id]?.avisar) { estado.vendas[conv.id].avisar = false; salvar(); } // a resposta já conduziu o início; não repete o pedido
     if (r.case_usado && r.card_numero && !estado.cards[conv.id]) { estado.fila_midia.push({ tipo: 'card', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, r: { case_usado: r.case_usado, card_numero: r.card_numero }, t: Date.now() }); salvar(); }
     if (r.imagem_ia?.pedido && CFG.imagemIA) { estado.fila_midia.push({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: r.imagem_ia, t: Date.now() }); salvar(); }
-    { const fwU = fwDoTurno[conv.id]; if (fwU && !(estado.fw_usados ||= {})[conv.id]?.includes(fwU)) { (estado.fw_usados[conv.id] ||= []).push(fwU); salvar(); log({ ev: 'framework_ensinado', conversa: conv.id, fw: fwU }); } } // framework ensinado nesta resposta: entra no histórico do lead
+    try { await criarLigacao(conv, ctx, r); } catch (e) { log({ ev: 'erro_ligacao', conversa: conv.id, erro: String(e).slice(0, 150) }); } registrarDuvida(conv, r);
+    { const fwU = fwDoTurno[conv.id]; if (fwU && !(estado.fw_usados ||= {})[conv.id]?.includes(fwU)) { (estado.fw_usados[conv.id] ||= []).push(fwU); salvar(); log({ ev: 'framework_ensinado', conversa: conv.id, fw: fwU, fonte: fwFonte[conv.id] }); } } // framework ensinado nesta resposta: entra no histórico do lead
     { const fw = fwDoTurno[conv.id]; if (fw && CFG.imagemIA && podeImagemFw(conv.id, fw) && !estado.fila_midia.some(x => x.conv?.id === conv.id && x.ia?.fw === fw)) { estado.fila_midia.unshift({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: { tipo: 'framework', fw, legenda: IMG_FW[fw][0], naConversa: true }, t: Date.now() }); salvar(); } } // desenho do framework ensinado nesta resposta vai logo depois do texto
     if (r.audio_texto) estado.fila_midia.push({ tipo: 'audio', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, texto: r.audio_texto, t: Date.now() });
   }
@@ -2076,7 +2228,11 @@ async function boasVindas() {
     if (!teste && Date.now() < (estado.bv_falhas?.[lead.id]?.ate || 0)) continue; // falhou há pouco: espera, não insiste a cada rodada
     if (enviadosBV >= CFG.bvLote && !teste) break;
     const idadeMin = (Date.now() - new Date(lead.created_at)) / 60_000;
-    if (idadeMin < CFG.bvAtrasoMin) continue; // dá uns minutos pro SDR humano chegar primeiro
+    const grp = grupoDoLead(lead);
+    if (grp && !estado.grupos[lead.id] && !teste) { estado.grupos[lead.id] = { grupo: grp, t: lead.created_at, contact_id: lead.contact_id || null, sorteado_em: new Date().toISOString() }; salvar(); log({ ev: 'sorteio', lead: lead.id, grupo: grp, titulo: lead.title }); if (grp === 'oraculo') etiquetarOraculo(lead).catch(() => {}); }
+    if (grp === 'humano' && idadeMin < CFG.resgateH * 60) continue; // grupo da SDR humana: o Oráculo não toca (só socorre se ninguém responder em SORTEIO_RESGATE_H h)
+    if (grp === 'humano' && estado.grupos[lead.id] && !estado.grupos[lead.id].resgate && !teste) { estado.grupos[lead.id].resgate = new Date().toISOString(); salvar(); log({ ev: 'resgate_grupo_humano', lead: lead.id }); }
+    if (idadeMin < (grp === 'oraculo' ? 0.5 : CFG.bvAtrasoMin)) continue; // grupo Oráculo: boas-vindas na hora; sem sorteio: dá uns minutos pro SDR humano chegar primeiro
     if (!teste && !podeEnviarAgora()) break; // espera a vez
     let telLead = null; // para a falha saber de que telefone se trata
     try {
@@ -2084,7 +2240,7 @@ async function boasVindas() {
       const [ct] = lead.contact_id ? await GET(`contacts?select=id,name,phone&id=eq.${lead.contact_id}`) : [];
       const tel = (ct?.phone || '').replace(/\D/g, '');
       if (!tel || tel.length < 10) { estado.boasvindas[lead.id] = { t: new Date().toISOString(), pulado: 'sem telefone' }; salvar(); continue; }
-      const telFull = tel.startsWith('55') ? tel : '55' + tel; telLead = telFull;
+      const telFull = tel.startsWith('55') ? tel : '55' + tel; telLead = telFull; if (estado.grupos[lead.id] && !estado.grupos[lead.id].tel) { estado.grupos[lead.id].tel = telFull; salvar(); }
       if (optOutado(telFull)) { estado.boasvindas[lead.id] = { t: new Date().toISOString(), pulado: 'opt-out' }; salvar(); continue; } // pediu para parar
       if (Object.entries(estado.boasvindas).some(([id, v]) => id !== lead.id && v.tel === telFull && !v.pulado) || Object.entries(estado.bv_falhas || {}).some(([id, v]) => id !== lead.id && v.tel === telFull)) { estado.boasvindas[lead.id] = { t: new Date().toISOString(), pulado: 'cadastro repetido (mesmo telefone)', tel: telFull }; salvar(); continue; }
       const conv = await GET(`whatsapp_conversas?select=id,status,ultima_mensagem_em,nome_contato&telefone=in.(${variantesTel(telFull).join(',')})&order=ultima_mensagem_em.desc&limit=1`);
@@ -2407,6 +2563,7 @@ async function ensinoCadencia(previa = false) { // cadência de ensino: leva cad
     try {
       convAtual = conv.id; if ((estado.ensino_espera[conv.id] || 0) > Date.now()) { motivos.em_espera = (motivos.em_espera || 0) + 1; continue; }
       if (!conv.contact_id || vistosCt.has(conv.contact_id)) { mot('contato_repetido_ou_sem_contato'); continue; } vistosCt.add(conv.contact_id);
+      if (grupoDaConversa(conv)?.grupo === 'humano') { mot('grupo_sdr_humana'); continue; } // experimento: lead sorteado para a SDR humana não recebe micro-aula do Oráculo
       const st0 = estado.fw_trilha?.[conv.id], en = Object.values(estado.ensino).filter(x => x === estado.ensino[conv.id] || x.contato === conv.contact_id).sort((a, b) => b.t - a.t)[0], dn = negoc.get(conv.contact_id); if (en && Date.now() - en.t < (dn ? 3 * 864e5 : 20 * 3600_000)) { mot(dn ? 'negociacao_intervalo_3_dias' : 'ja_ensinou_hoje'); continue; } // em negociação: 1 micro-aula a cada 3 dias
       const nu = dn && estado.nutricao?.[dn.id]; if (nu && (nu.encerrado || nu.portaAberta || (nu.descanso_ate && Date.now() < nu.descanso_ate) || Date.now() - (nu.t || 0) < 2 * 864e5)) { mot('nutricao_recente_ou_em_descanso'); continue; }
       if (conv.status === 'encerrada' && !reunioes.has(conv.contact_id) && !dn) { mot('encerrada_sem_reuniao'); continue; }
@@ -2882,7 +3039,8 @@ async function aceiteDosClosers() {
     if (closerOcupadoEmPergunta(ac.closer)) continue;
     const tel = CFG.closerFones[normNome(ac.closer)]; if (!tel) { ac.status = 'sem_telefone'; continue; }
     const [ct] = a.contact_id ? await GET(`contacts?select=name,phone&id=eq.${a.contact_id}`) : [], rk = a.deal_id ? await rankDoDeal(a.deal_id) : 0;
-    const ok = await alertar(`🗓️ ${primeiroNomeDe(ac.closer)}, reunião pra você: *${ct?.name || (a.title || '').replace(/^Reunião Place2u & /, '')}* ${quandoTxt(a.date_time)}${rk ? ' · faturamento ' + FAIXAS_NOME[rk] : ''}.\nVocê consegue fazer? Responde *SIM* ou *NÃO*.`, [tel]);
+    const fr = await fraseDoVendedor(ac.closer);
+    const ok = await alertar(`🗓️ ${primeiroNomeDe(ac.closer)}, reunião pra você: *${ct?.name || (a.title || '').replace(/^Reunião Place2u & /, '')}* ${quandoTxt(a.date_time)}${rk ? ' · faturamento ' + FAIXAS_NOME[rk] : ''}.${fr ? '\n\n' + fr : ''}\n\nVocê consegue fazer? Responde *SIM* ou *NÃO*.`, [tel]);
     if (ok) { ac.status = 'pendente'; ac.pedida_em = Date.now(); log({ ev: 'closer_perguntado', atividade: aid, closer: ac.closer }); }
   }
   for (const [k, v] of Object.entries(estado.aceite)) if (Date.parse(v.quando) < agora - 864e5) delete estado.aceite[k];
@@ -3633,10 +3791,11 @@ async function rodada() {
   if (SO_UMA) convs = SIMULAR && MSG_FAKE ? await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem,ultima_mensagem_em,aguardando_resposta_desde&id=eq.${SO_UMA}`) : convs.filter(c => c.id === SO_UMA);
   try { await drenarConfirmacoes(); } catch (e) { log({ ev: 'erro_confirmacao', erro: String(e).slice(0, 150) }); } // antes das respostas: confirmação de reunião tem a vez
   try { await processarAprovacoes(); } catch (e) { log({ ev: 'erro_aprovacoes', erro: String(e).slice(0, 150) }); } // OK dos closers para reunião fora do expediente
-  for (const c of convs) { try { await tratar(c); } catch (e) { if (!e.ritmo) log({ ev: 'erro_conversa', conversa: c.id, erro: String(e) }); } await gravarNotas(); } // notas do CRM só depois dos envios da conversa
+  { const fila = [...convs]; await Promise.all(Array.from({ length: Math.min(CFG.concorrencia, fila.length) }, async () => { while (fila.length) { const c = fila.shift(); try { await tratar(c); } catch (e) { if (!e.ritmo) log({ ev: 'erro_conversa', conversa: c.id, erro: String(e) }); } } })); await gravarNotas(); } // várias conversas pensam ao mesmo tempo; o envio segue a fila única no ritmo; notas do CRM depois dos envios
   await drenarFilaMidia(); await drenarFilaMidia(); // até 2 mídias por rodada (imagem ou card primeiro; áudio em segundo plano)
   await boasVindas();
   await lembretes();
+  try { await resumosVendedores(); } catch (e) { log({ ev: 'erro_resumo_vendedor', erro: String(e).slice(0, 150) }); }
   if (fs.existsSync(PEDIDO_AUDIO_CONF) && !audioConfOcupado) { fs.unlinkSync(PEDIDO_AUDIO_CONF); audioConfirmarTodos(false, false, 'perguntar', { todos: true }).catch(e => log({ ev: 'erro_audio_conf_todos', erro: String(e).slice(0, 200) })); } // pedido do David (todos com reunião hoje): roda em segundo plano, dentro do serviço (um só processo envia)
   if (!globalThis.__emailRodando) { globalThis.__emailRodando = true; emailMarketing().catch(e => log({ ev: 'erro_email_ac', erro: String(e).replace(AC_KEY, '***').slice(0, 150) })).finally(() => { globalThis.__emailRodando = false; }); }
   try { } catch (e) { log({ ev: 'erro_email_ac', erro: String(e).replace(AC_KEY, '***').slice(0, 150) }); }
@@ -3676,6 +3835,7 @@ async function rodada() {
   if (flag('--autoteste-funil')) { autotesteFunil(); return; }
   if (AUTOTESTE) { await autotesteAgenda(); return; } // antes de qualquer login ou leitura do CRM
   if (TESTE) { // offline, a partir do export do inbox
+    await prepararSemantica().catch(() => {}); // a bateria testa com a busca por significado, como em produção
     const dados = JSON.parse(fs.readFileSync(TESTE, 'utf8'));
     const tr = fs.existsSync(path.join(HERE, '..', 'inbox', 'transcricoes.json')) ? JSON.parse(fs.readFileSync(path.join(HERE, '..', 'inbox', 'transcricoes.json'), 'utf8')) : {};
     Object.assign(estado.transcricoes, tr);
@@ -3686,6 +3846,7 @@ async function rodada() {
     return;
   }
   await token();
+  if (flag('--resumo-vendedor')) { await resumosVendedores(arg('--resumo-vendedor', 'Ricardo Gomes')); return; } // teste: monta (e envia, sem --so-mostrar) o resumo de um vendedor agora
   if (flag('--audio-teste')) { // node oraculo.mjs --audio-teste "texto"  → gera na sua voz e manda pro ALERTA_TELEFONE
     const texto = arg('--audio-teste', 'Oi, aqui é o David. Esse é um teste da minha voz gerada pelo Oráculo, pra você ver se ficou natural.');
     const [c] = await GET(`whatsapp_conversas?select=id,telefone&telefone=eq.${CFG.alerta}&order=ultima_mensagem_em.desc&limit=1`);
@@ -3890,6 +4051,7 @@ async function rodada() {
     console.log(`✓ pedido gravado para ${conv.nome_contato || conv.telefone}: ${arq}\nO serviço do Oráculo marca na próxima rodada e deixa o resultado em agendar-${id}.feito.json (se não houver vendedor livre, nada é marcado e o David é avisado).`); return;
   }
   log({ ev: 'oraculo_iniciado', remetente: CFG.remetente, simular: SIMULAR, user: sessao?.user_id });
-  if (SIMULAR || SO_UMA) { await rodada(); return; }
+  if (SIMULAR || SO_UMA) { await prepararSemantica().catch(() => {}); await rodada(); return; }
+  prepararSemantica().catch(e => log({ ev: 'erro_semantica', erro: String(e).slice(0, 150) })); // em segundo plano: até ficar pronta, vale a regra por palavra
   for (;;) { try { await rodada(); } catch (e) { log({ ev: 'erro_rodada', erro: String(e) }); } await new Promise(r => setTimeout(r, CFG.intervaloS * 1000)); }
 })().catch(e => { console.error(e); process.exit(1); });

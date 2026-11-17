@@ -65,3 +65,6 @@ __pycache__/
 oraculo/claude.env
 oraculo/agenda-google.json
 oraculo/merovingio.json
+oraculo/embeddings.json
+oraculo/bateria-resultado.json
+oraculo/conhecimento-pendente.jsonl

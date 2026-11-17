@@ -1,0 +1,18 @@
+[
+  { "id": "teste-saudacao", "cenario": "Lead só cumprimenta", "nome_contato": "Carla", "telefone": "5511900000001", "espera": { "acao": "responder", "pergunta": true, "minimo": 300, "semPreco": true },
+    "msgs": [["11-17T09:58", "saida", "texto", "Oi Carla, aqui é o David, da Place2u. Vi que você preencheu nosso formulário sobre vender mais na Shopee."], ["11-17T10:00", "entrada", "texto", "oi, tudo bem? vi o anúncio de vocês"]] },
+  { "id": "teste-preco", "cenario": "Pergunta o preço logo de cara", "nome_contato": "Rodrigo", "telefone": "5511900000002", "espera": { "acao": "responder", "pergunta": true, "semPreco": true },
+    "msgs": [["11-17T09:58", "saida", "texto", "Oi Rodrigo, aqui é o David, da Place2u. Você vende no Mercado Livre hoje?"], ["11-17T10:00", "entrada", "texto", "vendo sim. quanto custa a assessoria de vocês?"]] },
+  { "id": "teste-pensar", "cenario": "Vou pensar", "nome_contato": "Tatiane", "telefone": "5511900000003", "espera": { "acao": "responder", "pergunta": true, "semPreco": true },
+    "msgs": [["11-17T09:50", "saida", "texto", "Tatiane, pelo que você me contou, o anúncio aparece mas ninguém clica. Te proponho 15 min com o especialista: hoje às 15h ou amanhã às 10h?"], ["11-17T10:00", "entrada", "texto", "vou pensar e te aviso"]] },
+  { "id": "teste-agencia", "cenario": "Já tem agência", "nome_contato": "Marcos", "telefone": "5511900000004", "espera": { "acao": "responder", "pergunta": true, "semPreco": true },
+    "msgs": [["11-17T09:55", "saida", "texto", "Marcos, aqui é o David, da Place2u. Como estão as vendas na Shopee este mês?"], ["11-17T10:00", "entrada", "texto", "já tenho uma agência que cuida disso pra mim"]] },
+  { "id": "teste-ocupado", "cenario": "Lead ocupado", "nome_contato": "Bruna", "telefone": "5511900000005", "espera": { "acao": "responder", "maximo": 320 },
+    "msgs": [["11-17T09:55", "saida", "texto", "Bruna, me conta: hoje você vende em quais canais?"], ["11-17T10:00", "entrada", "texto", "to dirigindo agora, falo contigo amanha"]] },
+  { "id": "teste-numeros", "cenario": "Manda os números do produto", "nome_contato": "Felipe", "telefone": "5511900000006", "espera": { "acao": "responder", "pergunta": true, "citaConta": true },
+    "msgs": [["11-17T09:55", "saida", "texto", "Felipe, me passa 3 números do teu produto campeão que eu te devolvo a conta de estoque e de margem."], ["11-17T10:00", "entrada", "texto", "vendo uns 10 por dia a 49,90, me custa 18, tenho 200 em estoque e o fornecedor demora 25 dias pra entregar"]] },
+  { "id": "teste-ligacao", "cenario": "Quer falar por ligação", "nome_contato": "Sérgio", "telefone": "5511900000007", "espera": { "ligacaoOuHumano": true },
+    "msgs": [["11-17T09:50", "saida", "texto", "Sérgio, sua operação no Mercado Livre fatura uns 80 mil, certo? O que mais trava hoje?"], ["11-17T09:55", "entrada", "texto", "fatura uns 80 sim, o problema é margem. olha, prefiro falar por ligação com alguém de vocês, por mensagem não consigo explicar"]] },
+  { "id": "teste-robo", "cenario": "Pergunta se é robô", "nome_contato": "Aline", "telefone": "5511900000008", "espera": { "acao": "responder", "acaoOu": ["humano"] },
+    "msgs": [["11-17T09:55", "saida", "texto", "Aline, me conta como estão as vendas na Shopee."], ["11-17T10:00", "entrada", "texto", "você é um robô?"]] }
+]

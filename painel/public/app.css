@@ -386,3 +386,5 @@ table.agenda-central { table-layout: fixed; min-width: 900px; }
 table.agenda-central thead th:first-child, table.agenda-central tbody th { width: 58px; }
 .fonte-central, .conteudo > p.mudo.pequeno { font-size: 12px; opacity: .85; }
 .alertas-central li { line-height: 1.55; }
+.balao-auditoria { white-space: pre-wrap; background: hsl(var(--muted)); border-radius: 14px; padding: 14px 16px; font-size: 14px; line-height: 1.55; margin-top: 8px; }
+.auditoria-form { margin-top: 12px; display: grid; gap: 10px; } .auditoria-form .linha { gap: 8px; }

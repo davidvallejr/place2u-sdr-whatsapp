@@ -36,6 +36,7 @@ export async function tela(ctx) {
   diag.sort((a, b) => (b.urg?.risco || 0) - (a.urg?.risco || 0));
   const comConta = oraculo.log(30, { ev: 'ciclos_resposta_com_conta' }).length;
 
+  let bateria = null; try { bateria = JSON.parse(fs.readFileSync(path.join(oraculo.ORACULO_DIR, 'bateria-resultado.json'), 'utf8')); } catch { }
   let vigia = null; try { vigia = JSON.parse(fs.readFileSync('/var/lib/place2u-vigia.json', 'utf8')); } catch { }
   return {
     titulo: 'Inteligência do SDR IA',
@@ -55,6 +56,7 @@ export async function tela(ctx) {
       { rotulo: 'Falta perguntar', valor: x => ui.h`<small>${x.c.faltam.slice(0, 2).join('; ') || '—'}</small>` },
     ], diag.slice(0, 30), { vazio: 'Nenhum lead mandou números ainda. O David oferece a conta grátis do produto campeão quando a conversa permite.' })}
     ${ui.comoContamos('números que o próprio lead disse na conversa; as contas são feitas pelo código (oraculo/ciclos.mjs), nunca pela IA. Prazo do fornecedor ausente usa a premissa de 21 dias, sempre avisada ao lead.')}`)}
+    ${ui.cartao('Bateria de testes (toda madrugada)', bateria ? ui.h`${ui.aviso(`${bateria.ok} de ${bateria.total} conversas passaram nas regras da casa · rodou ${ui.haQuanto(bateria.t)}`, bateria.falhas ? 'alerta' : 'ok')}${ui.tabela([{ rotulo: 'Conversa', valor: x => ui.h`<b>${x.cenario}</b>` }, { rotulo: 'Resultado', valor: x => ui.selo(x.ok ? 'passou' : 'falhou', x.ok ? 'ok' : 'erro') }, { rotulo: 'Framework', valor: x => (x.framework || '—').replace(/\.md$/, '') }, { rotulo: 'O que falhou', valor: x => x.falhas.join('; ') || '—' }], bateria.resultado)}` : ui.vazio('A bateria ainda não rodou.'), { sub: 'conversas típicas em simulação: preço, "vou pensar", agência, ocupado, números, ligação, robô' })}
     ${ui.cartao('Merovíngio: o que faz o Oráculo evoluir', ui.h`${ui.tabela([
       { rotulo: 'Escolha do Oráculo', valor: i => ui.h`<b>${i.nome}</b><br><small class="mudo">${i.dim}</small>` },
       { rotulo: 'Casos', valor: i => ui.num(i.n), classe: 'direita' },
