@@ -72,7 +72,7 @@ const CFG = {
   // agenda: ordem de prioridade ("+" = mesmo nível, ">" = próximo nível), quem atende fora do horário comercial, bloqueio em volta de cada reunião e WhatsApp de cada vendedor
   ordem: lerOrdem(env.CLOSERS_ORDEM || 'Luis Fernando+Amanda Augusto > Ricardo Gomes > Gabriela Rezende'),
   closersFora: (env.CLOSERS_FORA || 'Amanda Augusto, Luis Fernando').split(',').map(normNome).filter(Boolean),
-  bloqueioMin: +env.REUNIAO_BLOQUEIO_MIN || 1,
+  bloqueioMin: +env.REUNIAO_BLOQUEIO_MIN || 1, agendaGoogle: env.AGENDA_GOOGLE !== 'nao', agendaGoogleExtra: (env.AGENDA_GOOGLE_EXTRA || '').split(',').map(x => x.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')).filter(Boolean), // Google Agenda dos closers bloqueia horário (AGENDA_GOOGLE=nao desliga)
   closerFonesAlt: lerFones(env.CLOSERS_TELEFONES_ALT || (AUTOTESTE ? 'Amanda Augusto:5511999990009' : '')), // segundo número do closer (usado quando ele não responde no principal)
   closerFones: lerFones(env.CLOSERS_TELEFONES || (AUTOTESTE ? 'Amanda Augusto:5511999990001, Luis Fernando:5511999990002, Ricardo Gomes:5511999990003, Gabriela Rezende:5511999990004' : '')) /* telefones reais só no .env */,
 };
@@ -244,6 +244,8 @@ function lerIndisponiveis(txt) { // "Nome:AAAA-MM-DD, Nome:AAAA-MM-DD..AAAA-MM-D
 function foraNoDia(nome, quando, indisp) { const d = diaSP(quando), n = normNome(nome); return indisp.some(x => x.nome === n && d >= x.de && d <= x.ate); }
 // ocupado: tem reunião a menos de bloqueioMin do horário (com 20, a das 10h00 bloqueia 9h41 a 10h19 e libera 9h40 e 10h20) ou está indisponível no dia
 function ocupado(nome, quando, oc, { bloqueioMin, indisp = [] }) { const t = +new Date(quando); return (oc[nome] || []).some(x => Math.abs(x - t) < bloqueioMin * 60_000) || foraNoDia(nome, t, indisp); }
+// compromisso do Google Agenda [ini, fim) → pontos na agenda: com a regra do ocupado(), bloqueiam exatamente os inícios em (ini − bloqueio, fim)
+function pontosDeBloqueio(ini, fim, bloqueioMin) { const B = Math.max(1, bloqueioMin) * 60_000; if (!(fim > ini)) return [ini]; const pts = []; for (let p = ini; p < fim - B; p += B) pts.push(p); pts.push(Math.max(ini, fim - B)); return pts; }
 function semReuniao(oc, nome, quando) { // cópia da agenda sem UMA reunião (a que está sendo remarcada)
   const t = +new Date(quando), l = [...(oc[nome] || [])], i = l.indexOf(t); if (i > -1) l.splice(i, 1); return { ...oc, [nome]: l };
 }
@@ -278,7 +280,28 @@ async function agendaOcupada(force) {
   const oc = {}, ultima = {}; const cl = await carregarClosers().catch(() => null);
   const canon = n => cl?.todos?.find(x => normNome(x.name) === normNome(n))?.name || n;
   for (const a of acts) { if (!a.responsible) continue; const n = canon(a.responsible); (oc[n] ||= []).push(Date.parse(a.date_time)); ultima[n] = Math.max(ultima[n] || 0, Date.parse(a.created_at) || 0); }
+  if (CFG.agendaGoogle && !AUTOTESTE && cl?.todos) { const g = await agendaGoogle(cl); for (const [n, evs] of Object.entries(g)) { const doCrm = [...(oc[n] || [])]; for (const e of evs) { if (doCrm.some(x => Math.abs(x - e.ini) <= 5 * 60_000)) continue; (oc[n] ||= []).push(...pontosDeBloqueio(e.ini, e.fim, CFG.bloqueioMin)); } } } // o evento que o próprio CRM criou para a reunião não conta duas vezes
   agendaCache = { t: Date.now(), ocupados: oc, ultima }; return oc;
+}
+// Google Agenda de cada closer (função google-calendar-events do CRM, só leitura): compromissos pessoais também ocupam o horário.
+// Cache de 5 min; falha de um closer não derruba nada (fica só com as reuniões do CRM). Dia inteiro não bloqueia (folga é CLOSERS_INDISPONIVEIS).
+// Grava agenda-google.json só com início/fim (sem título) para o painel desenhar os bloqueios.
+let googleCache = { t: 0, porCloser: {}, status: {} };
+async function agendaGoogle(cl) {
+  if (Date.now() - googleCache.t < 300_000) return googleCache.porCloser;
+  const alvo = cl.todos.filter(x => x.active && x.email && (CFG.ordem.flat().includes(normNome(x.name)) || CFG.closersFora.includes(normNome(x.name)) || CFG.agendaGoogleExtra.includes(normNome(x.name))));
+  const porCloser = {}, status = {}, tMin = new Date(Date.now() - 3600_000).toISOString(), tMax = new Date(Date.now() + 21 * 864e5).toISOString();
+  for (const u of alvo) {
+    try { const r = await FN('google-calendar-events', { responsibleEmail: u.email, timeMin: tMin, timeMax: tMax });
+      if (r?.notConnected) { status[u.name] = 'nao_conectado'; continue; }
+      porCloser[u.name] = (r?.events || []).filter(e => !e.allDay && e.start && e.end).map(e => ({ ini: Date.parse(e.start.dateTime || e.start), fim: Date.parse(e.end.dateTime || e.end) })).filter(e => e.fim > e.ini);
+      status[u.name] = 'ok';
+    } catch (e) { status[u.name] = 'erro: ' + String(e).slice(0, 80); if (googleCache.porCloser[u.name]) porCloser[u.name] = googleCache.porCloser[u.name]; }
+  }
+  googleCache = { t: Date.now(), porCloser, status };
+  if (!MODO_MANUAL) try { fs.writeFileSync(path.join(HERE, 'agenda-google.json'), JSON.stringify({ t: new Date().toISOString(), status, ocupado: Object.fromEntries(Object.entries(porCloser).map(([n, l]) => [n, l.map(e => [new Date(e.ini).toISOString(), new Date(e.fim).toISOString()])])) })); } catch {}
+  if (Object.values(status).some(s => s !== 'ok')) log({ ev: 'agenda_google', status });
+  return porCloser;
 }
 let indispCache = { t: 0, lista: [] };
 function indisponiveis() { // CLOSERS_INDISPONIVEIS é relida do .env no máximo a cada 30 s: marcar folga não exige reiniciar o serviço
@@ -3409,6 +3432,11 @@ async function autotesteAgenda() {
     ok(movimentosNaGrade(mc, [[''], [''], [''], ['10:00', '', cel], ['11:00', '', '']]).length === 1, 'P3. célula recortada e colada no Ricardo: troca de closer');
     ok(movimentosNaGrade(mc, [[''], [''], [''], ['10:00', '', ''], ['11:00', '', '']]).length === 0, 'P4. célula apagada: não mexe em nada');
     ok(movimentosNaGrade(mc, [[''], [''], ['10:00', cel, '']]) === null, 'P5. linhas fora do lugar: não mexe em nada'); }
+  { const B = 60, h = x => T(x), oc2 = { [Lu]: pontosDeBloqueio(h('14:00'), h('17:00'), B) }, R60 = { bloqueioMin: B, indisp: [] };
+    ok(['14:00', '15:00', '16:00'].every(x => ocupado(Lu, h(x), oc2, R60)) && !ocupado(Lu, h('13:00'), oc2, R60) && !ocupado(Lu, h('17:00'), oc2, R60), 'G1. compromisso do Google 14h–17h bloqueia 14h, 15h e 16h; 13h e 17h ficam livres');
+    const oc3 = { [Am]: pontosDeBloqueio(h('09:45'), h('10:15'), B) };
+    ok(ocupado(Am, h('09:00'), oc3, R60) && ocupado(Am, h('10:00'), oc3, R60) && !ocupado(Am, h('11:00'), oc3, R60), 'G2. compromisso de 30 min às 9h45 bloqueia 9h e 10h (reunião de 1 h encostaria nele); 11h livre');
+    ok(escolherVendedores(h('15:00'), oc2, niveis, R60)[0] === Am, 'G3. Luis com compromisso pessoal às 15h: a reunião vai para a Amanda'); }
   console.log(`\nAUTOTESTE DA AGENDA: ${n} verificações passaram, nenhuma falhou.`);
 }
 
