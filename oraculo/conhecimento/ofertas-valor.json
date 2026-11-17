@@ -1,0 +1,83 @@
+[
+ {
+  "id": "especialista",
+  "tipo": "especialista",
+  "nome": "Reunião de 20 min com um especialista",
+  "entrega": "o especialista do canal (Shopee, Mercado Livre, Amazon ou Ads) olha o caso dele e responde a dúvida técnica que trava a decisão",
+  "quando": "dúvida técnica, medo de não dar certo, \"preciso entender melhor\", sócio cético",
+  "aprovacao": false,
+  "ativo": true
+ },
+ {
+  "id": "diagnostico",
+  "tipo": "ajuda",
+  "nome": "Diagnóstico da conta ao vivo (15 min)",
+  "entrega": "abrimos a conta ou a loja dele na tela e mostramos 3 pontos que estão custando venda hoje",
+  "quando": "já vende e acha que \"está bom assim\", ou não acredita que dá pra melhorar",
+  "aprovacao": false,
+  "ativo": true
+ },
+ {
+  "id": "cadastro",
+  "tipo": "ajuda",
+  "nome": "Cadastrar junto os 3 primeiros produtos",
+  "entrega": "uma sessão em que fazemos com ele o cadastro (título, fotos, ficha técnica, preço) dos 3 produtos principais",
+  "quando": "nunca vendeu em marketplace, acha difícil ou trabalhoso começar",
+  "aprovacao": false,
+  "ativo": true
+ },
+ {
+  "id": "anuncios",
+  "tipo": "ajuda",
+  "nome": "Revisão de 3 anúncios com antes e depois",
+  "entrega": "reescrevemos título e primeira foto de 3 anúncios dele e mandamos o antes e depois",
+  "quando": "já vende, anúncio fraco, dúvida se o método funciona pra ele",
+  "aprovacao": false,
+  "ativo": true
+ },
+ {
+  "id": "margem",
+  "tipo": "ajuda",
+  "nome": "Planilha de margem preenchida com os números dele",
+  "entrega": "preço, custo, comissão, frete e Ads de 1 a 3 produtos: quanto sobra por venda e o ROAS de equilíbrio",
+  "quando": "objeção de preço ou de caixa, não sabe se o canal dá lucro",
+  "aprovacao": false,
+  "ativo": true
+ },
+ {
+  "id": "plano30",
+  "tipo": "ajuda",
+  "nome": "Plano dos primeiros 30 dias",
+  "entrega": "um plano curto e personalizado do que acontece em cada semana depois de fechar",
+  "quando": "\"vou pensar\", insegurança sobre o que vem depois, decisor que quer ver o caminho",
+  "aprovacao": false,
+  "ativo": true
+ },
+ {
+  "id": "decisor",
+  "tipo": "especialista",
+  "nome": "Conversa de 15 min com o sócio ou decisor",
+  "entrega": "o closer e o especialista explicam direto pra quem decide, com a conta do custo de não agir",
+  "quando": "\"preciso falar com meu sócio/esposa\", decisão travada em outra pessoa",
+  "aprovacao": false,
+  "ativo": true
+ },
+ {
+  "id": "um_canal",
+  "tipo": "concessao",
+  "nome": "Começar por um canal só",
+  "entrega": "escopo menor no início (um marketplace) e expansão depois de provar resultado",
+  "quando": "caixa apertado, medo de investir em tudo de uma vez",
+  "aprovacao": true,
+  "ativo": true
+ },
+ {
+  "id": "cadastro_bonus",
+  "tipo": "concessao",
+  "nome": "Primeira leva de cadastros feita pela equipe",
+  "entrega": "a equipe cadastra os primeiros produtos para ele começar a vender mais rápido",
+  "quando": "cliente quente travado no trabalho operacional de começar",
+  "aprovacao": true,
+  "ativo": true
+ }
+]

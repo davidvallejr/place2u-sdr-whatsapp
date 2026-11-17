@@ -16,6 +16,7 @@ import * as CICLOS from './ciclos.mjs';
 import * as MEROV from './merovingio.mjs';
 import * as SEM from './semantica.mjs';
 import * as VEND from './vendedor.mjs';
+import * as OFV from './ofertas.mjs'; // ofertas de valor (especialista, ajuda prática, concessão) e buracos da agenda do closer
 import * as MENTOR from './mentor.mjs'; // mentor de negociação: plano de fechamento para o vendedor (mensagem, áudio, vídeo bolinha, gatilhos) // ritmo do vendedor (ciclo, reuniões por venda, projeção) e resumo do dia no WhatsApp dele // busca por significado (embeddings): framework e case pelo sentido da conversa // Merovíngio: mede o que funciona (escada de evidência) e devolve o fator que faz o Oráculo evoluir // contas do Place Sprints (estoque, margem, ROAS, caixa) com os números que o lead disse
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -1711,32 +1712,87 @@ async function dadosDoVendedor(nome) {
     feitoHoje: feitas, ganhosHoje: ganhosHoje.map(g => ({ titulo: String(g.title || '').split('|')[0].trim(), valor: Number(g.value || 0) })) };
 }
 estado.resumos_vendedor ||= {};
-const SCHEMA_JOGADAS = JSON.stringify({ type: 'object', additionalProperties: false, properties: {
+const OFERTAS_ARQ = path.join(HERE, 'conhecimento', 'ofertas-valor.json');
+const catalogoOfertas = () => { try { return OFV.catalogo(JSON.parse(fs.readFileSync(OFERTAS_ARQ, 'utf8'))); } catch { return OFV.catalogo(null); } };
+function ocupadosDoCloser(dv) { // reuniões do CRM (1 h) + compromissos da Google Agenda dele (agenda-google.json, gravado pelo serviço)
+  const l = (dv.reunioesHoje || []).filter(r => r.status === 'pending').map(r => [Date.parse(r.date_time), null]);
+  try { const g = JSON.parse(fs.readFileSync(path.join(HERE, 'agenda-google.json'), 'utf8')); const k = Object.keys(g.ocupado || {}).find(n => normNome(n) === normNome(dv.nome)); for (const [a, b] of (g.ocupado?.[k] || [])) l.push([Date.parse(a), Date.parse(b)]); } catch { }
+  return l;
+}
+const buracosDoCloser = (dv, agora = Date.now()) => OFV.buracos(ocupadosDoCloser(dv), agora);
+function aprendizadoOfertas() { const av = OFV.avaliarOfertas(estado.ofertas_sugeridas || []); return av; }
+const SCHEMA_JOGADAS = () => JSON.stringify({ type: 'object', additionalProperties: false, properties: {
   jogadas: { type: 'array', maxItems: 3, items: { type: 'object', additionalProperties: false, properties: {
     negocio: { type: 'string', description: 'nome do negócio como está no dossiê' },
     objecao: { type: 'string', description: 'a objeção real provável e a evidência do CRM em 1 frase curta (até 170 caracteres); sem evidência, a pergunta que descobre' },
-    jogada: { type: 'string', description: 'a ideia em tom de parceiro ("tenta…", "já pensou em…?", "e se tu…?"), concreta e com o porquê, até 260 caracteres. Táticas diferentes em cada negócio' },
-    frase: { type: 'string', description: 'a frase curta pronta para o vendedor mandar ao cliente (até 220 caracteres)' } }, required: ['negocio', 'objecao', 'jogada', 'frase'] } },
+    oferta: { type: 'string', enum: [...catalogoOfertas().map(o => o.id), 'nenhuma'], description: 'a oferta de valor do catálogo que mais faz ESTE cliente avançar (reciprocidade: entregar valor antes de pedir a decisão)' },
+    jogada: { type: 'string', description: 'a ideia em tom de parceiro ("e se a gente oferecer…?", "já pensou em…?", "tenta…"), dizendo por que essa oferta destrava ESTE cliente e como ela leva à decisão, até 280 caracteres. Táticas diferentes em cada negócio' },
+    quando: { type: 'string', description: 'em qual buraco da agenda do closer fazer (ex.: "no teu livre das 11h às 14h"); vazio se não houver buraco hoje' },
+    frase: { type: 'string', description: 'a frase curta pronta para o vendedor mandar ao cliente oferecendo isso (até 240 caracteres), terminando em escolha entre dois horários ou duas opções' } }, required: ['negocio', 'objecao', 'oferta', 'jogada', 'quando', 'frase'] } },
   ideia: { type: ['string', 'null'], description: 'uma ideia extra que ninguém está olhando para gerar reunião ou acelerar o mês (indicação, reativação, no-show, upsell), em tom de sugestão, até 280 caracteres; null se não houver' },
 }, required: ['jogadas', 'ideia'] });
-async function jogadasDoDia(dv) { // pipeline review: 2 a 3 jogadas estratégicas (objeção real → jogada → frase) nos negócios mais perto do fechamento; cache de 3 h
+async function jogadasDoDia(dv, { registrar = false } = {}) { // pipeline review: 2 a 3 jogadas (objeção real → oferta de valor → frase) encaixadas nos buracos da agenda; cache de 3 h
   if (!dv?.abertos?.length) return '';
   const dossie = await dossieDoTime(dv, ''); if (!dossie) return '';
-  const chave = normNome(dv.nome), ass = 'v2|' + dossie.length + '|' + dossie.slice(0, 200), c = (estado.jogadas ||= {})[chave];
-  if (c && c.ass === ass && Date.now() - c.t < 3 * 3600_000) return c.txt;
-  const prompt = `## MODO MENTOR COMERCIAL (você NÃO fala com cliente; escreve para o vendedor ${dv.nome} da Place2u)
-Você é o mentor que os vendedores AMAM: estrategista sênior, parceiro, com ideias. Escolha os 2 ou 3 negócios do dossiê com mais chance de fechar ou destravar agora e, para cada um, traga a objeção real (com a evidência do CRM), a jogada para quebrar e acelerar (movimento concreto e criativo, com o porquê: decisor junto, diagnóstico da conta ao vivo, custo de não agir com os números dele, case do mesmo nicho, entrada menor se o problema é caixa, começar por um canal, prazo REAL da Black Friday até 27/11, escolha entre duas opções) e a frase pronta. Tom de sugestão ("tenta…", "já pensou em…?", "e se tu…?"), nunca ordem seca nem mensagem de rompimento. Táticas diferentes em cada negócio. Proibido inventar fato, case, número ou escassez. Português simples, "tu".
+  const livres = buracosDoCloser(dv), cat = catalogoOfertas(), apr = aprendizadoOfertas();
+  const chave = normNome(dv.nome), ass = 'v3|' + OFV.textoBuracos(livres) + '|' + dossie.length + '|' + dossie.slice(0, 200), c = (estado.jogadas ||= {})[chave];
+  let r = c && c.ass === ass && Date.now() - c.t < 3 * 3600_000 ? c.r : null;
+  if (!r) {
+    const prompt = `## MODO MENTOR COMERCIAL (você NÃO fala com cliente; escreve para o vendedor ${dv.nome} da Place2u)
+Você é o mentor que os vendedores AMAM: estrategista sênior, parceiro, com ideias. Escolha os 2 ou 3 negócios do dossiê com mais chance de avançar agora. Para cada um: a objeção real (com a evidência do CRM) e UMA oferta de valor do catálogo que faça o cliente AVANÇAR e querer muito fechar. A lógica é reciprocidade e prova: a gente entrega uma amostra real do trabalho (especialista, diagnóstico, cadastro junto, planilha com os números dele, plano de 30 dias) e, no fim dessa entrega, o próximo passo natural é a decisão. Diga como a oferta termina na decisão (ex.: "no fim do cadastro, já combina a data de início").
+Encaixe as jogadas nos BURACOS da agenda do closer hoje: ${livres.length ? OFV.textoBuracos(livres) : 'nenhum buraco hoje (sugira para amanhã)'}.
+Concessão (marcada no catálogo) só como "se o David aprovar". Nunca prometa o que não está no catálogo, nunca invente desconto, case, número ou escassez. Prazo real: condição de Black Friday até 27/11. Tom de sugestão, nunca ordem seca nem mensagem de rompimento. Ofertas diferentes em cada negócio. Português simples, "tu".
 Ritmo: ${VEND.fraseRitmo(dv.ritmo, dv.nome) || 'sem histórico'} · Meta: ${dv.meta?.vendas ? `${dv.meta.feito ?? dv.ritmo?.vendasMes ?? 0} de ${dv.meta.vendas}` : '—'} · No-shows 30 dias: ${dv.noShows30 || 0}
+
+## Catálogo de ofertas de valor (com o que o Merovíngio já mediu: avanço de etapa em 7 dias)
+${OFV.blocoCatalogo(cat, apr.porOferta)}
 
 ## Dossiê
 ${dossie}
 
 Agora: ${agoraSP().toLocaleString('pt-BR')}. Responda só o JSON.`;
-  let r; try { r = await gerarA(prompt, { schema: SCHEMA_JOGADAS }); } catch (e) { log({ ev: 'erro_jogadas', vendedor: dv.nome, erro: String(e).slice(0, 150) }); return ''; }
-  const L = (r.jogadas || []).map(j => `*${j.negocio}*\n🔎 ${semTravessao(j.objecao)}\n💡 ${semTravessao(j.jogada)}\n💬 _"${semTravessao(j.frase).replace(/^"|"$/g, '')}"_`);
+    try { r = await gerarA(prompt, { schema: SCHEMA_JOGADAS() }); } catch (e) { log({ ev: 'erro_jogadas', vendedor: dv.nome, erro: String(e).slice(0, 150) }); return ''; }
+    estado.jogadas[chave] = { t: Date.now(), ass, r }; salvar();
+  }
+  const nomeOf = id => cat.find(o => o.id === id);
+  const L = (r.jogadas || []).map(j => { const o = nomeOf(j.oferta); return `*${j.negocio}*\n🔎 ${semTravessao(j.objecao)}${o ? `\n🎁 *${o.nome}*${o.aprovacao ? ' _(se o David aprovar)_' : ''}${j.quando ? ` · ${semTravessao(j.quando)}` : ''}` : ''}\n💡 ${semTravessao(j.jogada)}\n💬 _"${semTravessao(j.frase).replace(/^"|"$/g, '')}"_`; });
   if (!L.length) return '';
-  const txt = `🎯 *Jogadas do dia*\n\n${L.join('\n\n')}${r.ideia ? `\n\n✨ *E se…* ${semTravessao(r.ideia)}` : ''}`;
-  estado.jogadas[chave] = { t: Date.now(), ass, txt }; salvar(); return txt;
+  if (registrar) { const hoje = diaSP(Date.now()); estado.ofertas_sugeridas ||= [];
+    for (const j of r.jogadas || []) { if (!j.oferta || j.oferta === 'nenhuma') continue; const d = dv.abertos.find(x => normNome(x.titulo) === normNome(j.negocio)) || dv.abertos.find(x => normNome(j.negocio).includes(normNome(x.titulo).split(' ')[0] || '#'));
+      if (d?.id && !estado.ofertas_sugeridas.some(s => s.deal === d.id && s.oferta === j.oferta && s.dia === hoje)) estado.ofertas_sugeridas.push({ deal: d.id, titulo: d.titulo, vendedor: dv.nome, oferta: j.oferta, etapa: d.etapa, t: Date.now(), dia: hoje, avancou: null }); }
+    salvar(); }
+  const cab = livres.length ? `🎯 *Jogadas do dia* · teus horários livres: ${OFV.textoBuracos(livres)}` : '🎯 *Jogadas do dia*';
+  return `${cab}\n\n${L.join('\n\n')}${r.ideia ? `\n\n✨ *E se…* ${semTravessao(r.ideia)}` : ''}`;
+}
+// Merovíngio das ofertas: 7 dias depois, o negócio avançou de etapa (ou foi ganho)?
+const ORDEM_ETAPA = e => /pagamento/i.test(e) ? 5 : /aceite/i.test(e) ? 4 : /negocia/i.test(e) ? 3 : /proposta/i.test(e) ? 2 : /apresenta/i.test(e) ? 1 : 0;
+async function medirOfertas() {
+  const pend = (estado.ofertas_sugeridas || []).filter(s => s.avancou === null && Date.now() - s.t > 7 * 864e5); if (!pend.length) return;
+  etapasNome ||= Object.fromEntries((await GET('funnel_stages?select=id,name')).map(x => [x.id, x.name]));
+  for (const s of pend.slice(0, 40)) { try { const [d] = await GET(`deals?select=status,stage_id&id=eq.${s.deal}`); if (!d) { s.avancou = false; continue; }
+    s.avancou = d.status === 'won' || ORDEM_ETAPA(String(etapasNome[d.stage_id] || '')) > ORDEM_ETAPA(s.etapa); s.etapa_depois = d.status === 'won' ? 'ganho' : String(etapasNome[d.stage_id] || ''); } catch { } }
+  estado.ofertas_sugeridas = estado.ofertas_sugeridas.filter(s => Date.now() - s.t < 180 * 864e5); salvar();
+  log({ ev: 'ofertas_medidas', medidas: pend.length, geral: aprendizadoOfertas().geral });
+}
+// Aviso no buraco: quando abre um horário livre de 1 h ou mais (seg–sex), o closer recebe as jogadas para usar AGORA. No máximo 2 por dia.
+async function buracosRodada() {
+  if (MODO_MANUAL || estado.risco?.nivel === 'total') return;
+  const sp = agoraSP(); if (sp.getDay() === 0 || sp.getDay() === 6 || sp.getHours() < 9 || sp.getHours() >= 18) return;
+  const hoje = diaSP(Date.now()); estado.buracos_avisados ||= {};
+  for (const [k, v] of Object.entries(estado.buracos_avisados)) if (!k.startsWith(hoje)) delete estado.buracos_avisados[k];
+  const cl = await carregarClosers();
+  for (const n of [...new Set([...CFG.ordem.flat(), ...CFG.closersFora])]) {
+    const u = cl.todos.find(x => normNome(x.name) === normNome(n)), tel = u?.active ? foneDoTime(u.name) : null; if (!tel) continue;
+    const doDia = Object.keys(estado.buracos_avisados).filter(k => k.startsWith(`${hoje}|${normNome(u.name)}|`)); if (doDia.length >= 2) continue;
+    if (Object.keys(estado.resumos_vendedor || {}).some(k => k.endsWith('|' + normNome(u.name)) && Date.now() - estado.resumos_vendedor[k] < 45 * 60_000)) continue; // acabou de receber o pipeline review
+    const dv = await dadosDoVendedor(u.name), b = buracosDoCloser(dv)[0];
+    if (!b || b.min < 60 || b.ini - Date.now() > 10 * 60_000) continue; // só quando o buraco começa agora (ou já começou)
+    const k = `${hoje}|${normNome(u.name)}|${OFV.hm(b.ini)}`; if (estado.buracos_avisados[k]) continue;
+    estado.buracos_avisados[k] = Date.now(); salvar();
+    const jog = await jogadasDoDia(dv, { registrar: true }); if (!jog) continue;
+    const txt = `🕳️ ${u.name.split(' ')[0]}, tu tem um tempo livre agora, das ${OFV.hm(b.ini)} às ${OFV.hm(b.fim)}. Que tal usar pra fazer um cliente avançar?\n\n${jog.replace(/^🎯 \*Jogadas do dia\*[^\n]*\n\n/, '')}\n\nQual tu topa puxar agora? Se quiser, eu monto contigo a mensagem ou o roteiro.\n\nAbrir no CRM: ${CFG.url}`;
+    const ok = await alertar(txt, [tel]); log({ ev: 'buraco_aviso', vendedor: u.name, buraco: `${OFV.hm(b.ini)}-${OFV.hm(b.fim)}`, enviado: !!ok });
+  }
 }
 async function resumosVendedores(forcar = null) { // 8h, 11h, 14h e 16h (RESUMO_HORAS), seg–sex (RESUMO_DIAS): um por vendedor por horário
   if (MODO_MANUAL && !forcar) return;
@@ -1749,7 +1805,7 @@ async function resumosVendedores(forcar = null) { // 8h, 11h, 14h e 16h (RESUMO_
     const nome = u?.name || n, tel = foneDoTime(nome), k = `${k0}|${normNome(nome)}`;
     if (!tel || variantesTel(tel).some(v => nossos.has(v)) || (!forcar && estado.resumos_vendedor[k])) continue; // sem telefone, ou o telefone é um número nosso (não manda para si mesmo)
     try {
-      const dv = await dadosDoVendedor(nome), jog = await jogadasDoDia(dv).catch(() => ''), txt = VEND.resumo(dv, { hora: `${h}h`, link: `Abrir no CRM: ${CFG.url}`, pergunta: CFG.mentorTime ? VEND.perguntaDoDia(nome, k0) : '', jogadas: jog });
+      const dv = await dadosDoVendedor(nome), jog = await jogadasDoDia(dv, { registrar: !process.argv.includes('--so-mostrar') }).catch(() => ''), txt = VEND.resumo(dv, { hora: `${h}h`, link: `Abrir no CRM: ${CFG.url}`, pergunta: CFG.mentorTime ? VEND.perguntaDoDia(nome, k0) : '', jogadas: jog });
       const txtMeta = (forcar || CFG.metaHoras.includes(h)) ? VEND.mensagemMeta(dv, dv.meta) : ''; // meta do mês + caminhos: mensagem separada, às 8h e 14h
       if (!forcar) { estado.resumos_vendedor[k] = Date.now(); salvar(); }
       if (process.argv.includes('--so-mostrar')) { console.log(`\n=== para ${nome} (${tel})\n${txt}${txtMeta ? '\n\n--- mensagem separada ---\n' + txtMeta : ''}`); continue; }
@@ -4105,6 +4161,8 @@ async function rodada() {
   await lembretes();
   try { await resumosVendedores(); } catch (e) { log({ ev: 'erro_resumo_vendedor', erro: String(e).slice(0, 150) }); }
   try { await mentorRodada(); } catch (e) { log({ ev: 'erro_mentor', erro: String(e).slice(0, 150) }); }
+  try { await buracosRodada(); } catch (e) { log({ ev: 'erro_buracos', erro: String(e).slice(0, 150) }); }
+  try { if (estado.ofertas_medidas_dia !== diaSP(Date.now())) { estado.ofertas_medidas_dia = diaSP(Date.now()); await medirOfertas(); } } catch (e) { log({ ev: 'erro_medir_ofertas', erro: String(e).slice(0, 150) }); }
   try { await discordConfirmacoes(); } catch (e) { log({ ev: 'erro_discord', erro: String(e).slice(0, 150) }); }
   if (fs.existsSync(PEDIDO_AUDIO_CONF) && !audioConfOcupado) { fs.unlinkSync(PEDIDO_AUDIO_CONF); audioConfirmarTodos(false, false, 'perguntar', { todos: true }).catch(e => log({ ev: 'erro_audio_conf_todos', erro: String(e).slice(0, 200) })); } // pedido do David (todos com reunião hoje): roda em segundo plano, dentro do serviço (um só processo envia)
   if (!globalThis.__emailRodando) { globalThis.__emailRodando = true; emailMarketing().catch(e => log({ ev: 'erro_email_ac', erro: String(e).replace(AC_KEY, '***').slice(0, 150) })).finally(() => { globalThis.__emailRodando = false; }); }
@@ -4156,8 +4214,8 @@ async function rodada() {
     return;
   }
   await token();
-  if (flag('--jogadas')) { const nome = process.argv[process.argv.indexOf('--jogadas') + 1], dv = await dadosDoVendedor(nome), jog = await jogadasDoDia(dv); // jogadas estratégicas sob demanda (--enviar manda ao vendedor)
-    const txt = `🧭 ${String(dv.nome).split(' ')[0]}, pensei melhor nos teus negócios e quero te dar ideias mais afiadas do que aquele "limpa o funil" de mais cedo:\n\n${jog}\n\nQual dessas tu topa testar hoje? Me conta aqui que a gente monta junto.\n\nAbrir no CRM: ${CFG.url}`;
+  if (flag('--jogadas')) { const nome = process.argv[process.argv.indexOf('--jogadas') + 1], dv = await dadosDoVendedor(nome), jog = await jogadasDoDia(dv, { registrar: flag('--enviar') }); // jogadas estratégicas sob demanda (--enviar manda ao vendedor)
+    const txt = `🧭 ${String(dv.nome).split(' ')[0]}, separei ideias pra fazer teus clientes avançarem:\n\n${jog}\n\nQual dessas tu topa testar hoje? Me conta aqui que a gente monta junto.\n\nAbrir no CRM: ${CFG.url}`;
     console.log(txt); if (flag('--enviar') && jog) { const tel = foneDoTime(dv.nome); const ok = tel ? await alertar(txt, [tel]) : null; log({ ev: 'jogadas_enviadas', vendedor: dv.nome, enviado: !!ok }); console.log('enviado:', !!ok); } return; }
   if (flag('--redesenhar-carrosseis')) { console.log('redesenhados:', await redesenharCarrosseis()); return; }
   if (flag('--carrosseis')) { const fws = fs.readdirSync(path.join(CONH, 'digest')).filter(f => /^fw.*\.md$/.test(f)); for (const fw of fws) { try { const l = await imagensCarrossel(fw, flag('--forcar')); console.log(fw, '→', l.length, 'imagens'); } catch (e) { console.log(fw, 'ERRO', String(e).slice(0, 120)); } } return; } // gera os carrosséis de todos os frameworks (pula os prontos; --forcar refaz)
