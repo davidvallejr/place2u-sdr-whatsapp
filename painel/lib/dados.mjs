@@ -1,11 +1,11 @@
-// Dados compartilhados entre telas. Cada função junta CRM (só leitura) e arquivos do radar, com cache.
+// Dados compartilhados entre telas. Cada função junta CRM (só leitura) e arquivos do Oráculo, com cache.
 // Regra: tela nova que precisa de um dado que outra tela também usa pede ao integrador para pôr aqui; não duplica consulta.
 import fs from 'node:fs';
 import path from 'node:path';
 import * as crm from './crm.mjs';
-import * as radar from './radar.mjs';
+import * as oraculo from './oraculo.mjs';
 
-// ---------- espelho dos ids fixos do radar (radar.mjs, bloco "CRM: ids fixos"). Se mudar lá, mudar aqui. ----------
+// ---------- espelho dos ids fixos do Oráculo (oraculo.mjs, bloco "CRM: ids fixos"). Se mudar lá, mudar aqui. ----------
 export const CRM_IDS = {
   funilSDR: '5c258837', // começo do id do funil SDR
   etapaContato: '693ae45f-c68b-4c2a-8049-80c6a634069c', etapaQualificacao: '23ca7679-c07a-4600-93a2-24560c5c6123', etapaReuniao: '100cc9b2-c7f5-420a-8a58-f84eff127da5',
@@ -37,11 +37,11 @@ export const limparCache = () => { guardado.clear(); crm.limparCache(); };
 const DIA = 864e5;
 /** Começo do dia em Brasília, N dias atrás, como ISO. Use em filtros de data do CRM: o valor é o mesmo o dia todo, então o cache funciona.
  *  (Filtro com new Date().toISOString() muda a cada milissegundo e nunca usa o cache.) */
-export const corte = (diasAtras = 0, agora = new Date()) => new Date(radar.diaSP(new Date(agora).getTime() - diasAtras * DIA) + 'T00:00:00-03:00').toISOString();
+export const corte = (diasAtras = 0, agora = new Date()) => new Date(oraculo.diaSP(new Date(agora).getTime() - diasAtras * DIA) + 'T00:00:00-03:00').toISOString();
 /** Períodos de contagem em Brasília: hoje, semana (segunda a domingo) e mês. Cada um { de, ate } em Date; `ate` é exclusivo. */
 export function periodos(agora = new Date()) {
-  const hoje = new Date(corte(0, agora)), [a, m] = radar.diaSP(agora).split('-').map(Number);
-  const dow = new Date(radar.diaSP(agora) + 'T12:00:00-03:00').getUTCDay(), seg = new Date(hoje.getTime() - ((dow + 6) % 7) * DIA);
+  const hoje = new Date(corte(0, agora)), [a, m] = oraculo.diaSP(agora).split('-').map(Number);
+  const dow = new Date(oraculo.diaSP(agora) + 'T12:00:00-03:00').getUTCDay(), seg = new Date(hoje.getTime() - ((dow + 6) % 7) * DIA);
   const mes = new Date(`${a}-${String(m).padStart(2, '0')}-01T00:00:00-03:00`), prox = new Date(`${m === 12 ? a + 1 : a}-${String(m === 12 ? 1 : m + 1).padStart(2, '0')}-01T00:00:00-03:00`);
   return { hoje: { de: hoje, ate: new Date(hoje.getTime() + DIA) }, semana: { de: seg, ate: new Date(seg.getTime() + 7 * DIA) }, mes: { de: mes, ate: prox } };
 }
@@ -49,7 +49,7 @@ export function periodos(agora = new Date()) {
 export const noPeriodo = (quando, p) => { const t = new Date(quando).getTime(); return t >= p.de.getTime() && t < p.ate.getTime(); };
 
 // ---------- metas e entradas do painel (única gravação: painel/dados/) ----------
-const METAS_ARQ = path.join(radar.DADOS_DIR, 'metas.json');
+const METAS_ARQ = path.join(oraculo.DADOS_DIR, 'metas.json');
 export const METAS_PADRAO = { dia: 5, semana: 25, mes: 100, leadsDia: 30 };
 /** Metas: { dia, semana, mes, leadsDia } (reuniões por dia, semana e mês; leads atendidos por dia). Sem arquivo vale o padrão 5, 25, 100, 30. */
 export function metas() {
@@ -59,49 +59,49 @@ export function metas() {
 export function salvarMetas(novas) {
   const m = {};
   for (const k of Object.keys(METAS_PADRAO)) { const n = Number(novas?.[k]); if (!Number.isInteger(n) || n < 1 || n > 100000) throw new Error(`Meta inválida em "${k}": use um número inteiro maior que zero.`); m[k] = n; }
-  fs.mkdirSync(radar.DADOS_DIR, { recursive: true });
+  fs.mkdirSync(oraculo.DADOS_DIR, { recursive: true });
   fs.writeFileSync(METAS_ARQ + '.tmp', JSON.stringify({ ...m, atualizado: new Date().toISOString() }, null, 1)); fs.renameSync(METAS_ARQ + '.tmp', METAS_ARQ);
   return m;
 }
 export const TIPOS_ENTRADA = ['lead', 'lista', 'case', 'conhecimento', 'objecao', 'resultado_reuniao'];
 /** Registra uma entrada da tela Alimentar em painel/dados/<tipo>.jsonl (mesmo arquivo que a tela grava). tipo ∈ TIPOS_ENTRADA; dados = objeto simples (até 100 KB). Devolve a entrada gravada { t, tipo, dados }.
- *  Fica só no painel: não entra na fila do radar nem no CRM. */
+ *  Fica só no painel: não entra na fila do Oráculo nem no CRM. */
 export function registrarEntrada(tipo, dados) {
   if (!TIPOS_ENTRADA.includes(tipo)) throw new Error('Tipo de entrada desconhecido: ' + tipo);
   const linha = JSON.stringify({ t: new Date().toISOString(), tipo, dados });
   if (linha.length > 100_000) throw new Error('Entrada grande demais (limite de 100 KB).');
-  fs.mkdirSync(radar.DADOS_DIR, { recursive: true }); fs.appendFileSync(path.join(radar.DADOS_DIR, tipo + '.jsonl'), linha + '\n');
+  fs.mkdirSync(oraculo.DADOS_DIR, { recursive: true }); fs.appendFileSync(path.join(oraculo.DADOS_DIR, tipo + '.jsonl'), linha + '\n');
   return JSON.parse(linha);
 }
 /** Entradas gravadas pela tela Alimentar (um arquivo por tipo em painel/dados), da mais nova para a mais antiga. Filtro opcional por tipo. */
 export function entradas(tipo = null) {
   const lista = [];
   for (const t of tipo ? [tipo] : TIPOS_ENTRADA) {
-    let txt = ''; try { txt = fs.readFileSync(path.join(radar.DADOS_DIR, t + '.jsonl'), 'utf8'); } catch { continue; }
+    let txt = ''; try { txt = fs.readFileSync(path.join(oraculo.DADOS_DIR, t + '.jsonl'), 'utf8'); } catch { continue; }
     for (const l of txt.split('\n')) { if (!l) continue; try { lista.push(JSON.parse(l)); } catch { } }
   }
   return lista.sort((a, b) => String(b.t).localeCompare(String(a.t)));
 }
 
-// ---------- estado do radar ----------
-const PARADO_MIN = 60; // ponytail: sinal de vida = data de modificação de estado.json e do log; de madrugada o radar passa 20 min sem gravar nada, por isso 60. Melhor seria o radar gravar um arquivo de batimento a cada rodada
-/** Estado do radar para o selo da barra lateral e a tela Saúde. Só lê arquivos (não chama o CRM).
+// ---------- estado do Oráculo ----------
+const PARADO_MIN = 60; // ponytail: sinal de vida = data de modificação de estado.json e do log; de madrugada o Oráculo passa 20 min sem gravar nada, por isso 60. Melhor seria o Oráculo gravar um arquivo de batimento a cada rodada
+/** Estado do Oráculo para o selo da barra lateral e a tela Saúde. Só lê arquivos (não chama o CRM).
  *  { rodando, pausado, risco: { nivel, motivo, desde }, abordagemPausada, foraDaJanela, ultimoSinal, rotulo, tom, desde, detalhe } */
-export function estadoRadar(agora = Date.now()) {
-  const p = radar.pausas(), e = radar.estado(), cfg = radar.config().valores;
+export function estadoOraculo(agora = Date.now()) {
+  const p = oraculo.pausas(), e = oraculo.estado(), cfg = oraculo.config().valores;
   const sinais = Object.values(p.sinais).filter(Boolean).map(s => new Date(s).getTime());
   const ultimoSinal = sinais.length ? new Date(Math.max(...sinais)).toISOString() : null;
   const rodando = !!ultimoSinal && agora - new Date(ultimoSinal).getTime() < PARADO_MIN * 60_000;
   const nivel = e.risco?.nivel || (p.pausadoRisco ? 'total' : null);
   const risco = { nivel, motivo: e.risco?.motivo || p.textoRisco || '', desde: e.risco?.desde ? new Date(e.risco.desde).toISOString() : null };
-  const hora = Number(new Intl.DateTimeFormat('en-GB', { timeZone: radar.TZ, hour: '2-digit', hour12: false }).format(new Date(agora))) % 24;
-  const j = radar.janela(cfg), fds = /^(Sat|Sun)/.test(new Date(agora).toLocaleDateString('en-US', { timeZone: radar.TZ, weekday: 'short' }));
-  const ini = j.ini, fim = fds ? j.fimFds : j.fim; // sábado e domingo fecham em HORA_FIM_FDS, igual ao radar
+  const hora = Number(new Intl.DateTimeFormat('en-GB', { timeZone: oraculo.TZ, hour: '2-digit', hour12: false }).format(new Date(agora))) % 24;
+  const j = oraculo.janela(cfg), fds = /^(Sat|Sun)/.test(new Date(agora).toLocaleDateString('en-US', { timeZone: oraculo.TZ, weekday: 'short' }));
+  const ini = j.ini, fim = fds ? j.fimFds : j.fim; // sábado e domingo fecham em HORA_FIM_FDS, igual ao Oráculo
   const foraDaJanela = !(ini === fim || (ini < fim ? hora >= ini && hora < fim : hora >= ini || hora < fim));
-  let rotulo = 'Rodando', tom = 'ok', desde = ultimoSinal, detalhe = 'O radar deu sinal de vida há pouco.';
-  if (!ultimoSinal) { rotulo = 'Sem radar'; tom = 'neutro'; detalhe = 'Não achei os arquivos do radar nesta máquina.'; }
+  let rotulo = 'Rodando', tom = 'ok', desde = ultimoSinal, detalhe = 'O Oráculo deu sinal de vida há pouco.';
+  if (!ultimoSinal) { rotulo = 'Sem Oráculo'; tom = 'neutro'; detalhe = 'Não achei os arquivos do Oráculo nesta máquina.'; }
   else if (!rodando) { rotulo = 'Parado'; tom = 'erro'; detalhe = `Sem sinal de vida há mais de ${PARADO_MIN} min.`; }
-  else if (p.pausado) { rotulo = 'Pausado'; tom = 'erro'; detalhe = 'Arquivo PAUSADO na pasta do radar: nenhuma rodada acontece.'; }
+  else if (p.pausado) { rotulo = 'Pausado'; tom = 'erro'; detalhe = 'Arquivo PAUSADO na pasta do Oráculo: nenhuma rodada acontece.'; }
   else if (nivel === 'total') { rotulo = 'Pausa por risco'; tom = 'erro'; desde = risco.desde || desde; detalhe = risco.motivo; }
   else if (nivel) { rotulo = 'Frio pausado'; tom = 'morno'; desde = risco.desde || desde; detalhe = risco.motivo; }
   else if (foraDaJanela) { rotulo = 'Só observando'; tom = 'info'; detalhe = `Fora da janela de envio (${j.texto}).`; }
@@ -139,21 +139,21 @@ export function resultadoReuniao({ status, result, date_time }, agora = Date.now
 /** Reuniões (atividades do tipo meeting) dos últimos `diasAtras` dias em diante.
  *  { futuras: [...] (mais próxima primeiro), passadas: [...] (mais recente primeiro), todas: [...] }
  *  Cada uma: { id, titulo, quando, closer, status, resultado: { tipo, rotulo, produto }, textoResultado, google (true se está no Google Agenda),
- *              contatoId, nome, telefone, negocioId, marcadaEm, doRadar (marcada pelo SDR David), conversaId (se o radar sabe), confirmacoes: { [etapa]: ISO } } */
+ *              contatoId, nome, telefone, negocioId, marcadaEm, doOraculo (marcada pelo SDR David), conversaId (se o Oráculo sabe), confirmacoes: { [etapa]: ISO } } */
 export const reunioes = ({ diasAtras = 60 } = {}) => memo('reunioes|' + diasAtras, 90, async () => {
-  const [acts, doRadarCrm] = await Promise.all([
+  const [acts, doOraculoCrm] = await Promise.all([
     crm.get(`activities?select=id,title,date_time,responsible,status,result,google_event_id,google_synced,contact_id,deal_id,created_at,contacts(name,phone)&type=eq.meeting&date_time=gte.${corte(diasAtras)}&order=date_time.asc`, { ttl: 90, todas: true, max: 10000 }),
     crm.get(`activities?select=id&type=eq.meeting&notes=ilike.Agendado por*&date_time=gte.${corte(diasAtras)}`, { ttl: 300, todas: true }).catch(() => []),
   ]);
-  const est = radar.estado().reunioes || {}, porAtividade = {};
+  const est = oraculo.estado().reunioes || {}, porAtividade = {};
   for (const [conversaId, r] of Object.entries(est)) if (r?.atividade) porAtividade[r.atividade] = { conversaId, confirmacoes: r.enviados || {} };
-  for (const e of radar.log(Math.min(diasAtras, 90), { ev: 'agendado_crm' })) if (e.atividade) porAtividade[e.atividade] ||= { conversaId: e.conversa, confirmacoes: {} };
-  const idsRadar = new Set([...doRadarCrm.map(a => a.id), ...Object.keys(porAtividade)]);
+  for (const e of oraculo.log(Math.min(diasAtras, 90), { ev: 'agendado_crm' })) if (e.atividade) porAtividade[e.atividade] ||= { conversaId: e.conversa, confirmacoes: {} };
+  const idsOraculo = new Set([...doOraculoCrm.map(a => a.id), ...Object.keys(porAtividade)]);
   const agora = Date.now();
   const todas = acts.map(a => ({
     id: a.id, titulo: a.title, quando: a.date_time, closer: a.responsible || '', status: a.status, resultado: resultadoReuniao(a, agora), textoResultado: a.result || '', google: !!(a.google_event_id || a.google_synced),
     contatoId: a.contact_id, nome: a.contacts?.name || String(a.title || '').replace(/^Reunião Place2u &\s*/i, ''), telefone: a.contacts?.phone || '', negocioId: a.deal_id, marcadaEm: a.created_at,
-    doRadar: idsRadar.has(a.id), conversaId: porAtividade[a.id]?.conversaId || null, confirmacoes: porAtividade[a.id]?.confirmacoes || {},
+    doOraculo: idsOraculo.has(a.id), conversaId: porAtividade[a.id]?.conversaId || null, confirmacoes: porAtividade[a.id]?.confirmacoes || {},
   }));
   return { futuras: todas.filter(r => new Date(r.quando).getTime() > agora && r.status === 'pending'), passadas: todas.filter(r => !(new Date(r.quando).getTime() > agora && r.status === 'pending')).reverse(), todas };
 });
@@ -161,31 +161,31 @@ export const reunioes = ({ diasAtras = 60 } = {}) => memo('reunioes|' + diasAtra
 // ---------- vendedores (closers) e time SDR: o único lugar do painel com esses nomes ----------
 const CLOSERS_PADRAO = 'Luis Fernando+Amanda Augusto > Ricardo Gomes > Gabriela Rezende';
 const semRepetir = nomes => { const visto = new Set(); return nomes.map(n => String(n || '').trim()).filter(n => n && !visto.has(n.toLowerCase()) && visto.add(n.toLowerCase())); };
-/** Vendedores na ordem do radar: CLOSERS_ORDEM do radar/.env ("A+B > C > D"); sem a chave, vale o padrão da casa. Não chama o CRM. */
-export const closersDoRadar = () => semRepetir(String(radar.config().valores.CLOSERS_ORDEM || CLOSERS_PADRAO).split(/[>+,]/));
-/** Vendedores do radar mais quem tiver reunião por acontecer no CRM. Se o CRM não responder, devolve só os do radar. */
-export const closers = () => memo('closers', 120, async () => semRepetir([...closersDoRadar(), ...(await reunioes({ diasAtras: 45 }).then(r => r.futuras.map(x => x.closer), () => []))]));
+/** Vendedores na ordem do Oráculo: CLOSERS_ORDEM do oraculo/.env ("A+B > C > D"); sem a chave, vale o padrão da casa. Não chama o CRM. */
+export const closersDoOraculo = () => semRepetir(String(oraculo.config().valores.CLOSERS_ORDEM || CLOSERS_PADRAO).split(/[>+,]/));
+/** Vendedores do Oráculo mais quem tiver reunião por acontecer no CRM. Se o CRM não responder, devolve só os do Oráculo. */
+export const closers = () => memo('closers', 120, async () => semRepetir([...closersDoOraculo(), ...(await reunioes({ diasAtras: 45 }).then(r => r.futuras.map(x => x.closer), () => []))]));
 /** Time SDR humano (responsáveis das tarefas do funil SDR). ponytail: lista fixa; o CRM não marca quem é SDR */
 export const TIME_SDR = ['Rayssa Silva', 'Julia Aguiar', 'Gabriela Rezende', 'Camila Placer', 'Carlos Eduardo', 'Isabelle Cristina'];
 
 // ---------- números internos e de teste (ficam fora das contas de lead) ----------
 const fim8 = t => String(t || '').replace(/\D/g, '').slice(-8);
-/** Finais (8 dígitos) dos telefones internos: os números de WhatsApp do próprio CRM e os telefones de alerta do radar. Nunca mostrar na tela. */
+/** Finais (8 dígitos) dos telefones internos: os números de WhatsApp do próprio CRM e os telefones de alerta do Oráculo. Nunca mostrar na tela. */
 export const internos = () => memo('internos', 300, async () => {
   const ns = await crm.get('whatsapp_numeros?select=telefone', { ttl: 300 }).catch(() => []);
-  return new Set([...ns.map(n => n.telefone), ...radar.telefonesInternos()].map(fim8).filter(f => f.length === 8));
+  return new Set([...ns.map(n => n.telefone), ...oraculo.telefonesInternos()].map(fim8).filter(f => f.length === 8));
 });
 /** true se a conversa ou o contato é do time ou de teste: telefone interno ou "teste" no nome. `ints` = resultado de internos(). */
 export const ehInterno = (ints, { telefone, nome }) => ints.has(fim8(telefone)) || /\bteste\b/i.test(String(nome || ''));
 
 // ---------- conversas ----------
-/** Decisões e eventos do radar por conversa, lidos do log dos últimos `diasLog` dias.
+/** Decisões e eventos do Oráculo por conversa, lidos do log dos últimos `diasLog` dias.
  *  { [conversaId]: { conversaId, nome, decisoes: [evento decisao...], eventos: [outros eventos da conversa...], ultima (última decisão), temperatura, objecoes: [tags],
  *                    cases: [nomes], pediuHumano, agendou, mensagensEnviadas, primeiraEm, ultimaEm } }
  *  Cada decisão do log: { t, conversa, nome, acao (responder|aguardar|humano), classificacao, motivo, agendamento, objecao, case, mensagens: [textos], resumo, venda, simulado } */
 export function decisoesPorConversa(diasLog = 30) {
   const mapa = {};
-  for (const e of radar.log(diasLog)) {
+  for (const e of oraculo.log(diasLog)) {
     if (!e.conversa || e.ev?.startsWith('pulo_')) continue;
     const c = (mapa[e.conversa] ||= { conversaId: e.conversa, nome: '', decisoes: [], eventos: [], ultima: null, temperatura: 'indefinido', objecoes: [], cases: [], pediuHumano: false, agendou: false, mensagensEnviadas: 0, primeiraEm: e.t, ultimaEm: e.t });
     c.ultimaEm = e.t; if (e.nome) c.nome = e.nome;
@@ -205,21 +205,21 @@ export function decisoesPorConversa(diasLog = 30) {
 
 /** Conversas de WhatsApp do CRM com movimento nos últimos `dias` dias, da mais recente para a mais antiga.
  *  Sem os números internos e os contatos de teste (ver ehInterno).
- *  [{ id, numeroId, telefone, nome, contatoId, status (aberta|aguardando|encerrada), naoLidas, ultimaMensagem, ultimaMensagemEm, aguardandoDesde, doRadar (o radar já decidiu algo nela) }] */
+ *  [{ id, numeroId, telefone, nome, contatoId, status (aberta|aguardando|encerrada), naoLidas, ultimaMensagem, ultimaMensagemEm, aguardandoDesde, doOraculo (o Oráculo já decidiu algo nela) }] */
 export const conversasRecentes = ({ dias: d = 30, limite = 500 } = {}) => memo(`conversas|${d}|${limite}`, 60, async () => {
   const cs = await crm.get(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,nao_lidas,ultima_mensagem,ultima_mensagem_em,aguardando_resposta_desde,contacts(name)&ultima_mensagem_em=gte.${corte(d)}&order=ultima_mensagem_em.desc&limit=${Math.min(1000, limite)}`, { ttl: 60 });
-  const dec = decisoesPorConversa(Math.max(d, 30)), resp = radar.estado().respondidas || {}, ints = await internos();
-  return cs.filter(c => !ehInterno(ints, { telefone: c.telefone, nome: c.contacts?.name || c.nome_contato })).map(c => ({ id: c.id, numeroId: c.numero_id, telefone: c.telefone, nome: c.contacts?.name || c.nome_contato || dec[c.id]?.nome || c.telefone, contatoId: c.contact_id, status: c.status, naoLidas: c.nao_lidas || 0, ultimaMensagem: c.ultima_mensagem || '', ultimaMensagemEm: c.ultima_mensagem_em, aguardandoDesde: c.aguardando_resposta_desde, doRadar: !!(dec[c.id]?.decisoes.length || resp[c.id]) }));
+  const dec = decisoesPorConversa(Math.max(d, 30)), resp = oraculo.estado().respondidas || {}, ints = await internos();
+  return cs.filter(c => !ehInterno(ints, { telefone: c.telefone, nome: c.contacts?.name || c.nome_contato })).map(c => ({ id: c.id, numeroId: c.numero_id, telefone: c.telefone, nome: c.contacts?.name || c.nome_contato || dec[c.id]?.nome || c.telefone, contatoId: c.contact_id, status: c.status, naoLidas: c.nao_lidas || 0, ultimaMensagem: c.ultima_mensagem || '', ultimaMensagemEm: c.ultima_mensagem_em, aguardandoDesde: c.aguardando_resposta_desde, doOraculo: !!(dec[c.id]?.decisoes.length || resp[c.id]) }));
 });
 
 /** Mensagens de uma conversa, da mais antiga para a mais nova (as últimas `limite`).
- *  [{ id, direcao (entrada|saida), tipo (texto|audio|imagem|video|figurinha), conteudo, status, enviadaEm, enviadoPor, doRadar (saída enviada pelo radar), transcricao (áudio transcrito pelo radar, se houver) }] */
+ *  [{ id, direcao (entrada|saida), tipo (texto|audio|imagem|video|figurinha), conteudo, status, enviadaEm, enviadoPor, doOraculo (saída enviada pelo Oráculo), transcricao (áudio transcrito pelo Oráculo, se houver) }] */
 export const mensagens = (conversaId, { limite = 200 } = {}) => {
   if (!/^[0-9a-f-]{36}$/i.test(String(conversaId))) return Promise.reject(new Error('Conversa inválida.'));
   return memo(`msgs|${conversaId}|${limite}`, 60, async () => {
     const ms = await crm.get(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,status,enviado_por,enviada_em&conversa_id=eq.${conversaId}&order=enviada_em.desc&limit=${Math.min(1000, limite)}`, { ttl: 60 });
-    const e = radar.estado(), meus = e.meus_wa || {}, tr = e.transcricoes || {};
-    return ms.reverse().map(m => ({ id: m.id, direcao: m.direcao, tipo: m.tipo, conteudo: m.conteudo || '', status: m.status, enviadaEm: m.enviada_em, enviadoPor: m.enviado_por, doRadar: m.direcao === 'saida' && !!meus[m.wa_id], transcricao: tr[m.id] || null }));
+    const e = oraculo.estado(), meus = e.meus_wa || {}, tr = e.transcricoes || {};
+    return ms.reverse().map(m => ({ id: m.id, direcao: m.direcao, tipo: m.tipo, conteudo: m.conteudo || '', status: m.status, enviadaEm: m.enviada_em, enviadoPor: m.enviado_por, doOraculo: m.direcao === 'saida' && !!meus[m.wa_id], transcricao: tr[m.id] || null }));
   });
 };
 
@@ -290,7 +290,7 @@ export const qualificacao = ({ dias: d = 30 } = {}) => memo('qualificacao|' + d,
   const entidades = Object.values(melhor).flatMap(dl => [dl.id, dl.organization_id]).filter(Boolean);
   const valores = entidades.length ? await crm.porIds('custom_field_values', 'entity_id,field_id,value', 'entity_id', entidades, { ttl: 120 }) : [];
   const porEntidade = {}; for (const v of valores) { const k = CAMPO_POR_ID[v.field_id]; if (k && v.value) (porEntidade[v.entity_id] ||= {})[k] = v.value; }
-  const reun = radar.estado().reunioes || {};
+  const reun = oraculo.estado().reunioes || {};
   const linhas = convs.map(c => {
     const x = dec[c.id], dl = melhor[c.contact_id] || null, campos = dl ? { ...(porEntidade[dl.organization_id] || {}), ...(porEntidade[dl.id] || {}) } : {};
     const e = dl ? f.etapa[dl.stage_id] : null;

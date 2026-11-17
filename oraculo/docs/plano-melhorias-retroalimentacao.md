@@ -1,6 +1,6 @@
-# Plano de retroalimentação do Radar SDR por tipo de lead
+# Plano de retroalimentação do Oráculo SDR por tipo de lead
 
-Gerado em 16/11/2026. Base: 50 conversas conduzidas (13 com reunião), 212 decisões, `aprendizados.md` (41 conversas, 30 dias), `agendamentos.md` e a função `aprender()` do `radar.mjs`.
+Gerado em 16/11/2026. Base: 50 conversas conduzidas (13 com reunião), 212 decisões, `aprendizados.md` (41 conversas, 30 dias), `agendamentos.md` e a função `aprender()` do `oraculo.mjs`.
 
 ## 0. Aviso de amostra
 50 conversas e 13 reuniões é amostra pequena. Nenhuma diferença abaixo é estatisticamente confiável. Os números servem para escolher hipóteses de teste, não para mudar a persona. Percentuais de segmento com menos de 20 conversas são direção, não conclusão.
@@ -102,7 +102,7 @@ R15. Relatório semanal automático (segunda 8h): por segmento, n, taxa de reuni
 ## 6. O que não dá para saber ainda
 - Comparecimento e fechamento por segmento: o dataset não tem presença nem proposta; sem isso, otimizamos para agendar, não para vender.
 - Faturamento, canal, nicho e conhecimento como campo estruturado.
-- Se há reuniões de outras SDRs do CRM no dataset (só as conduzidas pelo Radar).
+- Se há reuniões de outras SDRs do CRM no dataset (só as conduzidas pelo Oráculo).
 - Efeito de hora do dia: sem registro por conversa.
 
 ---
@@ -114,5 +114,5 @@ A revisão independente apontou que 10 experimentos em 12 segmentos são inviáv
 - **Segmentos fechados.** Por enquanto só faixa de faturamento (até 7 mil, 7 a 40 mil, acima de 40 mil, desconhecida), gravada em cada decisão. O resto fica como etiqueta, sem braço de experimento.
 - **Sem regra fixa derivada de n pequeno.** As regras R6 (convite cedo) e R8 (convite forçado na 6ª decisão) viram braços de teste futuros, não regra.
 - **Mantidas fixas, por pedido do David:** pausa quando o lead está ocupado, confirmação das reuniões do dia, pós-reunião educativo.
-- **Pós-reunião:** sem A/B (13 reuniões por mês não sustentam). O radar grava o nível de conhecimento (N0 a N3 ou desconhecido) de cada toque para medir depois.
+- **Pós-reunião:** sem A/B (13 reuniões por mês não sustentam). O Oráculo grava o nível de conhecimento (N0 a N3 ou desconhecido) de cada toque para medir depois.
 - **Pendente (backlog):** capturar a nota da reunião do closer (1 clique: "sabe precificar?"), medir comparecimento e fechamento, relatório semanal com intervalo de confiança só com n ≥ 10 por célula.

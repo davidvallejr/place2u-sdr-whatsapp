@@ -1,8 +1,8 @@
 // Código auxiliar das telas Atendimento e Qualificação. Só os construtores dessas duas telas editam este arquivo.
-// Lê o CRM só por GET (crm.mjs) e o radar só por arquivo (radar.mjs). Tudo com cache curto.
+// Lê o CRM só por GET (crm.mjs) e o Oráculo só por arquivo (oraculo.mjs). Tudo com cache curto.
 import * as crm from '../crm.mjs';
 import * as dados from '../dados.mjs';
-import * as radar from '../radar.mjs';
+import * as oraculo from '../oraculo.mjs';
 
 // Cache de resultado composto: promessa compartilhada; erro não fica guardado.
 const guardado = new Map();
@@ -18,9 +18,9 @@ function memo(chave, segundos, fn) {
 const decisoes = () => memo('decisoes', 60, () => dados.decisoesPorConversa(30));
 
 // ---------- Atendimento: lista de conversas ----------
-/** Conversas do chat do CRM com movimento nos últimos 30 dias, com os sinais do radar e das reuniões.
- *  [{ id, nome, telefone, ultimaMensagemEm, semResposta (última mensagem é do lead), radar (o SDR David já decidiu algo), temperatura|null,
- *     pediuHumano, temReuniao (reunião futura no radar ou no CRM), motivo (da última decisão), objecoes }] */
+/** Conversas do chat do CRM com movimento nos últimos 30 dias, com os sinais do Oráculo e das reuniões.
+ *  [{ id, nome, telefone, ultimaMensagemEm, semResposta (última mensagem é do lead), oraculo (o SDR David já decidiu algo), temperatura|null,
+ *     pediuHumano, temReuniao (reunião futura no Oráculo ou no CRM), motivo (da última decisão), objecoes }] */
 export function conversas() {
   return memo('conversas', 60, async () => {
     const [cs, dec, reun] = await Promise.all([
@@ -34,7 +34,7 @@ export function conversas() {
       return {
         id: c.id, nome: c.nome, telefone: c.telefone, ultimaMensagemEm: c.ultimaMensagemEm,
         semResposta: !!c.aguardandoDesde, // aguardando_resposta_desde preenchido = último lado a falar é o lead (conferido com as mensagens)
-        radar: !!d, temperatura: d?.temperatura || null, pediuHumano: !!d?.pediuHumano,
+        oraculo: !!d, temperatura: d?.temperatura || null, pediuHumano: !!d?.pediuHumano,
         temReuniao: comReuniao.has(c.id) || !!d?.agendou, motivo: d?.ultima?.motivo || '', objecoes: d?.objecoes || [],
       };
     });
@@ -56,7 +56,7 @@ export function passa(r, filtro) {
   }
 }
 
-/** Detalhe de uma conversa: mensagens do chat (até 200), decisões do radar (mais nova primeiro), eventos do radar e a linha de qualificação (negócio, campos, ICP, briefing). */
+/** Detalhe de uma conversa: mensagens do chat (até 200), decisões do Oráculo (mais nova primeiro), eventos do Oráculo e a linha de qualificação (negócio, campos, ICP, briefing). */
 export async function detalhe(id) {
   const [msgs, dec, quali] = await Promise.all([dados.mensagens(id, { limite: 200 }), decisoes(), dados.qualificacao({ dias: 30 })]);
   const d = dec[id] || null;
@@ -68,13 +68,13 @@ export async function detalhe(id) {
   };
 }
 
-// ---------- Atendimento: abordagem ativa (disparos do radar, lidos do log) ----------
+// ---------- Atendimento: abordagem ativa (disparos do Oráculo, lidos do log) ----------
 let cacheAbordagem = { ate: 0, v: [] };
 /** Envios de abordagem ativa dos últimos `dias` dias, mais novo primeiro. Ignora o que foi só simulado.
  *  [{ quando, nome, telefone, fila, caso, mensagem, enviado (true|false), erro }] */
 export function abordagem({ dias = 30 } = {}) {
   if (cacheAbordagem.ate > Date.now()) return cacheAbordagem.v;
-  const evs = radar.log(dias, { ev: ['abordagem', 'erro_abordagem', 'abordagem40k', 'erro_abordagem40k'] }).filter(e => !e.simulado).reverse();
+  const evs = oraculo.log(dias, { ev: ['abordagem', 'erro_abordagem', 'abordagem40k', 'erro_abordagem40k'] }).filter(e => !e.simulado).reverse();
   const v = evs.map(e => {
     const erro = e.ev.startsWith('erro_');
     const msg = Array.isArray(e.mensagens) ? e.mensagens[0] : e.mensagens;

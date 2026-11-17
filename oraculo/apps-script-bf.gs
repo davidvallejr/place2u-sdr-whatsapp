@@ -1,6 +1,6 @@
-// Planilha "Recuperação por Preço — Black Friday" — recebe os eventos do Radar SDR.
+// Planilha "Recuperação por Preço — Black Friday" — recebe os eventos do Oráculo SDR.
 // Extensões → Apps Script → cole isto → Implantar → Nova implantação → Tipo: App da Web →
-// Executar como: eu · Quem pode acessar: qualquer pessoa → Implantar → copie a URL para SHEET_WEBHOOK_BF no radar/.env
+// Executar como: eu · Quem pode acessar: qualquer pessoa → Implantar → copie a URL para SHEET_WEBHOOK_BF no oraculo/.env
 // Teste: GET na URL responde "ok".
 var ABA_LEADS = 'LEADS', ABA_REG = 'REGISTRO DE AÇÕES', ABA_CONV = 'CONVERSAS', ABA_APR = 'APRENDIZADOS';
 var COL_ID = 1, COL_NOME = 2, COL_EMPRESA = 3, COL_TEL = 4;        // A, B, C, D
@@ -18,8 +18,8 @@ function aba(ss, nome, cabecalho) {
 function doPost(e) {
   var ev = JSON.parse(e.postData.contents);
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (ev.tipo === 'conversa') { // uma linha por mensagem (lead ou radar) de cada conversa conduzida pelo radar
-    var cv = aba(ss, ABA_CONV, ['Data/hora', 'Lead', 'Telefone', 'Quem', 'Mensagem', 'Classificação', 'Ação do radar', 'Case usado', 'Reunião', 'Conversa (CRM)']);
+  if (ev.tipo === 'conversa') { // uma linha por mensagem (lead ou Oráculo) de cada conversa conduzida pelo Oráculo
+    var cv = aba(ss, ABA_CONV, ['Data/hora', 'Lead', 'Telefone', 'Quem', 'Mensagem', 'Classificação', 'Ação do Oráculo', 'Case usado', 'Reunião', 'Conversa (CRM)']);
     (ev.linhas || []).forEach(function (l) { cv.appendRow([l.quando ? new Date(l.quando) : new Date(), ev.nome || '', String(ev.telefone || ''), l.quem, String(l.texto || '').slice(0, 2000), ev.classificacao || '', ev.acao || '', ev.case || '', ev.reuniao || '', ev.conversa_id || '']); });
     return ContentService.createTextOutput('{"ok":true}').setMimeType(ContentService.MimeType.JSON);
   }
@@ -49,7 +49,7 @@ function doPost(e) {
     }
     return ContentService.createTextOutput('{"ok":true}').setMimeType(ContentService.MimeType.JSON);
   }
-  if (ev.tipo === 'ler') { // devolve o que está escrito numa aba (o radar compara com o que ele mesmo escreveu)
+  if (ev.tipo === 'ler') { // devolve o que está escrito numa aba (o Oráculo compara com o que ele mesmo escreveu)
     var sh = ss.getSheetByName(ev.nome);
     return ContentService.createTextOutput(JSON.stringify({ ok: true, valores: sh ? sh.getDataRange().getDisplayValues() : [] })).setMimeType(ContentService.MimeType.JSON);
   }
@@ -92,6 +92,6 @@ function doPost(e) {
     if (ev.obs) { var o = leads.getRange(linha, COL_OBS).getValue(); leads.getRange(linha, COL_OBS).setValue((o ? o + ' | ' : '') + ev.obs); }
   }
   var toqueTxt = ev.tipo === 'toque' ? 'toque ' + (ev.toque || 1) : ev.tipo;
-  reg.appendRow([agora, linha || '', nome, empresa, tel, toqueTxt, ev.quem || 'Radar', (ev.mensagem || '').slice(0, 1500), ev.status || 'enviado', 'radar']);
+  reg.appendRow([agora, linha || '', nome, empresa, tel, toqueTxt, ev.quem || 'Oráculo', (ev.mensagem || '').slice(0, 1500), ev.status || 'enviado', 'oraculo']);
   return ContentService.createTextOutput(JSON.stringify({ ok: true, linha: linha })).setMimeType(ContentService.MimeType.JSON);
 }

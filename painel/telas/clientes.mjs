@@ -1,7 +1,7 @@
 // Tela /clientes — Base de clientes. Só o construtor desta tela edita este arquivo. Contrato em ARQUITETURA.md.
 // Renovações (data fim do ciclo do CRM, ou estimada pelo prazo), venda adicional (cliente com um só produto) e indicação.
 import * as ui from '../lib/ui.mjs';
-import * as radar from '../lib/radar.mjs';
+import * as oraculo from '../lib/oraculo.mjs';
 import * as L from '../lib/telas/pipeline-vendas.mjs';
 
 const FAIXAS = L.FAIXAS_RENOVACAO, renovacoes = L.renovacoes;
@@ -32,7 +32,7 @@ const colunasVenda = [
 ];
 
 export async function tela(ctx) {
-  const hoje = radar.diaSP();
+  const hoje = oraculo.diaSP();
   const titulo = 'Base de clientes';
   let corpo;
   try {

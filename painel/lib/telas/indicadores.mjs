@@ -3,15 +3,15 @@
 import * as ui from '../ui.mjs';
 import * as crm from '../crm.mjs';
 import * as dados from '../dados.mjs';
-import * as radar from '../radar.mjs';
+import * as oraculo from '../oraculo.mjs';
 import { tetoFrioDoDia } from './canais.mjs';
 import * as L from './pipeline-vendas.mjs';
 
 const DIA = 864e5;
 const FEITAS = new Set(['feita', 'qualificado', 'parcial', 'desqualificado']);
 const pct = x => (x * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%';
-const hojeSP = () => radar.diaSP();
-const ontemSP = () => radar.diaSP(Date.now() - DIA);
+const hojeSP = () => oraculo.diaSP();
+const ontemSP = () => oraculo.diaSP(Date.now() - DIA);
 const inicioMes = () => new Date(hojeSP().slice(0, 8) + '01T00:00:00-03:00').toISOString();
 const soma = ds => ds.reduce((s, d) => s + Number(d.value || 0), 0);
 
@@ -63,19 +63,19 @@ export async function indicadores(agora = Date.now()) {
       const ids = (await crm.get(`lead_inbox?select=id&status=eq.new&created_at=lt.${dados.corte(0)}`, { ttl: 120, todas: true, max: 20000 })).map(l => l.id);
       return { valor: ui.num((await semContato(ids)).sem) };
     } },
-    { nome: 'Reuniões de hoje com confirmação enviada pelo radar', base: '—', meta: 'todas confirmadas', como: 'reuniões pendentes marcadas para hoje. "Confirmada" = o radar já mandou a confirmação (estado do radar); a confirmação salva no CRM não é lida aqui', fn: async () => {
-      const h = (await dados.reunioes({ diasAtras: 1 })).todas.filter(x => x.status === 'pending' && radar.diaSP(x.quando) === hojeSP());
+    { nome: 'Reuniões de hoje com confirmação enviada pelo Oráculo', base: '—', meta: 'todas confirmadas', como: 'reuniões pendentes marcadas para hoje. "Confirmada" = o Oráculo já mandou a confirmação (estado do Oráculo); a confirmação salva no CRM não é lida aqui', fn: async () => {
+      const h = (await dados.reunioes({ diasAtras: 1 })).todas.filter(x => x.status === 'pending' && oraculo.diaSP(x.quando) === hojeSP());
       const conf = h.filter(x => Object.keys(x.confirmacoes || {}).length).length;
       return { valor: `${ui.num(conf)} de ${ui.num(h.length)}` };
     } },
     { nome: 'Faltas de ontem', base: '—', meta: '100% remarcadas', como: 'reuniões de ontem com resultado de falta no CRM. Remarcação enviada não é lida aqui ainda', fn: async () => {
-      const f = (await dados.reunioes({ diasAtras: 2 })).todas.filter(x => x.resultado.tipo === 'no_show' && radar.diaSP(x.quando) === ontemSP());
+      const f = (await dados.reunioes({ diasAtras: 2 })).todas.filter(x => x.resultado.tipo === 'no_show' && oraculo.diaSP(x.quando) === ontemSP());
       return { valor: ui.num(f.length) };
     } },
     { nome: 'Negócios em Negociação sem próximo passo', base: '—', meta: 'zero', como: 'negócios abertos na etapa Negociação sem atividade pendente com data de hoje em diante. O 7º dia não é medido (falta o histórico de etapa)', fn: async () => {
       const ids = (await dados.negociosAbertos()).filter(n => n.etapa === 'Negociação').map(n => n.id);
       const pend = ids.length ? await crm.porIds('activities', 'deal_id,date_time', 'deal_id', ids, { ttl: 120, extra: '&status=eq.pending' }) : [];
-      const comPasso = new Set(pend.filter(a => radar.diaSP(a.date_time) >= hojeSP()).map(a => a.deal_id));
+      const comPasso = new Set(pend.filter(a => oraculo.diaSP(a.date_time) >= hojeSP()).map(a => a.deal_id));
       return { valor: ui.num(ids.filter(id => !comPasso.has(id)).length) };
     } },
     { nome: 'Links de pagamento a vencer em 7 dias', base: '—', meta: 'vencer com contato feito', como: 'links de pagamento pendentes que vencem nos próximos 7 dias', fn: async () => {
@@ -87,11 +87,11 @@ export async function indicadores(agora = Date.now()) {
       const negs = ids.length ? await crm.porIds('deals', 'id,status', 'id', ids, { ttl: 120 }) : [];
       return { valor: ui.num(negs.filter(n => n.status === 'open').length) };
     } },
-    { nome: 'Uso do teto frio hoje', base: '—', meta: `até ${frio.teto}; 5 se o número estiver em risco`, como: 'primeiros contatos de hoje (Brasília), sem os pulados: disparos, boas-vindas e campanha de reengajar, lidos do estado do radar. É a mesma conta da tela Abordagem ativa. O teto do dia vem do radar/.env', fn: async () => {
+    { nome: 'Uso do teto frio hoje', base: '—', meta: `até ${frio.teto}; 5 se o número estiver em risco`, como: 'primeiros contatos de hoje (Brasília), sem os pulados: disparos, boas-vindas e campanha de reengajar, lidos do estado do Oráculo. É a mesma conta da tela Abordagem ativa. O teto do dia vem do oraculo/.env', fn: async () => {
       return { valor: `${ui.num(frio.usados)} de ${ui.num(frio.teto)}` };
     } },
-    { nome: 'Situação do número do radar', base: '—', meta: 'rodando', como: 'arquivos de pausa do radar neste momento. Estado de cada número: tela Saúde do radar', fn: async () => {
-      const p = radar.pausas();
+    { nome: 'Situação do número do Oráculo', base: '—', meta: 'rodando', como: 'arquivos de pausa do Oráculo neste momento. Estado de cada número: tela Saúde do Oráculo', fn: async () => {
+      const p = oraculo.pausas();
       return { valor: p.pausadoRisco ? 'Pausa por risco' : p.pausado ? 'Parado à mão' : p.pausadoAbordagem ? 'Abordagem fria pausada' : 'Rodando' };
     } },
   ];

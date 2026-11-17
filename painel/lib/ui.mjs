@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROTAS, GRUPOS, nomeDaTela } from './rotas.mjs';
-import { PAINEL_DIR, TZ } from './radar.mjs';
+import { PAINEL_DIR, TZ } from './oraculo.mjs';
 
 // ---------- escape ----------
 class Cru { constructor(s) { this.s = s; } toString() { return this.s; } }
@@ -96,7 +96,7 @@ const TONS = new Set(['quente', 'morno', 'frio', 'neutro', 'ok', 'info', 'erro',
 /** Selo em pílula. tom: quente (laranja), morno (âmbar), frio (azul), neutro (cinza), ok (verde), info (azul), erro (vermelho), tag (escuro, texto de código), destaque (laranja cheio). */
 export const selo = (texto, tom = 'neutro') => h`<span class="selo selo-${TONS.has(tom) ? tom : 'neutro'}">${texto}</span>`;
 const TOM_TEMP = { quente: 'quente', morno: 'morno', frio: 'frio', desqualificado: 'neutro', indefinido: 'neutro' };
-/** Selo de temperatura a partir da classificação do radar (quente, morno, frio, desqualificado, indefinido). */
+/** Selo de temperatura a partir da classificação do Oráculo (quente, morno, frio, desqualificado, indefinido). */
 export const seloTemperatura = t => { const k = String(t || 'indefinido').toLowerCase(); return selo(k.charAt(0).toUpperCase() + k.slice(1), TOM_TEMP[k] || 'neutro'); };
 /** Selo do ICP: "B · 52". */
 export const seloIcp = (faixa, score) => selo(score == null ? faixa : `${faixa} · ${score}`, { A: 'quente', B: 'morno', C: 'frio', D: 'neutro' }[faixa] || 'neutro');
@@ -177,7 +177,7 @@ export const vazio = (texto, acao = '') => h`<div class="vazio"><p>${texto}</p>$
 
 /** Cartão de erro (vermelho). O detalhe é escapado. O teste procura a marca data-erro. */
 export const erroCartao = (titulo, detalhe = '') =>
-  h`<section class="cartao erro" data-erro="1"><div class="cartao-topo"><div><h2>${icone('alerta')} ${titulo}</h2><p class="sub">O resto do painel continua funcionando. Recarregue em instantes; se persistir, veja a tela Saúde do radar.</p></div></div><pre class="erro-detalhe">${semHtml(detalhe?.message || detalhe || '').slice(0, 600)}</pre></section>`;
+  h`<section class="cartao erro" data-erro="1"><div class="cartao-topo"><div><h2>${icone('alerta')} ${titulo}</h2><p class="sub">O resto do painel continua funcionando. Recarregue em instantes; se persistir, veja a tela Saúde do Oráculo.</p></div></div><pre class="erro-detalhe">${semHtml(detalhe?.message || detalhe || '').slice(0, 600)}</pre></section>`;
 
 /** Roda `fn` (que devolve HTML) e, se ela falhar, devolve um cartão de erro no lugar. Use um bloco por pedaço da tela que depende do CRM. */
 export async function bloco(titulo, fn) {
@@ -270,8 +270,8 @@ export function secoesMd(texto, nivel = 2) {
 // ---------- layout ----------
 const temArquivo = rel => fs.existsSync(path.join(PAINEL_DIR, 'public', rel));
 /** Página inteira: barra lateral + conteúdo. Uso do servidor; as telas só devolvem { titulo, html }.
- *  radar = dados.estadoRadar() (selo do rodapé). */
-export function layout({ rota, titulo, html, radar = null }) {
+ *  oraculo = dados.estadoOraculo() (selo do rodapé). */
+export function layout({ rota, titulo, html, oraculo = null }) {
   const atual = ROTAS.find(r => r.rota === rota), nome = atual ? nomeDaTela(atual) : '';
   const nav = GRUPOS.map(g => h`<div class="lat-grupo">${g}</div>${ROTAS.filter(r => r.grupo === g).map(r => h`<a class="lat-item${r.rota === rota ? ' ativo' : ''}" href="${r.rota}"${r.rota === rota ? cru(' aria-current="page"') : ''}>${icone(r.icone)}<span>${r.titulo}</span></a>`)}`);
   return '<!doctype html>\n' + h`<html lang="pt-BR" class="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
@@ -280,7 +280,7 @@ export function layout({ rota, titulo, html, radar = null }) {
 <script src="/app.js"></script></head>
 <body><aside class="lateral"><a class="marca" href="/"><span class="marca-nome">Place<b>2</b>u</span><span class="marca-sub">SDR David Place2u</span><span class="marca-leg">Atendimento · qualificação · agenda</span></a>
 <nav class="lat-nav">${nav}</nav>
-<div class="lat-rodape">${radar ? h`<a class="lat-estado" href="/saude" title="${radar.detalhe || ''}">${selo(radar.rotulo, radar.tom)}<span>${radar.desde ? haQuanto(radar.desde) : ''}</span></a>` : ''}
+<div class="lat-rodape">${oraculo ? h`<a class="lat-estado" href="/saude" title="${oraculo.detalhe || ''}">${selo(oraculo.rotulo, oraculo.tom)}<span>${oraculo.desde ? haQuanto(oraculo.desde) : ''}</span></a>` : ''}
 <button type="button" class="botao lat-tema" data-tema>Alternar tema</button>
 <p class="lat-frase">Eles cuidam da sua conta. <b>A Place2u constrói a sua empresa.</b></p></div></aside>
 <main class="conteudo" id="conteudo">${html}</main>

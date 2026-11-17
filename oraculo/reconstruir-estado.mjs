@@ -1,12 +1,12 @@
-// Reconstrói o estado.json do radar a partir do CRM, para ligar o radar numa máquina nova sem a memória antiga.
+// Reconstrói o estado.json do Oráculo a partir do CRM, para ligar o Oráculo numa máquina nova sem a memória antiga.
 // Uso:  node reconstruir-estado.mjs              → só mostra o que faria (não grava nada, não envia nada)
 //       node reconstruir-estado.mjs --aplicar    → grava estado.json (recusa se já existir um com conversas, a não ser com --forcar)
 //       --corte 2026-11-16T22:00:00-03:00        → conversas esperando resposta desde ANTES disso contam como já tratadas
-//                                                 (padrão: hora da última mensagem que o login do radar enviou no CRM)
+//                                                 (padrão: hora da última mensagem que o login do Oráculo enviou no CRM)
 // Só lê o CRM. O que reconstrói:
-//  respondidas  conversas abertas esperando resposta desde antes do corte: o radar antigo já tinha decidido (respondeu, aguardou ou passou para humano)
-//  optout       quem pediu para parar (mesma regra PARAR do radar.mjs) nas mensagens recebidas dos últimos 90 dias
-//  reunioes/agendados  reuniões futuras pendentes no CRM marcadas pelo radar (nota "Agendado por…"), ligadas à conversa do lead
+//  respondidas  conversas abertas esperando resposta desde antes do corte: o Oráculo antigo já tinha decidido (respondeu, aguardou ou passou para humano)
+//  optout       quem pediu para parar (mesma regra PARAR do oraculo.mjs) nas mensagens recebidas dos últimos 90 dias
+//  reunioes/agendados  reuniões futuras pendentes no CRM marcadas pelo Oráculo (nota "Agendado por…"), ligadas à conversa do lead
 //  disparos     telefones das filas (fila.csv, fila-40k.csv) que já têm conversa no CRM: não recebem abordagem fria de novo
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,8 +16,8 @@ const arg = k => { const i = process.argv.indexOf(k); return i > 0 ? process.arg
 const APLICAR = process.argv.includes('--aplicar'), FORCAR = process.argv.includes('--forcar');
 const env = {}; for (const l of fs.readFileSync(path.join(HERE, '.env'), 'utf8').split('\n')) { const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/); if (m && !l.trim().startsWith('#')) env[m[1]] = m[2]; }
 const URL_CRM = (env.CRM_URL || 'https://crm.place2u.com.br').replace(/\/+$/, '');
-const fonte = fs.readFileSync(path.join(HERE, 'radar.mjs'), 'utf8');
-const PARAR = new Function('return ' + fonte.match(/^const PARAR = (\/.*\/[a-z]*);/m)[1])(); // a mesma regra do radar, lida do arquivo
+const fonte = fs.readFileSync(path.join(HERE, 'oraculo.mjs'), 'utf8');
+const PARAR = new Function('return ' + fonte.match(/^const PARAR = (\/.*\/[a-z]*);/m)[1])(); // a mesma regra do Oráculo, lida do arquivo
 const digitos = s => String(s || '').replace(/\D/g, '');
 const normTel = s => { const d = digitos(s); return d.length === 10 || d.length === 11 ? '55' + d : d; };
 const variantesTel = t => { const v = new Set([t]); const m = t.match(/^55(\d\d)9(\d{8})$/); if (m) v.add(`55${m[1]}${m[2]}`); const n = t.match(/^55(\d\d)(\d{8})$/); if (n) v.add(`55${n[1]}9${n[2]}`); return [...v]; };
@@ -48,9 +48,9 @@ const lerCsv = arq => { try { const [cab, ...ls] = fs.readFileSync(path.join(HER
 const ARQ = path.join(HERE, 'estado.json');
 if (fs.existsSync(ARQ)) { const e = JSON.parse(fs.readFileSync(ARQ, 'utf8')); if (Object.keys(e.respondidas || {}).length && !FORCAR) { console.error('estado.json já existe com conversas. Nada feito (use --forcar para sobrescrever; guarde uma cópia antes).'); process.exit(1); } }
 await login();
-const ultRadar = (await GET(`whatsapp_mensagens?select=enviada_em&direcao=eq.saida&enviado_por=eq.${userId}&order=enviada_em.desc&limit=1`))[0]?.enviada_em;
-const corte = arg('--corte') ? new Date(arg('--corte')) : ultRadar ? new Date(ultRadar) : new Date();
-console.log(`login ok (usuário ${userId.slice(0, 8)}…). Última mensagem do radar no CRM: ${ultRadar || 'nenhuma'}. Corte: ${corte.toISOString()}`);
+const ultOraculo = (await GET(`whatsapp_mensagens?select=enviada_em&direcao=eq.saida&enviado_por=eq.${userId}&order=enviada_em.desc&limit=1`))[0]?.enviada_em;
+const corte = arg('--corte') ? new Date(arg('--corte')) : ultOraculo ? new Date(ultOraculo) : new Date();
+console.log(`login ok (usuário ${userId.slice(0, 8)}…). Última mensagem do Oráculo no CRM: ${ultOraculo || 'nenhuma'}. Corte: ${corte.toISOString()}`);
 
 const estado = { respondidas: {}, optout: {}, reunioes: {}, agendados: {}, disparos: {}, boasvindas_desde: new Date().toISOString(), reconstruido: { em: new Date().toISOString(), corte: corte.toISOString(), de: 'reconstruir-estado.mjs' } };
 
@@ -58,7 +58,7 @@ const estado = { respondidas: {}, optout: {}, reunioes: {}, agendados: {}, dispa
 const esperando = await GET('whatsapp_conversas?select=id,telefone,nome_contato,aguardando_resposta_desde&status=eq.aberta&aguardando_resposta_desde=not.is.null&order=aguardando_resposta_desde.asc', true);
 const antigas = esperando.filter(c => new Date(c.aguardando_resposta_desde) < corte), novas = esperando.filter(c => new Date(c.aguardando_resposta_desde) >= corte);
 for (const c of antigas) { const [m] = await GET(`whatsapp_mensagens?select=id&conversa_id=eq.${c.id}&direcao=eq.entrada&order=enviada_em.desc&limit=1`); if (m) estado.respondidas[c.id] = m.id; }
-console.log(`\n1. Conversas esperando resposta: ${esperando.length}. Antes do corte (ficam como já tratadas): ${antigas.length}. Depois do corte (o radar vai responder): ${novas.length}`);
+console.log(`\n1. Conversas esperando resposta: ${esperando.length}. Antes do corte (ficam como já tratadas): ${antigas.length}. Depois do corte (o Oráculo vai responder): ${novas.length}`);
 for (const c of novas.slice(0, 30)) console.log(`   → ${c.nome_contato || c.telefone} · esperando desde ${new Date(c.aguardando_resposta_desde).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`);
 
 // 2. opt-out
@@ -71,7 +71,7 @@ for (const m of pediram) { const t = normTel(telDe[m.conversa_id]); if (t && !es
 console.log(`\n2. Pediram para parar (últimos 90 dias, ${recebidas.length} mensagens lidas): ${Object.keys(estado.optout).length}`);
 for (const [t, o] of Object.entries(estado.optout).slice(0, 15)) console.log(`   ✋ ${t.slice(0, 6)}…${t.slice(-2)}: "${o.texto.slice(0, 60)}"`);
 
-// 3. reuniões futuras marcadas pelo radar
+// 3. reuniões futuras marcadas pelo Oráculo
 const acts = await GET(`activities?select=id,date_time,responsible,contact_id,created_at,google_event_id,title,contacts(name,phone)&type=eq.meeting&status=eq.pending&notes=ilike.Agendado por*&date_time=gte.${new Date().toISOString()}`, true);
 let usuarios = []; try { const r = await fetch(`${URL_CRM}/functions/v1/list-users`, { method: 'POST', headers: { apikey: anon, Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: '{}' }); const j = await r.json(); usuarios = Array.isArray(j) ? j : (j.users || j.data || []); } catch { }
 const emailDe = n => usuarios.find(u => (u.name || '').toLowerCase() === String(n || '').toLowerCase())?.email || null;
@@ -84,7 +84,7 @@ for (const a of acts) {
   estado.reunioes[conv.id] = { quando: a.date_time, closer: a.responsible, closerEmail: emailDe(a.responsible), atividade: a.id, google: a.google_event_id || null, nome: a.contacts?.name || a.title, telefone: conv.telefone, marcada_em: a.created_at, enviados: {}, reconstruida: true };
   estado.agendados[conv.id] = sp.slice(0, 10) + ' ' + sp.slice(11, 16);
 }
-console.log(`\n3. Reuniões futuras marcadas pelo radar: ${acts.length} (ligadas à conversa: ${Object.keys(estado.reunioes).length}; sem conversa no CRM: ${semConversa})`);
+console.log(`\n3. Reuniões futuras marcadas pelo Oráculo: ${acts.length} (ligadas à conversa: ${Object.keys(estado.reunioes).length}; sem conversa no CRM: ${semConversa})`);
 for (const r of Object.values(estado.reunioes)) console.log(`   📅 ${r.nome} · ${new Date(r.quando).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} · ${r.closer}${r.closerEmail ? '' : ' (sem e-mail do closer)'}`);
 
 // 4. filas de abordagem fria: quem já tem conversa não recebe de novo

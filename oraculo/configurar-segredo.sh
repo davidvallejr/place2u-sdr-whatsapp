@@ -1,5 +1,5 @@
 #!/bin/bash
-# Grava chaves e links no .env do radar SEM mostrar na tela e SEM passar pelo chat.
+# Grava chaves e links no .env do Oráculo SEM mostrar na tela e SEM passar pelo chat.
 # Uso: ./configurar-segredo.sh NOME [NOME ...]      ex.: ./configurar-segredo.sh ACTIVECAMPAIGN_URL ACTIVECAMPAIGN_KEY
 # Nomes que terminam em KEY, TOKEN, SECRET ou PASSWORD ficam ocultos enquanto você cola.
 cd "$(dirname "$0")" || exit 1

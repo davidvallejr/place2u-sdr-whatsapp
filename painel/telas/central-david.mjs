@@ -2,7 +2,7 @@
 import * as ui from '../lib/ui.mjs';
 import * as C from '../lib/telas/central.mjs';
 import * as V from '../lib/telas/central-ui.mjs';
-import * as VR from '../lib/telas/vendas-radar.mjs';
+import * as VR from '../lib/telas/vendas-oraculo.mjs';
 import * as L from '../lib/telas/pipeline-vendas.mjs';
 
 export async function tela(ctx) {
@@ -16,7 +16,7 @@ export async function tela(ctx) {
       <div class="grade g2">${ui.cartao('Ganhos do SDR IA', ui.tabela([{ rotulo: 'Negócio', valor: link }, { rotulo: 'Closer', valor: l => l.closer }, { rotulo: 'Ganho em', valor: l => l.ganhoEm ? ui.fmtData(new Date(l.ganhoEm)) : '—' }, { rotulo: 'Produto', valor: l => l.produtos.join(', ') || '—' }, { rotulo: 'Valor', valor: l => ui.brl(l.valor), classe: 'direita' }], A.vendas, { vazio: 'Nenhum negócio ganho ainda a partir das reuniões do SDR IA.' }), { sub: `${A.vendas.length} · ${ui.brl(A.totais.valor)}` })}
       ${ui.cartao('Em negociação (previsão)', ui.tabela([{ rotulo: 'Negócio', valor: link }, { rotulo: 'Closer', valor: l => l.closer }, { rotulo: 'Prob.', valor: l => l.prob == null ? '—' : l.prob + '%', classe: 'direita' }, { rotulo: 'Valor', valor: l => ui.brl(l.valor), classe: 'direita' }, { rotulo: 'Previsto', valor: l => ui.brl(l.valor * (l.prob || 0) / 100), classe: 'direita' }], [...A.abertas].sort((a, b) => b.valor * (b.prob || 0) - a.valor * (a.prob || 0)), { vazio: 'Nada em aberto.' }), { sub: `${ui.brl(A.totais.ponderado)} previstos` })}</div>`; })}
     ${ui.grade(5, [
-      ui.kpi({ rotulo: 'Reuniões marcadas', valor: ui.num(T.marcadas), como: 'reuniões com "Quem agendou" = SDR David (IA) ou "Radar IA (David via WhatsApp)", sem contar as canceladas à parte.', icone: 'calendario', destaque: true, sub: `${T.futuras} ainda vão acontecer` }),
+      ui.kpi({ rotulo: 'Reuniões marcadas', valor: ui.num(T.marcadas), como: 'reuniões com "Quem agendou" = SDR David (IA) ou "Oráculo IA (David via WhatsApp)", sem contar as canceladas à parte.', icone: 'calendario', destaque: true, sub: `${T.futuras} ainda vão acontecer` }),
       ui.kpi({ rotulo: 'Realizadas', valor: ui.num(T.realizadas), como: 'status realizada no CRM.', icone: 'check', sub: `${T.noShow} não compareceram · ${T.canceladas} canceladas` }),
       ui.kpi({ rotulo: 'Comparecimento', valor: V.pct(T.comparecimento), como: `realizadas ÷ (realizadas + não compareceu). SDR humana desde 13/11: ${V.pct(humana.comparecimento)}.`, icone: 'pessoas' }),
       ui.kpi({ rotulo: 'Negociação ou além', valor: ui.num(avancou.length), como: 'reuniões do David cujo negócio está em Negociação, Aceite verbal, Pagamento ou Ganho no CRM.', icone: 'funil' }),

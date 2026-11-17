@@ -122,9 +122,9 @@ async function registrar(l, status) {
 const dormir = ms => new Promise(r => setTimeout(r, ms));
 // ---- registro no CRM: depois de cada envio, nota '[WhatsApp SDR] ...' no contato achado pelo telefone (e no negócio aberto/ganho dele). Não cria contato: sem vínculo fica só no log local ----
 let crmApi = null;
-async function crm() { // um login por execução, com as credenciais do radar (radar/.env)
+async function crm() { // um login por execução, com as credenciais do Oráculo (oraculo/.env)
   if (crmApi) return crmApi;
-  const env = Object.fromEntries(fs.readFileSync(new URL('./radar/.env', import.meta.url), 'utf8').split('\n').filter(l => l.includes('=') && !l.trim().startsWith('#')).map(l => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()]));
+  const env = Object.fromEntries(fs.readFileSync(new URL('./oraculo/.env', import.meta.url), 'utf8').split('\n').filter(l => l.includes('=') && !l.trim().startsWith('#')).map(l => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()]));
   const base = env.CRM_URL || 'https://crm.place2u.com.br';
   const src = await (await fetch(base + (await (await fetch(base + '/')).text()).match(/\/assets\/index-[^"']+\.js/)[0])).text();
   const key = src.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/)[0];

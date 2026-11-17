@@ -39,7 +39,7 @@ Regras de parada:
 - 4 toques sem resposta: encerrar. Nada de quinto toque.
 - Nunca duas mensagens seguidas sem resposta no mesmo período.
 
-## 3. Instruções para colar no prompt do radar
+## 3. Instruções para colar no prompt do Oráculo
 
 ### 3.1 Precificação (nível N1 ou lead que perguntou "quanto cobrar")
 

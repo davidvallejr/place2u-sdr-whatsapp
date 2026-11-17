@@ -8,8 +8,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ROTAS } from './lib/rotas.mjs';
 import * as ui from './lib/ui.mjs';
-import { estadoRadar } from './lib/dados.mjs';
-import { PAINEL_DIR } from './lib/radar.mjs';
+import { estadoOraculo } from './lib/dados.mjs';
+import { PAINEL_DIR } from './lib/oraculo.mjs';
 
 const PUBLICO = path.join(PAINEL_DIR, 'public');
 const LOCAIS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
@@ -29,8 +29,8 @@ function responder(res, status, corpo, cabecalhos = {}) {
   res.writeHead(status, { ...SEGURANCA, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': buf.length, ...cabecalhos });
   res.end(res.req.method === 'HEAD' ? undefined : buf);
 }
-const radarSeguro = () => { try { return estadoRadar(); } catch { return null; } };
-const pagina = (res, status, rota, titulo, html) => responder(res, status, ui.layout({ rota, titulo, html, radar: radarSeguro() }));
+const oraculoSeguro = () => { try { return estadoOraculo(); } catch { return null; } };
+const pagina = (res, status, rota, titulo, html) => responder(res, status, ui.layout({ rota, titulo, html, oraculo: oraculoSeguro() }));
 
 function estatico(res, caminho) {
   let rel; try { rel = decodeURIComponent(caminho); } catch { return false; }

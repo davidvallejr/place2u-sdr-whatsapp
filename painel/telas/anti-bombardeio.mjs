@@ -1,5 +1,5 @@
 // Tela /anti-bombardeio — Política anti-bombardeio. Só o construtor desta tela edita este arquivo. Contrato em ARQUITETURA.md.
-// Política: seção 5 do plano (radar/docs). Medição: mensagens de saída do chat do CRM, últimos 7 dias.
+// Política: seção 5 do plano (oraculo/docs). Medição: mensagens de saída do chat do CRM, últimos 7 dias.
 import * as ui from '../lib/ui.mjs';
 import * as d from '../lib/telas/direcao.mjs';
 import * as ab from '../lib/telas/anti-bombardeio.mjs';
@@ -38,7 +38,7 @@ export async function tela(ctx) {
         { rotulo: 'Saídas no chat (7 dias)', valor: x => ui.num(x.saidas) },
       ], lista.slice(0, LIMITE_LINHAS), { vazio: f ? 'Ninguém passou do teto nos últimos 7 dias.' : 'Nenhum toque proativo nos últimos 7 dias.' })}
       ${lista.length > LIMITE_LINHAS ? ui.aviso(`Mostrando os primeiros ${LIMITE_LINHAS} de ${ui.num(lista.length)}.`, 'info') : ''}
-      ${ui.comoContamos(`lidas ${ui.num(medida.conversasLidas)} conversas do chat com mensagem nos últimos 8 dias. Ficam de fora os números do próprio time (números de WhatsApp do CRM e telefones de alerta do radar) e os contatos com "teste" no nome. Vários envios seguidos (ex.: 2 ou 3 mensagens de uma resposta) contam como 1 toque. A situação é estimada pelo CRM: reunião nos últimos 7 dias ou negócio em Negociação, Aceite ou Pagamento = quente; outro negócio aberto = em andamento; o resto = base fria. Cliente ativo não aparece separado. Mensagens de serviço (reunião e pagamento) entram na conta, então o número pode passar do teto sem ser bombardeio.`)}`;
+      ${ui.comoContamos(`lidas ${ui.num(medida.conversasLidas)} conversas do chat com mensagem nos últimos 8 dias. Ficam de fora os números do próprio time (números de WhatsApp do CRM e telefones de alerta do Oráculo) e os contatos com "teste" no nome. Vários envios seguidos (ex.: 2 ou 3 mensagens de uma resposta) contam como 1 toque. A situação é estimada pelo CRM: reunião nos últimos 7 dias ou negócio em Negociação, Aceite ou Pagamento = quente; outro negócio aberto = em andamento; o resto = base fria. Cliente ativo não aparece separado. Mensagens de serviço (reunião e pagamento) entram na conta, então o número pode passar do teto sem ser bombardeio.`)}`;
   }
 
   // Política (seção 5 do plano)

@@ -18,5 +18,5 @@ export async function tela(ctx) {
       ui.kpi({ rotulo: 'Probabilidade média', valor: probMedia == null ? '—' : probMedia + '%', como: 'média da probabilidade de fechamento do negócio no CRM, entre os leads que têm a probabilidade preenchida.', icone: 'grafico' }),
     ])}
     <div class="funil-central">${etapas.map(e => ui.cartao(e.etapa, e.leads.length ? ui.h`${e.leads.map(l => ui.h`<div class="lead-funil"><b>${l.lead}</b>${l.prob ? ui.h` <span class="selo selo-ok">${l.prob}%</span>` : ''}<small>${l.closer} · reunião ${V.quando(l)}</small><small>${[l.produto, V.faixaTxt(l.faixa)].filter(x => x && x !== '—').join(' · ')}</small>${V.seloOrigem(l.origem)}</div>`)}` : ui.vazio('Ninguém nesta etapa.'), { sub: `${e.leads.length} lead(s)` }))}</div>
-    ${ui.comoContamos('a etapa vem da coluna "Etapa do CRM" da aba AGENDA · PONTO ZERO, que o radar atualiza a partir do CRM. Leads sem etapa preenchida não aparecem aqui.')}` };
+    ${ui.comoContamos('a etapa vem da coluna "Etapa do CRM" da aba AGENDA · PONTO ZERO, que o Oráculo atualiza a partir do CRM. Leads sem etapa preenchida não aparecem aqui.')}` };
 }

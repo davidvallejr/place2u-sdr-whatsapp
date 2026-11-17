@@ -52,5 +52,5 @@ Planilha: https://docs.google.com/spreadsheets/d/1Lfrg7q7zNnHZphPQLPb9yzcc346T_-
 - Envio: `node enviar.mjs --perfil preco --csv preco/leads.csv --conta david --max 40 --enviar` (CSV = Arquivo > Download > CSV da aba LEADS, ou `--sheet` se compartilhada).
 - Registro: TSV `registro-AAAA-MM-DD.tsv` → aba REGISTRO DE AÇÕES; datas dos toques em AK/AL/AM; Resultado em AN para a cadência.
 
-## Radar SDR (13/11/2026)
-Responde automaticamente o inbox do CRM com foco em agendar — ver `radar/README.md`. Ligar: preencher `radar/.env`, `claude auth login`, `radar/ativar.sh`. Pausar: `touch radar/PAUSADO`.
+## Oráculo SDR (13/11/2026)
+Responde automaticamente o inbox do CRM com foco em agendar — ver `oraculo/README.md`. Ligar: preencher `oraculo/.env`, `claude auth login`, `oraculo/ativar.sh`. Pausar: `touch oraculo/PAUSADO`.

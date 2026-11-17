@@ -1,20 +1,20 @@
 # segredos e sessões
-radar/.env
+oraculo/.env
 .env
-radar/estado.json
-radar/.system-prompt*.md
+oraculo/estado.json
+oraculo/.system-prompt*.md
 # ambientes e binários
 node_modules/
 inbox/venv/
-radar/voz/venv/
-radar/voz/referencia.wav
-radar/voz/out/
+oraculo/voz/venv/
+oraculo/voz/referencia.wav
+oraculo/voz/out/
 .wwebjs_auth/
 .wwebjs_cache/
 # mídias baixadas de leads (ficam só no CRM)
 inbox/midias/
 inbox/midias2/
-radar/midias/
+oraculo/midias/
 *.log
 .DS_Store
 inbox/midias.json
@@ -28,8 +28,8 @@ base-crm/*.b64
 email-bf/perdidos.json
 email-bf/*.csv
 email-bf/estado.json
-radar/log/
-radar/recortes/
+oraculo/log/
+oraculo/recortes/
 email-bf/log/
 pedidos/*.feito.json
 
@@ -41,26 +41,26 @@ painel/docs/ref/
 *.bak*
 .env.*
 !.env.example
-radar/estado*.json
-radar/avisos-vendedor.json
-radar/PAUSADO*
-radar/pedidos/
-radar/agendamentos.md
-radar/aprendizados.json
-radar/aprendizados.md
-radar/risco.md
-radar/planilha-pendente.jsonl
-radar/conhecimento/crm/ganhos.json
-radar/conhecimento/fontes/
-radar/conhecimento/digest/_revisar/
+oraculo/estado*.json
+oraculo/avisos-vendedor.json
+oraculo/PAUSADO*
+oraculo/pedidos/
+oraculo/agendamentos.md
+oraculo/aprendizados.json
+oraculo/aprendizados.md
+oraculo/risco.md
+oraculo/planilha-pendente.jsonl
+oraculo/conhecimento/crm/ganhos.json
+oraculo/conhecimento/fontes/
+oraculo/conhecimento/digest/_revisar/
 # dados de leads e voz (ficam só nesta máquina)
-radar/docs/dataset-conversas.json
-radar/scratch/
-radar/imagens-ia/
-radar/voz/novas/
-radar/voz/*.ogg
-radar/voz/*.opus
+oraculo/docs/dataset-conversas.json
+oraculo/scratch/
+oraculo/imagens-ia/
+oraculo/voz/novas/
+oraculo/voz/*.ogg
+oraculo/voz/*.opus
 __pycache__/
 *.bak*
-radar/claude.env
-radar/agenda-google.json
+oraculo/claude.env
+oraculo/agenda-google.json

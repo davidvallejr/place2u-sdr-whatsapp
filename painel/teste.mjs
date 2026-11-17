@@ -7,7 +7,7 @@ import { iniciar } from './server.mjs';
 import { ROTAS, GRUPOS } from './lib/rotas.mjs';
 import * as ui from './lib/ui.mjs';
 import * as crm from './lib/crm.mjs';
-import * as radar from './lib/radar.mjs';
+import * as oraculo from './lib/oraculo.mjs';
 import * as dados from './lib/dados.mjs';
 import * as canais from './lib/telas/canais.mjs';
 import * as campanha from './lib/telas/campanha.mjs';
@@ -71,7 +71,7 @@ for (const r of ROTAS.filter(x => !soRota || x.rota === soRota)) {
     assert.ok(html.includes('SDR David Place2u') && html.includes('<span class="marca-nome">Place<b>2</b>u</span>'), 'marca da barra');
     assert.ok(html.includes('<html lang="pt-BR" class="dark"'), 'tema escuro não é o padrão do servidor');
     assert.ok(html.includes('data-tema'), 'sem botão de alternar tema');
-    assert.ok(html.includes('class="lat-estado"'), 'sem selo de estado do radar na barra');
+    assert.ok(html.includes('class="lat-estado"'), 'sem selo de estado do Oráculo na barra');
     for (const m of html.matchAll(/(?:href|src)="(\/telas\/[^"]+\.(?:css|js))"/g)) { const x = await fetch(base + m[1]); assert.equal(x.status, 200, m[1]); assert.match(x.headers.get('content-type') || '', /css|javascript/, m[1]); }
   });
   await caso(`${r.rota}: todas as abas e filtros abrem sem erro`, async () => {
@@ -92,7 +92,7 @@ if (!soRota) {
   await caso('rota que não existe devolve 404 com o painel em volta', async () => { const r = await fetch(base + '/nao-existe'); assert.equal(r.status, 404); assert.match(await r.text(), /class="lateral"/); });
   await caso('arquivos estáticos: app.css e app.js', async () => { for (const a of ['/app.css', '/app.js']) { const r = await fetch(base + a); assert.equal(r.status, 200, a); assert.ok((await r.text()).length > 500, a); } });
   await caso('nada fora de public/ é servido', async () => {
-    for (const c of ['/../server.mjs', '/%2e%2e/server.mjs', '/..%2fserver.mjs', '/telas/../../lib/crm.mjs', '/%2e%2e%2f%2e%2e%2fradar%2f.env', '/..%5c..%5cradar%5c.env', '/app.css/../../server.mjs', '/.gitignore', '/server.mjs']) {
+    for (const c of ['/../server.mjs', '/%2e%2e/server.mjs', '/..%2fserver.mjs', '/telas/../../lib/crm.mjs', '/%2e%2e%2f%2e%2e%2foraculo%2f.env', '/..%5c..%5coraculo%5c.env', '/app.css/../../server.mjs', '/.gitignore', '/server.mjs']) {
       const r = await cru(porta, 'GET', c); assert.notEqual(r.status, 200, c + ' devolveu 200'); assert.ok(!/CRM_PASSWORD|createServer|pedirToken/.test(r.texto), c + ' vazou arquivo');
     }
   });
@@ -138,11 +138,11 @@ if (!soRota) {
 
   console.log('Bibliotecas');
   await caso('crm.mjs não exporta função de escrita', () => { assert.deepEqual(Object.keys(crm).sort(), ['URL_CRM', 'contar', 'get', 'limparCache', 'medidas', 'porIds', 'quemSou', 'um']); assert.throws(() => crm.get('rpc/algo'), /caminho inválido/); assert.throws(() => crm.contar('../auth/v1/admin'), /caminho inválido/); });
-  await caso('radar.mjs não devolve segredo', () => {
-    const c = radar.config(), txt = JSON.stringify(c.valores);
+  await caso('oraculo.mjs não devolve segredo', () => {
+    const c = oraculo.config(), txt = JSON.stringify(c.valores);
     for (const k of ['CRM_PASSWORD', 'CRM_EMAIL', 'ALERTA_TELEFONE', 'ALERTA_PAGO_TELEFONES', 'SHEET_WEBHOOK_BF']) assert.ok(!(k in c.valores), k + ' apareceu em config().valores');
-    assert.ok(!/eyJ[A-Za-z0-9_-]{20,}/.test(txt)); assert.ok(!('sessao' in radar.estado()), 'estado() devolveu a sessão');
-    assert.throws(() => radar.conhecimentoTexto('../.env'), /fora da pasta/); assert.throws(() => radar.doc('../../radar/.env'), /fora da pasta/);
+    assert.ok(!/eyJ[A-Za-z0-9_-]{20,}/.test(txt)); assert.ok(!('sessao' in oraculo.estado()), 'estado() devolveu a sessão');
+    assert.throws(() => oraculo.conhecimentoTexto('../.env'), /fora da pasta/); assert.throws(() => oraculo.doc('../../oraculo/.env'), /fora da pasta/);
   });
   await caso('ICP: score e faixas pelas regras da casa', () => {
     const a = dados.icp({ faturamento: 'R$100 Mil a R$300 Mil', ja_vende: 'Mercado Livre', dor: 'x', objetivos: 'y', funcionarios: 'mais de 10', texto: 'fabrica móveis' });
@@ -168,7 +168,7 @@ if (!soRota) {
     const f = canais.tetoFrioDoDia(dia, est); assert.equal(f.usados, 3); assert.equal(f.reservados, 1); assert.equal(f.livre, Math.max(0, f.teto - 4));
   });
   await caso('abas novas abrem: Campanha em /reengajamento e Por vendedor em /agenda', async () => {
-    for (const [u, textos] of [['/reengajamento?aba=campanha', ['Regras da campanha', 'Fila e resposta por temperatura', 'Previsão de término']], ['/modulos', ['Frentes que o radar já roda', 'Motor de agenda']], ['/reguas', ['Campanha de reengajar', 'Motor de agenda']], ['/agenda?aba=vendedor', ['Grade dos próximos 7 dias', 'Carga por vendedor', 'Dias de indisponibilidade']]]) {
+    for (const [u, textos] of [['/reengajamento?aba=campanha', ['Regras da campanha', 'Fila e resposta por temperatura', 'Previsão de término']], ['/modulos', ['Frentes que o Oráculo já roda', 'Motor de agenda']], ['/reguas', ['Campanha de reengajar', 'Motor de agenda']], ['/agenda?aba=vendedor', ['Grade dos próximos 7 dias', 'Carga por vendedor', 'Dias de indisponibilidade']]]) {
       const x = await fetch(base + u), h = await x.text();
       assert.equal(x.status, 200, u); assert.ok(!h.includes('data-erro="1"') && !h.includes('data-falta-como'), u + ' com erro ou sem Como contamos');
       for (const s of textos) assert.ok(h.includes(s), u + ' sem "' + s + '"');
@@ -211,7 +211,7 @@ if (!soRota) {
     assert.ok(h.includes('5513•••••0000') && !/55139999900\d\d|5513988887777/.test(h), 'telefone tem que sair mascarado'); assert.ok(!h.includes('FALTA EXPLICAR'));
   });
   await caso('agenda por vendedor: conflito a menos de 40 min, carga, desequilíbrio, folga e escape', () => {
-    const agora = new Date('2026-11-16T08:00:00-03:00'), R = (id, closer, h, dia = '2026-11-16', mais = {}) => ({ id, closer, nome: 'Lead ' + id, quando: new Date(`${dia}T${h}:00-03:00`).toISOString(), status: 'pending', doRadar: id === 'a', ...mais });
+    const agora = new Date('2026-11-16T08:00:00-03:00'), R = (id, closer, h, dia = '2026-11-16', mais = {}) => ({ id, closer, nome: 'Lead ' + id, quando: new Date(`${dia}T${h}:00-03:00`).toISOString(), status: 'pending', doOraculo: id === 'a', ...mais });
     const rs = [R('a', 'Luis Fernando', '10:00'), R('b', 'luis fernando', '10:30'), R('c', 'Luis Fernando', '11:10'), R('d', 'Amanda Augusto', '10:10'), R('e', 'Amanda Augusto', '09:00', '2026-11-17', { nome: veneno }),
       R('f', veneno, '15:00', '2026-11-18'), R('g', 'Luis Fernando', '10:00', '2026-11-30'), R('h', 'Amanda Augusto', '10:20', '2026-11-16', { status: 'done' })];
     assert.deepEqual([...agendaVend.conflitos(rs.slice(0, 4), 40)].sort(), ['a', 'b'], '10h00 e 10h30 batem; 10h30 e 11h10 não; outro vendedor não conta');
@@ -226,7 +226,7 @@ if (!soRota) {
     assert.ok(String(agendaVend.html(agendaVend.montar([], { agora }), {})).includes('não existe no .env'));
   });
   await caso('vendedores, números internos e textos limpos', () => {
-    assert.ok(dados.closersDoRadar().length >= 3);
+    assert.ok(dados.closersDoOraculo().length >= 3);
     assert.equal(dados.ehInterno(new Set(['99990001']), { telefone: '+55 (11) 9999-90001', nome: 'Ana' }), true);
     assert.equal(dados.ehInterno(new Set(), { telefone: '5511988887777', nome: 'Gabriela teste' }), true);
     assert.equal(dados.ehInterno(new Set(), { telefone: '5511988887777', nome: 'Testemunha Silva' }), false);
@@ -234,16 +234,16 @@ if (!soRota) {
     assert.equal(ui.valorCampo('["Mercado Livre","Shopee"]'), 'Mercado Livre, Shopee'); assert.equal(ui.valorCampo('Shopee'), 'Shopee');
   });
   await caso('janela de envio lida do .env e frentes ativas (campanha e agenda) com o estado real', () => {
-    const j = radar.janela({ HORA_INICIO: '7', HORA_FIM: '23', HORA_FIM_FDS: '20' });
+    const j = oraculo.janela({ HORA_INICIO: '7', HORA_FIM: '23', HORA_FIM_FDS: '20' });
     assert.deepEqual([j.ini, j.fim, j.fimFds], [7, 23, 20]); assert.equal(j.texto, '7h às 23h de segunda a sexta e 7h às 20h no sábado e domingo');
-    assert.equal(radar.janela({}).texto, '8h às 21h, todos os dias');
-    const real = radar.janela(), v = radar.config().valores; assert.equal(real.ini, +v.HORA_INICIO); assert.equal(real.fim, +v.HORA_FIM);
-    const fr = direcao.frentesAtivas(), camp = radar.estado().campanha;
+    assert.equal(oraculo.janela({}).texto, '8h às 21h, todos os dias');
+    const real = oraculo.janela(), v = oraculo.config().valores; assert.equal(real.ini, +v.HORA_INICIO); assert.equal(real.fim, +v.HORA_FIM);
+    const fr = direcao.frentesAtivas(), camp = oraculo.estado().campanha;
     assert.deepEqual(fr.map(f => f.id), ['campanha', 'agenda']); assert.ok(fr.every(f => f.selo.rotulo && f.env && f.estado && Number.isFinite(f.n)));
     if (camp) assert.ok(fr[0].estado.startsWith(ui.num((camp.fila || []).length + (camp.levas || []).flatMap(l => l.itens || []).filter(i => i.status === 'pendente').length) + ' na fila'), 'a fila da frente tem que bater com estado.campanha');
     assert.ok(!/\b55\d{10,11}\b/.test(JSON.stringify(fr)), 'frente ativa não mostra telefone');
   });
-  await caso('estado do radar tem rótulo e tom', () => { const e = dados.estadoRadar(); assert.ok(e.rotulo && e.tom && typeof e.rodando === 'boolean'); });
+  await caso('estado do Oráculo tem rótulo e tom', () => { const e = dados.estadoOraculo(); assert.ok(e.rotulo && e.tom && typeof e.rodando === 'boolean'); });
 }
 
 servidor.close();

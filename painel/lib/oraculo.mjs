@@ -1,11 +1,11 @@
-// Leitores dos arquivos do radar (estado da operação). Só leitura. Nada aqui devolve senha, token ou chave.
-// Caminhos: RADAR_DIR e EMAIL_DIR (variáveis de ambiente) ou, por padrão, as pastas irmãs ../radar e ../email-bf.
+// Leitores dos arquivos do Oráculo (estado da operação). Só leitura. Nada aqui devolve senha, token ou chave.
+// Caminhos: ORACULO_DIR e EMAIL_DIR (variáveis de ambiente) ou, por padrão, as pastas irmãs ../oraculo e ../email-bf.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const PAINEL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const RADAR_DIR = path.resolve(process.env.RADAR_DIR || path.join(PAINEL_DIR, '..', 'radar'));
+export const ORACULO_DIR = path.resolve(process.env.ORACULO_DIR || process.env.RADAR_DIR || path.join(PAINEL_DIR, '..', 'oraculo'));
 export const EMAIL_DIR = path.resolve(process.env.EMAIL_DIR || path.join(PAINEL_DIR, '..', 'email-bf'));
 export const DADOS_DIR = path.resolve(process.env.PAINEL_DADOS || path.join(PAINEL_DIR, 'dados'));
 export const TZ = 'America/Sao_Paulo';
@@ -61,24 +61,24 @@ function csv(arq) { // CSV simples com aspas; primeira linha é o cabeçalho
 }
 
 // ---------- estado ----------
-/** estado.json do radar, sem a sessão do CRM (token). Objeto vazio se o arquivo não existe. */
+/** estado.json do Oráculo, sem a sessão do CRM (token). Objeto vazio se o arquivo não existe. */
 export function estado() {
-  return comMtime(path.join(RADAR_DIR, 'estado.json'), a => { const { sessao, ...resto } = JSON.parse(fs.readFileSync(a, 'utf8')); return resto; }, {});
+  return comMtime(path.join(ORACULO_DIR, 'estado.json'), a => { const { sessao, ...resto } = JSON.parse(fs.readFileSync(a, 'utf8')); return resto; }, {});
 }
-/** Arquivos de pausa na pasta do radar e os sinais de vida (datas de modificação). */
+/** Arquivos de pausa na pasta do Oráculo e os sinais de vida (datas de modificação). */
 export function pausas() {
-  const ler = n => { try { return fs.readFileSync(path.join(RADAR_DIR, n), 'utf8').trim(); } catch { return null; } };
+  const ler = n => { try { return fs.readFileSync(path.join(ORACULO_DIR, n), 'utf8').trim(); } catch { return null; } };
   const p = ler('PAUSADO'), r = ler('PAUSADO-RISCO'), a = ler('PAUSADO-ABORDAGEM');
   return {
     pausado: p !== null, pausadoRisco: r !== null, textoRisco: r || '', pausadoAbordagem: a !== null && !(a && new Date(a) < new Date()), abordagemAte: a || null,
-    sinais: { estado: mtime(path.join(RADAR_DIR, 'estado.json')), saida: mtime(path.join(RADAR_DIR, 'log', 'stdout.log')), log: mtime(arquivoLog(diaUTC())) },
+    sinais: { estado: mtime(path.join(ORACULO_DIR, 'estado.json')), saida: mtime(path.join(ORACULO_DIR, 'log', 'stdout.log')), log: mtime(arquivoLog(diaUTC())) },
   };
 }
 
 // ---------- log ----------
-// O radar nomeia o arquivo pelo dia em UTC; por isso aqui se filtra pelo campo `t` de cada linha, não pelo nome.
+// O Oráculo nomeia o arquivo pelo dia em UTC; por isso aqui se filtra pelo campo `t` de cada linha, não pelo nome.
 const diaUTC = (d = new Date()) => new Date(d).toISOString().slice(0, 10);
-const arquivoLog = dia => path.join(RADAR_DIR, 'log', dia + '.jsonl');
+const arquivoLog = dia => path.join(ORACULO_DIR, 'log', dia + '.jsonl');
 function eventosDoArquivo(dia) {
   return comMtime(arquivoLog(dia), a => { const evs = []; for (const l of linhasDe(a)) { if (!l) continue; try { evs.push(JSON.parse(l)); } catch { /* linha cortada */ } } return evs; }, []);
   // ponytail: relê o arquivo do dia inteiro quando ele muda (hoje menos de 1 MB por dia); se passar de dezenas de MB, ler só o trecho novo
@@ -96,24 +96,24 @@ export function log(dias = 1, { ev = null, desde = null } = {}) {
 /** Eventos de hoje (Brasília). */
 export const logHoje = (opts) => log(1, opts);
 /** Dias que têm arquivo de log (AAAA-MM-DD, em UTC), em ordem. */
-export const diasDeLog = () => { try { return fs.readdirSync(path.join(RADAR_DIR, 'log')).filter(f => /^\d{4}-\d\d-\d\d\.jsonl$/.test(f)).map(f => f.slice(0, 10)).sort(); } catch { return []; } };
+export const diasDeLog = () => { try { return fs.readdirSync(path.join(ORACULO_DIR, 'log')).filter(f => /^\d{4}-\d\d-\d\d\.jsonl$/.test(f)).map(f => f.slice(0, 10)).sort(); } catch { return []; } };
 
 // ---------- arquivos soltos ----------
 /** aprendizados.json (objeto) ou null. */
-export const aprendizados = () => json(path.join(RADAR_DIR, 'aprendizados.json'));
+export const aprendizados = () => json(path.join(ORACULO_DIR, 'aprendizados.json'));
 /** Texto de aprendizados.md, agendamentos.md e risco.md ('' se não existe). */
-export const aprendizadosTexto = () => texto(path.join(RADAR_DIR, 'aprendizados.md'));
-export const agendamentos = () => texto(path.join(RADAR_DIR, 'agendamentos.md'));
-export const risco = () => texto(path.join(RADAR_DIR, 'risco.md'));
-/** persona.md do radar (as regras comerciais que valem). */
-export const persona = () => texto(path.join(RADAR_DIR, 'persona.md'));
+export const aprendizadosTexto = () => texto(path.join(ORACULO_DIR, 'aprendizados.md'));
+export const agendamentos = () => texto(path.join(ORACULO_DIR, 'agendamentos.md'));
+export const risco = () => texto(path.join(ORACULO_DIR, 'risco.md'));
+/** persona.md do Oráculo (as regras comerciais que valem). */
+export const persona = () => texto(path.join(ORACULO_DIR, 'persona.md'));
 /** fila.csv e fila-40k.csv como lista de objetos (chaves = cabeçalho do CSV). */
-export const fila = () => csv(path.join(RADAR_DIR, 'fila.csv'));
-export const fila40k = () => csv(path.join(RADAR_DIR, 'fila-40k.csv'));
+export const fila = () => csv(path.join(ORACULO_DIR, 'fila.csv'));
+export const fila40k = () => csv(path.join(ORACULO_DIR, 'fila-40k.csv'));
 /** Linhas pendentes de envio para a planilha BF (planilha-pendente.jsonl). */
-export const planilhaPendente = () => comMtime(path.join(RADAR_DIR, 'planilha-pendente.jsonl'), a => { const l = []; for (const x of linhasDe(a)) { if (x) try { l.push(JSON.parse(x)); } catch { } } return l; }, []);
-/** Cases do radar (conhecimento/cases.tsv): lista de objetos pelo cabeçalho; sem cabeçalho, colunas c0, c1... */
-export const cases = () => comMtime(path.join(RADAR_DIR, 'conhecimento', 'cases.tsv'), a => fs.readFileSync(a, 'utf8').split('\n').filter(Boolean).map(l => l.split('\t')), []);
+export const planilhaPendente = () => comMtime(path.join(ORACULO_DIR, 'planilha-pendente.jsonl'), a => { const l = []; for (const x of linhasDe(a)) { if (x) try { l.push(JSON.parse(x)); } catch { } } return l; }, []);
+/** Cases do Oráculo (conhecimento/cases.tsv): lista de objetos pelo cabeçalho; sem cabeçalho, colunas c0, c1... */
+export const cases = () => comMtime(path.join(ORACULO_DIR, 'conhecimento', 'cases.tsv'), a => fs.readFileSync(a, 'utf8').split('\n').filter(Boolean).map(l => l.split('\t')), []);
 
 function listar(pasta, filtro = () => true) {
   try {
@@ -125,16 +125,16 @@ function listar(pasta, filtro = () => true) {
 }
 const tituloMd = (t, padrao) => (t.match(/^#\s+(.+)$/m)?.[1] || padrao).trim();
 
-/** Arquivos de radar/conhecimento: [{ arquivo, titulo, bytes, modificado }]. */
-export const conhecimento = () => listar(path.join(RADAR_DIR, 'conhecimento')).map(f => ({ ...f, titulo: /\.md$/.test(f.arquivo) ? tituloMd(texto(path.join(RADAR_DIR, 'conhecimento', f.arquivo)), f.arquivo) : f.arquivo }));
-/** Texto de um arquivo de radar/conhecimento ('' se não existe; erro se o nome tenta sair da pasta). */
-export const conhecimentoTexto = arquivo => texto(dentro(path.join(RADAR_DIR, 'conhecimento'), arquivo));
-/** Documentos de radar/docs (*.md): [{ arquivo, titulo, bytes, modificado }]. */
-export const docs = () => listar(path.join(RADAR_DIR, 'docs'), n => n.endsWith('.md')).map(f => ({ ...f, titulo: tituloMd(texto(path.join(RADAR_DIR, 'docs', f.arquivo)), f.arquivo) }));
-/** Texto de um documento de radar/docs ('' se não existe). */
-export const doc = arquivo => texto(dentro(path.join(RADAR_DIR, 'docs'), arquivo));
-/** Pedidos manuais do David em radar/pedidos: [{ arquivo, bytes, modificado, conteudo }] (conteudo = JSON lido, ou null). */
-export const pedidos = () => listar(path.join(RADAR_DIR, 'pedidos')).map(f => ({ ...f, conteudo: f.arquivo.endsWith('.json') ? json(path.join(RADAR_DIR, 'pedidos', f.arquivo)) : null }));
+/** Arquivos de oraculo/conhecimento: [{ arquivo, titulo, bytes, modificado }]. */
+export const conhecimento = () => listar(path.join(ORACULO_DIR, 'conhecimento')).map(f => ({ ...f, titulo: /\.md$/.test(f.arquivo) ? tituloMd(texto(path.join(ORACULO_DIR, 'conhecimento', f.arquivo)), f.arquivo) : f.arquivo }));
+/** Texto de um arquivo de oraculo/conhecimento ('' se não existe; erro se o nome tenta sair da pasta). */
+export const conhecimentoTexto = arquivo => texto(dentro(path.join(ORACULO_DIR, 'conhecimento'), arquivo));
+/** Documentos de oraculo/docs (*.md): [{ arquivo, titulo, bytes, modificado }]. */
+export const docs = () => listar(path.join(ORACULO_DIR, 'docs'), n => n.endsWith('.md')).map(f => ({ ...f, titulo: tituloMd(texto(path.join(ORACULO_DIR, 'docs', f.arquivo)), f.arquivo) }));
+/** Texto de um documento de oraculo/docs ('' se não existe). */
+export const doc = arquivo => texto(dentro(path.join(ORACULO_DIR, 'docs'), arquivo));
+/** Pedidos manuais do David em oraculo/pedidos: [{ arquivo, bytes, modificado, conteudo }] (conteudo = JSON lido, ou null). */
+export const pedidos = () => listar(path.join(ORACULO_DIR, 'pedidos')).map(f => ({ ...f, conteudo: f.arquivo.endsWith('.json') ? json(path.join(ORACULO_DIR, 'pedidos', f.arquivo)) : null }));
 
 // ---------- configuração não sensível ----------
 const PERMITIDAS = new Set(['CRM_URL', 'REMETENTE', 'ASSINATURA', 'ESPERA_S', 'ESPERA_MIN_S', 'ESPERA_MAX_S', 'ENVIO_GAP_MIN_S', 'ENVIO_GAP_MAX_S', 'MAX_MSG_HORA_NUMERO', 'HUMANO_MIN', 'HORA_INICIO', 'HORA_FIM', 'HORA_FIM_FDS', 'CAMPANHA_FDS', 'MAX_POR_HORA', 'MAX_POR_CONVERSA_DIA', 'MODELO', 'INTERVALO_S',
@@ -150,27 +150,27 @@ function lerEnv(arq) {
     return env;
   }, {});
 }
-/** Configuração do radar que pode ir para a tela.
+/** Configuração do Oráculo que pode ir para a tela.
  *  valores: só as chaves da lista permitida. definidas: para TODAS as chaves do .env, se têm valor (true/false), sem o valor. */
 export function config() {
-  const env = { ...lerEnv(path.join(RADAR_DIR, '.env.example')), ...lerEnv(path.join(RADAR_DIR, '.env')) };
+  const env = { ...lerEnv(path.join(ORACULO_DIR, '.env.example')), ...lerEnv(path.join(ORACULO_DIR, '.env')) };
   return {
     valores: Object.fromEntries(Object.entries(env).filter(([k]) => PERMITIDAS.has(k))),
     definidas: Object.fromEntries(Object.entries(env).map(([k, v]) => [k, v !== ''])),
   };
 }
 
-/** Janela de envio do radar, com os mesmos padrões do radar.mjs: { ini, fim, fimFds, texto }. fimFds = fim do sábado e domingo (sem HORA_FIM_FDS, vale o da semana). */
+/** Janela de envio do Oráculo, com os mesmos padrões do oraculo.mjs: { ini, fim, fimFds, texto }. fimFds = fim do sábado e domingo (sem HORA_FIM_FDS, vale o da semana). */
 export function janela(v = config().valores) {
   const n = (k, padrao) => v[k] === undefined || v[k] === '' ? padrao : +v[k];
   const ini = n('HORA_INICIO', 8), fim = n('HORA_FIM', 21), fimFds = +v.HORA_FIM_FDS || fim;
   return { ini, fim, fimFds, texto: fimFds === fim ? `${ini}h às ${fim}h, todos os dias` : `${ini}h às ${fim}h de segunda a sexta e ${ini}h às ${fimFds}h no sábado e domingo` };
 }
 
-/** Telefones do time que recebem alerta do radar (ALERTA_TELEFONE e ALERTA_PAGO_TELEFONES), só os dígitos.
+/** Telefones do time que recebem alerta do Oráculo (ALERTA_TELEFONE e ALERTA_PAGO_TELEFONES), só os dígitos.
  *  Serve para tirar número interno das contas. Nunca mostrar na tela. */
 export function telefonesInternos() {
-  const env = lerEnv(path.join(RADAR_DIR, '.env'));
+  const env = lerEnv(path.join(ORACULO_DIR, '.env'));
   return [env.ALERTA_TELEFONE, env.ALERTA_PAGO_TELEFONES].join(',').split(/[,;\s]+/).map(s => s.replace(/\D/g, '')).filter(s => s.length >= 8);
 }
 

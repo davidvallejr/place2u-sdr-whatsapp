@@ -7,7 +7,7 @@
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const lerEnv = f => fs.existsSync(f) ? Object.fromEntries(fs.readFileSync(f, 'utf8').split('\n').filter(l => l.includes('=') && !l.trim().startsWith('#')).map(l => [l.slice(0, l.indexOf('=')).trim(), l.slice(l.indexOf('=') + 1).trim()])) : {};
-const ENV = { ...lerEnv(path.join(HERE, '../radar/.env')), ...lerEnv(path.join(HERE, '.env')) };
+const ENV = { ...lerEnv(path.join(HERE, '../oraculo/.env')), ...lerEnv(path.join(HERE, '.env')) };
 const CFG = { acUrl: (ENV.AC_URL || '').replace(/\/$/, ''), acKey: ENV.AC_API_KEY || '', from: ENV.AC_FROM_EMAIL || 'david@place2u.com.br', fromName: ENV.AC_FROM_NAME || 'David do Valle | Place2u', zap: ENV.WHATSAPP || '5513997559198', lote: +(ENV.LOTE || 150), intervalo: +(ENV.INTERVALO_MIN || 40), hIni: +(ENV.HORA_INI || 9), hFim: +(ENV.HORA_FIM || 18) };
 const REC = JSON.parse(fs.readFileSync(path.join(HERE, 'recortes.json'), 'utf8'));
 const P_LEADS = path.join(HERE, 'perdidos.json'), P_EST = path.join(HERE, 'estado.json'), P_LOG = path.join(HERE, 'log', 'envios.jsonl');
@@ -70,7 +70,7 @@ async function montar() {
     seen.add(e); const recorte = recorteDe(motivo, d.value);
     out.push({ deal_id: d.id, contato_id: d.contact.id, nome: d.contact.name, email: e, telefone: (d.contact.phone || '').replace(/\D/g, ''), empresa: d.organization?.name || '', funil: st[d.stage_id] || '', motivo, obs: d.loss_notes || '', valor: d.value, perdido_em: d.updated_at.slice(0, 10), recorte, oferta: REC[recorte].oferta, parcelas: REC[recorte].parcelas, validade: REC[recorte].validade });
   }
-  // snapshot: só cresce (quem já está nele fica, mesmo que tenha reaberto negócio: o radar precisa do contexto BF na conversa); escrita atômica
+  // snapshot: só cresce (quem já está nele fica, mesmo que tenha reaberto negócio: o Oráculo precisa do contexto BF na conversa); escrita atômica
   let antigos = []; try { antigos = fs.existsSync(P_LEADS) ? JSON.parse(fs.readFileSync(P_LEADS, 'utf8')) : []; } catch { antigos = []; }
   const temRecorte = antigos.length && antigos[0].recorte; const conhecidos = new Set(temRecorte ? antigos.map(l => l.email) : []);
   const novos = out.filter(l => !conhecidos.has(l.email)); const final = temRecorte ? antigos.concat(novos) : out;

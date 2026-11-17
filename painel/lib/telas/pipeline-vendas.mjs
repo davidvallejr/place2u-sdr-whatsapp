@@ -1,8 +1,8 @@
-// Auxiliar das telas Pipeline, Vendas e Clientes. Só leitura: CRM (GET) e arquivos do radar. Nada aqui grava nem envia.
+// Auxiliar das telas Pipeline, Vendas e Clientes. Só leitura: CRM (GET) e arquivos do Oráculo. Nada aqui grava nem envia.
 // Um só "base" (cache de 5 min; o servidor aquece ao subir e renova a cada 4 min; vencido, mostra o anterior e renova por trás) alimenta as três telas.
 import * as crm from '../crm.mjs';
 import * as dados from '../dados.mjs';
-import * as radar from '../radar.mjs';
+import * as oraculo from '../oraculo.mjs';
 
 const DIA = 864e5;
 export const LIMITE = 40; // linhas por fila na tela; o total inteiro vai no cabeçalho da fila
@@ -50,7 +50,7 @@ function resumoConversa(ms) {
   return { ultima: ms[0]?.direcao || null, ultimaEntradaEm: ent[0]?.enviada_em || null, ultimaSaidaEm: sai[0]?.enviada_em || null, temEntrada: ent.length > 0, saidaAgenda: sai.some(m => AGENDA.test(m.conteudo || '')) };
 }
 /** Soma meses a uma data ISO e devolve AAAA-MM-DD (Brasília). */
-const somaMeses = (iso, meses) => { const d = new Date(iso); d.setMonth(d.getMonth() + meses); return radar.diaSP(d); };
+const somaMeses = (iso, meses) => { const d = new Date(iso); d.setMonth(d.getMonth() + meses); return oraculo.diaSP(d); };
 
 // ---------- base: uma carga por vez, guardada por 5 min ----------
 let carga = null, guardada = null; // guardada = { B, ate }

@@ -1,7 +1,7 @@
 // Tela /pipeline — Pipeline Review. Só o construtor desta tela edita este arquivo. Contrato em ARQUITETURA.md.
-// Abas Como SDR e Como closer; foto do funil, filas de ação ao vivo do CRM e a análise escrita do radar.
+// Abas Como SDR e Como closer; foto do funil, filas de ação ao vivo do CRM e a análise escrita do Oráculo.
 import * as ui from '../lib/ui.mjs';
-import * as radar from '../lib/radar.mjs';
+import * as oraculo from '../lib/oraculo.mjs';
 import * as L from '../lib/telas/pipeline-vendas.mjs';
 
 const ABAS = [{ id: 'sdr', rotulo: 'Como SDR', funil: 'SDR' }, { id: 'closer', rotulo: 'Como closer', funil: 'Closer' }];
@@ -36,8 +36,8 @@ function cartaoFila(q, filtrado) {
 
 function analise(aba) {
   const [arq, titulo] = ANALISES[aba];
-  const txt = radar.doc(arq);
-  return txt ? ui.h`<details class="analise"><summary>${titulo} (radar/docs/${arq})</summary>${ui.cru(ui.md(txt))}</details>` : ui.aviso(`Não achei a análise ${arq} no radar.`, 'alerta');
+  const txt = oraculo.doc(arq);
+  return txt ? ui.h`<details class="analise"><summary>${titulo} (oraculo/docs/${arq})</summary>${ui.cru(ui.md(txt))}</details>` : ui.aviso(`Não achei a análise ${arq} no Oráculo.`, 'alerta');
 }
 
 export async function tela(ctx) {

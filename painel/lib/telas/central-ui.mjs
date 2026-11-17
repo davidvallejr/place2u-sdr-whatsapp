@@ -66,7 +66,7 @@ export function tabelaReunioes(rs, { vazio = 'Nenhuma reunião.' } = {}) {
   ], rs, { vazio });
 }
 
-/** Resultado em R$ do SDR IA (CRM ao vivo): ganhos, faturamento estimado, em negociação e produto campeão. A = saída de vendas-radar.carregar(). */
+/** Resultado em R$ do SDR IA (CRM ao vivo): ganhos, faturamento estimado, em negociação e produto campeão. A = saída de vendas-oraculo.carregar(). */
 export function kpisResultadoIA(A, { compacto = false } = {}) {
   const T = A.totais, top = A.produtoTop;
   const itens = [

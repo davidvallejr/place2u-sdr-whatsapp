@@ -1,0 +1,14 @@
+# systemd (sem Docker): sudo cp deploy/oraculo.service /etc/systemd/system/ && sudo systemctl enable --now oraculo
+[Unit]
+Description=Oráculo SDR Place2u
+After=network-online.target
+[Service]
+User=oraculo
+WorkingDirectory=/opt/sdr-whatsapp/oraculo
+ExecStart=/usr/bin/node /opt/sdr-whatsapp/oraculo/oraculo.mjs
+Restart=always
+RestartSec=30
+Environment=TZ=America/Sao_Paulo
+Environment=ORACULO_PY=/opt/sdr-whatsapp/inbox/venv/bin/python
+[Install]
+WantedBy=multi-user.target

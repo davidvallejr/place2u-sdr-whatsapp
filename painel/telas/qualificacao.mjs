@@ -76,10 +76,10 @@ function abaConversas(q, linhas) {
     { rotulo: 'O que falta', valor: r => r.icp.falta.length ? r.icp.falta.join('; ') : 'nada' },
   ];
   return h`<section class="cartao">
-    <div class="cartao-topo"><div><h2>Conversas do SDR David</h2><p class="sub">Leads que o radar já atendeu, do maior score ao menor</p></div></div>
+    <div class="cartao-topo"><div><h2>Conversas do SDR David</h2><p class="sub">Leads que o Oráculo já atendeu, do maior score ao menor</p></div></div>
     ${ui.filtros(BASE, { aba: 'conversas', ...(q.f ? { f: q.f } : {}) }, itensFiltro)}
     ${ui.tabela(colunas, filtradas, { vazio: 'Nenhum lead nesta faixa nos últimos 30 dias.' })}
-    ${ui.comoContamos('leads com decisão do radar nos últimos 30 dias. Score de 0 a 100 pelas regras de lib/dados.mjs (função icp). "O que falta" lista o que ainda não está no CRM nem na conversa. Clique no nome para abrir a conversa.')}
+    ${ui.comoContamos('leads com decisão do Oráculo nos últimos 30 dias. Score de 0 a 100 pelas regras de lib/dados.mjs (função icp). "O que falta" lista o que ainda não está no CRM nem na conversa. Clique no nome para abrir a conversa.')}
   </section>`;
 }
 

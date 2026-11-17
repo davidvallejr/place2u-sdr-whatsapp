@@ -1,7 +1,7 @@
 // Tela /email — E-mail marketing. Só o construtor desta tela edita este arquivo. Contrato em ARQUITETURA.md.
-// Só lê arquivos de email-bf (log, recortes.json, perdidos.json, previas) via radar.emailBf(). Nada envia, nada grava.
+// Só lê arquivos de email-bf (log, recortes.json, perdidos.json, previas) via oraculo.emailBf(). Nada envia, nada grava.
 import * as ui from '../lib/ui.mjs';
-import * as radar from '../lib/radar.mjs';
+import * as oraculo from '../lib/oraculo.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
 import * as C from '../lib/telas/canais.mjs';
@@ -21,7 +21,7 @@ const ABAS = [
 const RECORTES_ESPERADOS = ['R1 Entrada', 'R2 Ajuste de ticket', 'R3 Parcelamento', 'R4', 'R5 Migração', 'R6 Prova'];
 
 export async function tela(ctx) {
-  const em = radar.emailBf();
+  const em = oraculo.emailBf();
   const agora = ctx.agora || new Date();
   const atual = ui.abaAtual(ctx.query, ABAS);
   const perdidos = Array.isArray(em.perdidos) ? em.perdidos : [];
@@ -57,8 +57,8 @@ export async function tela(ctx) {
       { rotulo: 'De quem', valor: i => i.q },
     ], [
       ...PRECISA.map(([k, desc]) => ({ o: `${k}: ${desc}`, s: em.chaves?.[k] ? 'preenchida' : 'vazia', t: em.chaves?.[k] ? 'ok' : 'erro', q: 'David (ActiveCampaign, Configurações → Desenvolvedor)' })),
-      { o: 'estado.json do envio (o que já foi sincronizado com o ActiveCampaign)', s: fs.existsSync(path.join(radar.EMAIL_DIR, 'estado.json')) ? 'existe' : 'ainda não existe', t: fs.existsSync(path.join(radar.EMAIL_DIR, 'estado.json')) ? 'ok' : 'morno', q: 'Só aparece depois da primeira sincronização' },
-      { o: 'Lista limpa (sem quem recusou, sem duplicata)', s: 'a fazer', t: 'morno', q: 'Radar e David (plano 6.4: conferência em 16/11)' },
+      { o: 'estado.json do envio (o que já foi sincronizado com o ActiveCampaign)', s: fs.existsSync(path.join(oraculo.EMAIL_DIR, 'estado.json')) ? 'existe' : 'ainda não existe', t: fs.existsSync(path.join(oraculo.EMAIL_DIR, 'estado.json')) ? 'ok' : 'morno', q: 'Só aparece depois da primeira sincronização' },
+      { o: 'Lista limpa (sem quem recusou, sem duplicata)', s: 'a fazer', t: 'morno', q: 'Oráculo e David (plano 6.4: conferência em 16/11)' },
       { o: 'Textos aprovados pelo David (assuntos e corpo dos recortes)', s: 'a conferir', t: 'morno', q: 'David' },
       { o: 'Condição de Black Friday definida (validade 27/11)', s: 'a conferir', t: 'morno', q: 'David' },
       { o: 'Remetente e domínio verificados na conta', s: 'a conferir', t: 'morno', q: 'David' },

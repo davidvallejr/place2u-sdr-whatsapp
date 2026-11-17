@@ -1,8 +1,8 @@
 // Tela /pendencias — O que depende do David. Só o construtor desta tela edita este arquivo. Contrato em ARQUITETURA.md.
-// Fonte: seção 11 do plano (radar/docs) e a configuração do radar (só se está preenchido, nunca o valor).
+// Fonte: seção 11 do plano (oraculo/docs) e a configuração do Oráculo (só se está preenchido, nunca o valor).
 import * as ui from '../lib/ui.mjs';
 import * as d from '../lib/telas/direcao.mjs';
-import * as radar from '../lib/radar.mjs';
+import * as oraculo from '../lib/oraculo.mjs';
 
 const TITULO = 'O que depende do David';
 
@@ -12,7 +12,7 @@ const DESTRAVA = [
   [/Acesso para olhar/i, 'ligar qualquer régua nova sem risco de e-mail em dobro'],
   [/Mercado Pago/i, 'cobrança de verdade da consultoria direta'],
   [/Números de WhatsApp/i, 'saber qual é o número frio e se pode disparar hoje'],
-  [/Infraestrutura/i, 'manter o radar, o n8n e o disco funcionando'],
+  [/Infraestrutura/i, 'manter o Oráculo, o n8n e o disco funcionando'],
   [/condição da Black Friday/i, 'o texto dos e-mails e do SDR David na janela até 27/11'],
   [/Aprovar os textos/i, 'envio dos e-mails e das mensagens do SDR David'],
   [/automações de lead novo/i, 'lead novo sem primeiro contato duplicado'],
@@ -52,12 +52,12 @@ export function itensPlano(texto) {
   return { achou: true, grupos };
 }
 
-// Configuração do radar que depende de decisão ou de conta do David. Mostra só se está preenchido; o valor nunca sai.
-function pendenciasRadar() {
+// Configuração do Oráculo que depende de decisão ou de conta do David. Mostra só se está preenchido; o valor nunca sai.
+function pendenciasOraculo() {
   let cfg = { valores: {}, definidas: {} }, emailChaves = null, pausa = null;
-  try { cfg = radar.config(); } catch { /* segue sem */ }
-  try { emailChaves = radar.emailBf().chaves || {}; } catch { emailChaves = null; }
-  try { pausa = radar.pausas(); } catch { pausa = null; }
+  try { cfg = oraculo.config(); } catch { /* segue sem */ }
+  try { emailChaves = oraculo.emailBf().chaves || {}; } catch { emailChaves = null; }
+  try { pausa = oraculo.pausas(); } catch { pausa = null; }
   const def = k => cfg.definidas?.[k] === true;
   const ativo = k => String(cfg.valores?.[k] ?? '').toLowerCase();
   const acChaves = emailChaves ? ['AC_URL', 'AC_API_KEY', 'AC_FROM_EMAIL', 'AC_FROM_NAME'].filter(k => emailChaves[k] === true).length : null;
@@ -66,43 +66,43 @@ function pendenciasRadar() {
       estado: acChaves == null ? null : acChaves === 4 ? 'ok' : 'falta',
       texto: acChaves == null ? 'Não consegui ler a configuração do e-mail.' : `${acChaves} de 4 preenchidas`,
       destrava: 'todo e-mail: Black Friday, réguas de base fria e lead novo' },
-    { item: 'Mercado Pago em produção', fonte: 'radar/.env: MP_PRODUCAO', estado: ativo('MP_PRODUCAO') === 'sim' ? 'ok' : 'falta',
-      texto: ativo('MP_PRODUCAO') === 'sim' ? 'ligado: o radar manda o link de pagamento ao lead. O modo do Mercado Pago dentro do CRM não é lido aqui' : 'desligado: o radar só avisa o David da venda, sem mandar o link', destrava: 'cobrança de verdade da consultoria direta' },
-    { item: 'Planilha da Black Friday (URL do webhook)', fonte: 'radar/.env: SHEET_WEBHOOK_BF', estado: def('SHEET_WEBHOOK_BF') ? 'ok' : 'falta',
-      texto: def('SHEET_WEBHOOK_BF') ? 'preenchida' : 'vazia: os eventos ficam em planilha-pendente.jsonl', destrava: 'registro dos eventos do radar na planilha' },
-    { item: 'Número de alerta do David', fonte: 'radar/.env: ALERTA_TELEFONE', estado: def('ALERTA_TELEFONE') ? 'ok' : 'falta',
+    { item: 'Mercado Pago em produção', fonte: 'oraculo/.env: MP_PRODUCAO', estado: ativo('MP_PRODUCAO') === 'sim' ? 'ok' : 'falta',
+      texto: ativo('MP_PRODUCAO') === 'sim' ? 'ligado: o Oráculo manda o link de pagamento ao lead. O modo do Mercado Pago dentro do CRM não é lido aqui' : 'desligado: o Oráculo só avisa o David da venda, sem mandar o link', destrava: 'cobrança de verdade da consultoria direta' },
+    { item: 'Planilha da Black Friday (URL do webhook)', fonte: 'oraculo/.env: SHEET_WEBHOOK_BF', estado: def('SHEET_WEBHOOK_BF') ? 'ok' : 'falta',
+      texto: def('SHEET_WEBHOOK_BF') ? 'preenchida' : 'vazia: os eventos ficam em planilha-pendente.jsonl', destrava: 'registro dos eventos do Oráculo na planilha' },
+    { item: 'Número de alerta do David', fonte: 'oraculo/.env: ALERTA_TELEFONE', estado: def('ALERTA_TELEFONE') ? 'ok' : 'falta',
       texto: def('ALERTA_TELEFONE') ? 'preenchido' : 'vazio: sem alerta de agendamento e de humano', destrava: 'alerta de lead quente e de pagamento' },
-    { item: 'Número frio', fonte: 'radar/.env: NUMERO_FRIO', estado: def('NUMERO_FRIO') ? 'ok' : 'falta',
+    { item: 'Número frio', fonte: 'oraculo/.env: NUMERO_FRIO', estado: def('NUMERO_FRIO') ? 'ok' : 'falta',
       texto: def('NUMERO_FRIO') ? 'definido' : 'não definido', destrava: 'abordagem fria (o teto de 10 por dia depende dele)' },
-    { item: 'Radar pausado por risco do número', fonte: 'radar/PAUSADO-RISCO', estado: pausa ? (pausa.pausadoRisco ? 'falta' : 'ok') : null,
+    { item: 'Oráculo pausado por risco do número', fonte: 'oraculo/PAUSADO-RISCO', estado: pausa ? (pausa.pausadoRisco ? 'falta' : 'ok') : null,
       texto: pausa ? (pausa.pausadoRisco ? 'pausa ativa; retoma sozinho ou com rm' : 'sem pausa agora') : 'não consegui ler',
       destrava: 'volta do envio no número com risco' },
   ];
 }
 
-// Situação de um item do plano, cruzada com o que dá para conferir no radar/.env e no email-bf/.env (só se está preenchido, nunca o valor).
+// Situação de um item do plano, cruzada com o que dá para conferir no oraculo/.env e no email-bf/.env (só se está preenchido, nunca o valor).
 // Devolve { tom, selo, nota }. Item sem como conferir fica "pendente no plano".
 function situacaoReal(titulo) {
   let cfg = { valores: {}, definidas: {} }, ac = null;
-  try { cfg = radar.config(); } catch { /* segue sem */ }
-  try { const ch = radar.emailBf().chaves || {}; ac = ['AC_URL', 'AC_API_KEY', 'AC_FROM_EMAIL', 'AC_FROM_NAME'].filter(k => ch[k] === true).length; } catch { ac = null; }
+  try { cfg = oraculo.config(); } catch { /* segue sem */ }
+  try { const ch = oraculo.emailBf().chaves || {}; ac = ['AC_URL', 'AC_API_KEY', 'AC_FROM_EMAIL', 'AC_FROM_NAME'].filter(k => ch[k] === true).length; } catch { ac = null; }
   if (/Chaves do ActiveCampaign/i.test(titulo) && ac != null) return ac === 4 ? { tom: 'ok', selo: 'resolvido', nota: 'as 4 chaves estão preenchidas no e-mail' } : { tom: 'erro', selo: 'pendente', nota: `${ac} de 4 chaves preenchidas no e-mail` };
   if (/Mercado Pago/i.test(titulo)) return String(cfg.valores?.MP_PRODUCAO ?? '').toLowerCase() === 'sim'
-    ? { tom: 'ok', selo: 'ligado no radar', nota: 'MP_PRODUCAO = sim: o radar já manda o link de pagamento ao lead. O texto do plano é de antes disso' }
-    : { tom: 'erro', selo: 'pendente', nota: 'MP_PRODUCAO não está em sim: o radar só avisa o David, sem mandar o link' };
+    ? { tom: 'ok', selo: 'ligado no Oráculo', nota: 'MP_PRODUCAO = sim: o Oráculo já manda o link de pagamento ao lead. O texto do plano é de antes disso' }
+    : { tom: 'erro', selo: 'pendente', nota: 'MP_PRODUCAO não está em sim: o Oráculo só avisa o David, sem mandar o link' };
   if (/Números de WhatsApp/i.test(titulo)) return cfg.definidas?.NUMERO_FRIO === true
-    ? { tom: 'morno', selo: 'em parte', nota: 'o número frio já está definido no radar; o resto do item segue aberto' }
-    : { tom: 'erro', selo: 'pendente', nota: 'número frio ainda não definido no radar' };
+    ? { tom: 'morno', selo: 'em parte', nota: 'o número frio já está definido no Oráculo; o resto do item segue aberto' }
+    : { tom: 'erro', selo: 'pendente', nota: 'número frio ainda não definido no Oráculo' };
   return { tom: 'morno', selo: 'pendente no plano', nota: '' };
 }
 
 export async function tela(ctx) {
-  const cab = ui.cabecalho({ titulo: TITULO, sub: 'Decisões e credenciais que o plano e o radar pedem ao David, com o que cada uma destrava.' });
+  const cab = ui.cabecalho({ titulo: TITULO, sub: 'Decisões e credenciais que o plano e o Oráculo pedem ao David, com o que cada uma destrava.' });
   const texto = d.textoPlano();
   if (!texto) return { titulo: TITULO, html: ui.h`${cab}${d.avisoArquivo()}` };
 
   const it = itensPlano(texto);
-  const radarRows = pendenciasRadar();
+  const oraculoRows = pendenciasOraculo();
   const selo = e => e === 'ok' ? ui.selo('ok', 'ok') : e === 'falta' ? ui.selo('falta', 'erro') : e === 'conferir' ? ui.selo('conferir', 'morno') : ui.selo('não lido', 'neutro');
 
   const blocosPlano = !it.achou
@@ -113,19 +113,19 @@ export async function tela(ctx) {
         { rotulo: 'O que destrava', valor: i => destrava(i.titulo, i.texto) },
         { rotulo: 'Situação', valor: i => { const s = situacaoReal(i.titulo); return ui.h`${ui.selo(s.selo, s.tom)}${s.nota ? ui.h`<br><small class="sub">${s.nota}</small>` : ''}`; } },
       ], g.itens, { vazio: 'Nada neste grupo.' })))}
-      ${ui.comoContamos(`itens numerados da seção 11 de ${d.FONTE_PLANO}, na data do plano (15/11/2026). A situação é conferida na configuração do radar e do e-mail onde dá (ActiveCampaign, Mercado Pago, número frio), sem mostrar valor de chave. Onde não dá, fica "pendente no plano": é o que o plano dizia naquela data, a tela não sabe se você já resolveu.`)}`;
+      ${ui.comoContamos(`itens numerados da seção 11 de ${d.FONTE_PLANO}, na data do plano (15/11/2026). A situação é conferida na configuração do Oráculo e do e-mail onde dá (ActiveCampaign, Mercado Pago, número frio), sem mostrar valor de chave. Onde não dá, fica "pendente no plano": é o que o plano dizia naquela data, a tela não sabe se você já resolveu.`)}`;
 
   return {
     titulo: TITULO,
     html: ui.h`${cab}
       ${blocosPlano}
-      ${ui.cartao('Configuração do radar e do e-mail', ui.h`${ui.tabela([
+      ${ui.cartao('Configuração do Oráculo e do e-mail', ui.h`${ui.tabela([
         { rotulo: 'Item', valor: r => r.item },
         { rotulo: 'Situação', valor: r => selo(r.estado) },
         { rotulo: 'Detalhe', valor: r => r.texto },
         { rotulo: 'O que destrava', valor: r => r.destrava },
         { rotulo: 'Onde fica', valor: r => ui.h`<span class="mudo">${r.fonte}</span>` },
-      ], radarRows)}
+      ], oraculoRows)}
       ${ui.comoContamos('só o que está preenchido ou não. Valores de chave, token e senha nunca aparecem aqui. "não lido" = o arquivo não pôde ser lido agora.')}`)}`,
   };
 }

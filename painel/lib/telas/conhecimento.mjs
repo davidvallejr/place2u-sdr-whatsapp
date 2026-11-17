@@ -1,6 +1,6 @@
-// Apoio das telas Objeções e Playbooks: lê os arquivos de conhecimento do radar (só leitura) e conta objeções.
+// Apoio das telas Objeções e Playbooks: lê os arquivos de conhecimento do Oráculo (só leitura) e conta objeções.
 // Código do construtor dessas telas. Nada aqui escreve em lugar nenhum.
-import * as radar from '../radar.mjs';
+import * as oraculo from '../oraculo.mjs';
 import * as dados from '../dados.mjs';
 import * as crm from '../crm.mjs';
 import * as ui from '../ui.mjs';
@@ -25,9 +25,9 @@ export async function memo(chave, seg, fn) {
   return valor;
 }
 
-/** Texto de um arquivo de conhecimento do radar; '' se não existir ou se o nome for inválido. */
+/** Texto de um arquivo de conhecimento do Oráculo; '' se não existir ou se o nome for inválido. */
 export function lerConhecimento(arquivo) {
-  try { return radar.conhecimentoTexto(arquivo) || ''; } catch { return ''; }
+  try { return oraculo.conhecimentoTexto(arquivo) || ''; } catch { return ''; }
 }
 
 /** Primeira seção "## ..." cujo título bate com a regex. Devolve { titulo, texto } ou null. */
@@ -59,10 +59,10 @@ export function fichasObjecoes(texto = '') {
   return blocos.filter(b => b.fichas.length);
 }
 
-/** Objeções do radar nos últimos 30 dias (log de decisões). Por tag: conversas, as que viraram reunião e usos (decisões com a tag). */
-export function contagemRadar() {
-  return memo('objecoes|radar', 120, () => {
-    const dec = dados.decisoesPorConversa(30), reun = radar.estado().reunioes || {};
+/** Objeções do Oráculo nos últimos 30 dias (log de decisões). Por tag: conversas, as que viraram reunião e usos (decisões com a tag). */
+export function contagemOraculo() {
+  return memo('objecoes|Oráculo', 120, () => {
+    const dec = dados.decisoesPorConversa(30), reun = oraculo.estado().reunioes || {};
     const porTag = Object.fromEntries(TIPOS_OBJECAO.map(t => [t.tag, { conversas: 0, reunioes: 0, usos: 0 }]));
     for (const c of Object.values(dec)) {
       const tags = new Set(c.decisoes.map(d => d.objecao).filter(t => porTag[t]));

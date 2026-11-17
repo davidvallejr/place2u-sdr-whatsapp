@@ -86,7 +86,7 @@ Cada fila tem a regra de seleção, o tamanho e quem faz. As regras viram consul
 - Regra: conversa cuja última mensagem é do lead (direção entrada), sem nenhuma mensagem nossa depois.
 - Tamanho: 14 (frágil). 2 entre 6 e 24 horas; 8 entre 1 e 3 dias; 4 há mais de 3 dias. Dessas, 5 são de contatos do funil SDR e 10 estão em conversa encerrada.
 - O que fazer: responder hoje. Começar pelos 5 do funil SDR e pelos mais recentes.
-- Quem faz: SDR David. Se o radar não respondeu, o registro não diz o motivo (ver seção 5).
+- Quem faz: SDR David. Se o Oráculo não respondeu, o registro não diz o motivo (ver seção 5).
 
 **W2. Retomar conversa morna**
 - Regra: conversa cuja última mensagem é nossa, com mais de 72 horas, e com ao menos uma mensagem do lead antes. Se a última mensagem for do lead, a conversa está na W1.

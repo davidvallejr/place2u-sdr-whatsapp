@@ -8,7 +8,7 @@ export const ROTAS = [
   { rota: '/central/funil', titulo: 'Funil por etapa', grupo: 'Central', icone: 'funil', arquivo: 'telas/central-funil.mjs' },
   { rota: '/central/david', titulo: 'Resultados do SDR David', grupo: 'Central', icone: 'raio', arquivo: 'telas/central-david.mjs' },
   { rota: '/central/inteligencia', titulo: 'Inteligência do SDR IA', grupo: 'Central', icone: 'pulso', arquivo: 'telas/central-inteligencia.mjs' },
-  { rota: '/visao-geral', titulo: 'Visão geral do radar', grupo: 'Operação', icone: 'pulso', arquivo: 'telas/visao-geral.mjs' },
+  { rota: '/visao-geral', titulo: 'Visão geral do Oráculo', grupo: 'Operação', icone: 'pulso', arquivo: 'telas/visao-geral.mjs' },
   { rota: '/atendimento', titulo: 'Atendimento 24/7', grupo: 'Operação', icone: 'chat', arquivo: 'telas/atendimento.mjs' },
   { rota: '/qualificacao', titulo: 'Qualificação (ICP)', grupo: 'Operação', icone: 'alvo', arquivo: 'telas/qualificacao.mjs' },
   { rota: '/objecoes', titulo: 'Objeções', grupo: 'Operação', icone: 'escudo', arquivo: 'telas/objecoes.mjs' },
@@ -28,7 +28,7 @@ export const ROTAS = [
   { rota: '/pendencias', titulo: 'Pendências', grupo: 'Direção', icone: 'lista', arquivo: 'telas/pendencias.mjs' },
   { rota: '/alimentar', titulo: 'Alimentar dados', grupo: 'Empresa', icone: 'mais', arquivo: 'telas/alimentar.mjs', post: true },
   { rota: '/playbooks', titulo: 'Playbooks e produtos', grupo: 'Empresa', icone: 'livro', arquivo: 'telas/playbooks.mjs' },
-  { rota: '/saude', titulo: 'Saúde do radar', grupo: 'Empresa', icone: 'pulso', arquivo: 'telas/saude.mjs' },
+  { rota: '/saude', titulo: 'Saúde do Oráculo', grupo: 'Empresa', icone: 'pulso', arquivo: 'telas/saude.mjs' },
 ];
 /** Nome curto da tela (do arquivo): 'visao-geral', 'atendimento'... Usado para public/telas/<nome>.css e .js. */
 export const nomeDaTela = r => r.arquivo.replace(/^telas\//, '').replace(/\.mjs$/, '');

@@ -1,5 +1,5 @@
 // Ciclos do negócio (lógica do Place Sprints / algoritmo portável) para UM produto que o lead descreveu na conversa.
-// Funções puras, sem rede: o radar passa os números que o LEAD disse e recebe as contas prontas para citar.
+// Funções puras, sem rede: o Oráculo passa os números que o LEAD disse e recebe as contas prontas para citar.
 // Regra de ouro: ausente é null, nunca 0. Conta que depende de dado que falta não sai; o dado vira pergunta.
 // Fontes: conhecimento/fontes-frameworks/{algoritmo-portavel,ciclos-do-negocio-logica,roas-equilibrio-logica,place-sprints-logica}.md
 // Teste: node ciclos.mjs --autoteste

@@ -1,18 +1,18 @@
 // Cliente SÓ DE LEITURA do CRM da Place2u (PostgREST em /rest/v1).
-// Regra dura: este módulo só faz GET no REST. O único POST é o do login (auth/v1/token), igual ao radar.
+// Regra dura: este módulo só faz GET no REST. O único POST é o do login (auth/v1/token), igual ao Oráculo.
 // Não existe e não deve existir função de escrita aqui.
 import fs from 'node:fs';
 import path from 'node:path';
-import { RADAR_DIR } from './radar.mjs';
+import { ORACULO_DIR } from './oraculo.mjs';
 import { semHtml } from './ui.mjs';
 
 const TIMEOUT_MS = 20_000;
 
-// Credenciais: variável de ambiente ganha do radar/.env. Nunca saem deste arquivo.
+// Credenciais: variável de ambiente ganha do oraculo/.env. Nunca saem deste arquivo.
 function segredos() {
   const env = {};
   try {
-    for (const l of fs.readFileSync(path.join(RADAR_DIR, '.env'), 'utf8').split('\n')) {
+    for (const l of fs.readFileSync(path.join(ORACULO_DIR, '.env'), 'utf8').split('\n')) {
       const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/); if (m && !l.trim().startsWith('#')) env[m[1]] = m[2];
     }
   } catch { /* sem .env: vale só o ambiente */ }
@@ -50,7 +50,7 @@ async function token() {
     try {
       if (sessao?.refresh_token) { try { sessao = await pedirToken('refresh_token', { refresh_token: sessao.refresh_token }); return sessao.access_token; } catch { /* cai no login */ } }
       const { email, senha } = segredos();
-      if (!email || !senha) throw new Error('CRM: faltam CRM_EMAIL e CRM_PASSWORD (radar/.env ou ambiente)');
+      if (!email || !senha) throw new Error('CRM: faltam CRM_EMAIL e CRM_PASSWORD (oraculo/.env ou ambiente)');
       sessao = await pedirToken('password', { email, password: senha });
       return sessao.access_token;
     } finally { entrando = null; }
@@ -136,7 +136,7 @@ export async function porIds(tabela, select, coluna, ids, { ttl = 120, extra = '
   return (await Promise.all(partes)).flat();
 }
 
-/** Id do usuário do CRM usado pelo painel (o mesmo do radar). Só o id, nunca o token. */
+/** Id do usuário do CRM usado pelo painel (o mesmo do Oráculo). Só o id, nunca o token. */
 export async function quemSou() { await token(); return { user_id: sessao?.user_id || null }; }
 
 /** Esvazia o cache (uso do integrador e do teste). */

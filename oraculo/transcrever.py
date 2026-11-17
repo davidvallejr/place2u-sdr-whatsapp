@@ -8,6 +8,6 @@ for p in sys.argv[1:]:
     try:
         segs, _ = model.transcribe(p, language="pt", vad_filter=True)
         out[p] = " ".join(s.text.strip() for s in segs)
-    except Exception as e:  # ponytail: áudio corrompido não derruba o radar
+    except Exception as e:  # ponytail: áudio corrompido não derruba o Oráculo
         out[p] = "[áudio não transcrito: %s]" % e
 print(json.dumps(out, ensure_ascii=False))

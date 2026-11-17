@@ -1,5 +1,5 @@
 #!/bin/bash
-# Backup do que NÃO está no GitHub: memória e configuração do radar e do painel.
+# Backup do que NÃO está no GitHub: memória e configuração do Oráculo e do painel.
 # Local: /var/backups/place2u/AAAA-MM-DD_HHMM.tgz (14 dias). Fora do servidor: 1x por dia, cifrado (AES-256, gpg)
 # no branch "backup-cifrado" do próprio repositório privado (só a cópia mais recente; o histórico fica no servidor).
 # Senha da cifra: /root/.config/place2u-backup.senha (guarde uma cópia FORA do servidor: sem ela o backup não abre).
@@ -12,10 +12,10 @@ mkdir -p "$DEST"; chmod 700 "$DEST"
 ARQ="$DEST/$(date +%Y-%m-%d_%H%M).tgz"
 cd /
 LISTA=()
-for p in "$BASE"/radar/.env "$BASE"/radar/claude.env "$BASE"/radar/estado*.json "$BASE"/radar/aprendizados.* "$BASE"/radar/agendamentos.md \
-         "$BASE"/radar/risco.md "$BASE"/radar/avisos-vendedor.json "$BASE"/radar/pedidos "$BASE"/radar/planilha-pendente.jsonl "$BASE"/radar/PAUSADO* \
-         "$BASE"/radar/log "$BASE"/painel/dados "$BASE"/email-bf/.env "$BASE"/email-bf/estado.json "$BASE"/email-bf/perdidos.json \
-         /etc/place2u-painel.env /etc/systemd/system/radar.service /etc/systemd/system/place2u-painel.service /etc/systemd/system/place2u-backup.*; do
+for p in "$BASE"/oraculo/.env "$BASE"/oraculo/claude.env "$BASE"/oraculo/estado*.json "$BASE"/oraculo/aprendizados.* "$BASE"/oraculo/agendamentos.md \
+         "$BASE"/oraculo/risco.md "$BASE"/oraculo/avisos-vendedor.json "$BASE"/oraculo/pedidos "$BASE"/oraculo/planilha-pendente.jsonl "$BASE"/oraculo/PAUSADO* \
+         "$BASE"/oraculo/log "$BASE"/painel/dados "$BASE"/email-bf/.env "$BASE"/email-bf/estado.json "$BASE"/email-bf/perdidos.json \
+         /etc/place2u-painel.env /etc/systemd/system/oraculo.service /etc/systemd/system/place2u-painel.service /etc/systemd/system/place2u-backup.*; do
   [ -e "$p" ] && LISTA+=("${p#/}")
 done
 umask 077; tar czf "$ARQ" "${LISTA[@]}"
@@ -28,7 +28,7 @@ if [ "${1:-}" = "--fora-agora" ] || [ ! -f "$MARCA" ] || [ $(( $(date +%s) - $(s
   G="$DEST/git"
   if [ ! -d "$G/.git" ]; then git init -q "$G"; git -C "$G" remote add origin "$(git -C "$BASE" remote get-url origin)"; fi
   gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-file "$SENHA" -o "$G/place2u.tgz.gpg" "$ARQ"
-  printf 'Backup cifrado do radar/painel Place2u (%s). Abrir: gpg -d --batch --passphrase-file SENHA place2u.tgz.gpg | tar xzf - -C /\n' "$(date -Iseconds)" > "$G/LEIA.txt"
+  printf 'Backup cifrado do oraculo/painel Place2u (%s). Abrir: gpg -d --batch --passphrase-file SENHA place2u.tgz.gpg | tar xzf - -C /\n' "$(date -Iseconds)" > "$G/LEIA.txt"
   cd "$G"; git checkout -q --orphan tmp 2>/dev/null || git checkout -q tmp; git add -A
   git -c user.name="Backup Place2u" -c user.email="david@place2u.com.br" commit -q -m "backup cifrado $(date +%Y-%m-%d_%H%M)"
   git branch -M backup-cifrado; git push -q -f origin backup-cifrado

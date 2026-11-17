@@ -3,8 +3,8 @@
 //   conhecimento/crm/ganhos.json           um registro por ganho, sem dado pessoal (INTERNO)
 //   conhecimento/crm/ganhos-padroes.md     quem compra, o que, quanto tempo, de onde, dores, objeções, sinais (INTERNO)
 //   conhecimento/crm/ganhos-por-perfil.md  um bloco por canal × faixa com 5+ ganhos (INTERNO)
-// Rodar: node radar/ganhos.mjs        Autoteste: node radar/ganhos.mjs --teste
-// Não importa radar.mjs (ele sobe o serviço). Login próprio por senha: não usa nem renova a sessão do radar.
+// Rodar: node oraculo/ganhos.mjs        Autoteste: node oraculo/ganhos.mjs --teste
+// Não importa oraculo.mjs (ele sobe o serviço). Login próprio por senha: não usa nem renova a sessão do Oráculo.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -122,7 +122,7 @@ for (const f of ['.env.example', '.env']) {
 const URL_CRM = env.CRM_URL || 'https://crm.place2u.com.br';
 let anon, tk;
 async function entrar() {
-  if (!env.CRM_EMAIL || !env.CRM_PASSWORD) throw new Error('Preencha CRM_EMAIL e CRM_PASSWORD em radar/.env');
+  if (!env.CRM_EMAIL || !env.CRM_PASSWORD) throw new Error('Preencha CRM_EMAIL e CRM_PASSWORD em oraculo/.env');
   const html = await (await fetch(URL_CRM + '/')).text();
   const js = await (await fetch(URL_CRM + html.match(/\/assets\/index-[^"]+\.js/)[0])).text();
   anon = js.match(/eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/)[0];
@@ -242,7 +242,7 @@ function padroes(G, P, cases) {
   const PN = P.filter(r => r.funil !== 'Growth');
   const L = [];
   const med = (l, k) => mediana(l.map(r => r[k]));
-  L.push(`# Ganhos do CRM — padrões para o SDR`, '', `Gerado por radar/ganhos.mjs em ${HOJE}. **INTERNO**: números para o raciocínio do SDR. Ao lead, nunca citar valores, nomes de clientes, closers nem taxas. Base menor que 30 = frágil. Correlação, não causa.`, '');
+  L.push(`# Ganhos do CRM — padrões para o SDR`, '', `Gerado por oraculo/ganhos.mjs em ${HOJE}. **INTERNO**: números para o raciocínio do SDR. Ao lead, nunca citar valores, nomes de clientes, closers nem taxas. Base menor que 30 = frágil. Correlação, não causa.`, '');
   L.push(`**Base:** ${G.length} ganhos (${N.length} venda nova nos funis Closer/SDR, ${GR.length} Growth = renovação/expansão da base) contra ${PN.length} perdidos de venda nova. Taxa de ganho = ganhos ÷ (ganhos + perdidos) onde o campo foi preenchido.`, '');
   L.push('## Quem compra (venda nova)');
   const preench = k => N.filter(r => r[k] != null && (!Array.isArray(r[k]) || r[k].length)).length;
@@ -325,7 +325,7 @@ const PERGUNTAS = {
   status: 'Qual o melhor horário para os 15 minutos com o especialista? Posso te confirmar no dia?',
 };
 function porPerfil(N, PN) {
-  const L = ['# Ganhos por perfil (canal × faixa de faturamento)', '', `Gerado por radar/ganhos.mjs em ${HOJE}. **INTERNO.** Venda nova (sem Growth). Só combinações com 5+ ganhos; menos de 30 = frágil. Entregue ao SDR apenas o bloco do perfil do lead. Valores são referência interna: ao lead, preço só quando estiver quente.`, ''];
+  const L = ['# Ganhos por perfil (canal × faixa de faturamento)', '', `Gerado por oraculo/ganhos.mjs em ${HOJE}. **INTERNO.** Venda nova (sem Growth). Só combinações com 5+ ganhos; menos de 30 = frágil. Entregue ao SDR apenas o bloco do perfil do lead. Valores são referência interna: ao lead, preço só quando estiver quente.`, ''];
   const chave = r => r.canal_perfil && r.faixa ? `${r.canal_perfil} | ${r.faixa}` : null;
   const blocos = contar(N, chave).filter(([, n]) => n >= 5);
   for (const [k, n] of blocos) {

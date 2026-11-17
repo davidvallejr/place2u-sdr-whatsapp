@@ -1,5 +1,5 @@
 // Tela /plano — Plano diretor. Só o construtor desta tela edita este arquivo. Contrato em ARQUITETURA.md.
-// Fonte: radar/docs/plano-diretor-comercial.md, lido por seção a cada abertura.
+// Fonte: oraculo/docs/plano-diretor-comercial.md, lido por seção a cada abertura.
 import * as ui from '../lib/ui.mjs';
 import * as d from '../lib/telas/direcao.mjs';
 
@@ -19,7 +19,7 @@ function partesResumo(texto) {
 }
 
 export async function tela(ctx) {
-  const cab = ui.cabecalho({ titulo: TITULO, sub: 'Resumo, pilares, as 5 ações e o plano de 30, 60 e 90 dias. Texto lido do plano do radar ao abrir a tela.' });
+  const cab = ui.cabecalho({ titulo: TITULO, sub: 'Resumo, pilares, as 5 ações e o plano de 30, 60 e 90 dias. Texto lido do plano do Oráculo ao abrir a tela.' });
   const t = d.textoPlano();
   if (!t) return { titulo: TITULO, html: ui.h`${cab}${d.avisoArquivo()}` };
 

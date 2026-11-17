@@ -1,21 +1,21 @@
-// Vendas que saíram de reuniões marcadas pelo SDR David (radar). Só leitura do CRM.
-// Atribuição: reunião do radar (nota "Agendado por…" no CRM ou registro do radar) → negócio da reunião (deal_id)
+// Vendas que saíram de reuniões marcadas pelo SDR David (Oráculo). Só leitura do CRM.
+// Atribuição: reunião do Oráculo (nota "Agendado por…" no CRM ou registro do Oráculo) → negócio da reunião (deal_id)
 // e, se o closer abriu outro negócio para o mesmo contato depois da reunião ser marcada, esse também conta.
 import * as crm from '../crm.mjs';
 import * as dados from '../dados.mjs';
 
 const DIA = 864e5;
-export const JANELA_DIAS = 180; // reuniões do radar marcadas para os últimos 180 dias em diante
+export const JANELA_DIAS = 180; // reuniões do Oráculo marcadas para os últimos 180 dias em diante
 
 /** Função pura. reunioes: saída de dados.reunioes().todas; negocios: [{ id, title, value, status, responsible, contact_id, created_at, won_at, updated_at }].
  *  Devolve { reunioes, vendas, abertas, perdidas, semNegocio, porCloser, totais }. */
 export function atribuir(reunioes, negocios, produtosPorNegocio = {}, agora = Date.now()) {
-  const doRadar = reunioes.filter(r => r.doRadar && r.resultado?.tipo !== 'cancelada');
+  const doOraculo = reunioes.filter(r => r.doOraculo && r.resultado?.tipo !== 'cancelada');
   const porId = new Map(negocios.map(d => [d.id, d]));
   const porContato = new Map(); for (const d of negocios) if (d.contact_id) (porContato.get(d.contact_id) || porContato.set(d.contact_id, []).get(d.contact_id)).push(d);
-  const visto = new Map(); // negócio -> linha (um negócio conta uma vez, pela primeira reunião do radar)
+  const visto = new Map(); // negócio -> linha (um negócio conta uma vez, pela primeira reunião do Oráculo)
   const semNegocio = [];
-  for (const r of [...doRadar].sort((a, b) => new Date(a.marcadaEm || a.quando) - new Date(b.marcadaEm || b.quando))) {
+  for (const r of [...doOraculo].sort((a, b) => new Date(a.marcadaEm || a.quando) - new Date(b.marcadaEm || b.quando))) {
     const marcada = new Date(r.marcadaEm || r.quando).getTime();
     const cands = new Map();
     if (r.negocioId && porId.has(r.negocioId)) cands.set(r.negocioId, porId.get(r.negocioId));
@@ -24,7 +24,7 @@ export function atribuir(reunioes, negocios, produtosPorNegocio = {}, agora = Da
     for (const d of cands.values()) {
       if (visto.has(d.id)) continue;
       const ganhoEm = d.status === 'won' ? (d.won_at || d.updated_at) : null;
-      if (ganhoEm && new Date(ganhoEm).getTime() < marcada - DIA) continue; // ganho antes da reunião do radar: não é venda do David
+      if (ganhoEm && new Date(ganhoEm).getTime() < marcada - DIA) continue; // ganho antes da reunião do Oráculo: não é venda do David
       const prods = produtosPorNegocio[d.id] || [], somaProd = prods.reduce((t, x) => t + (Number(x.valor) || 0), 0);
       visto.set(d.id, {
         negocioId: d.id, titulo: d.title || r.nome, valor: Number(d.value || 0) || somaProd, prob: d.probability == null ? null : Number(d.probability), status: d.status, closer: d.responsible || r.closer || '(sem dono)',
@@ -38,21 +38,21 @@ export function atribuir(reunioes, negocios, produtosPorNegocio = {}, agora = Da
   const vendas = linhas.filter(l => l.status === 'won').sort((a, b) => new Date(b.ganhoEm) - new Date(a.ganhoEm));
   const abertas = linhas.filter(l => l.status === 'open').sort((a, b) => new Date(a.reuniao) - new Date(b.reuniao));
   const perdidas = linhas.filter(l => l.status === 'lost').sort((a, b) => new Date(b.atualizadoEm) - new Date(a.atualizadoEm));
-  const realizadas = doRadar.filter(r => new Date(r.quando).getTime() <= agora && !['no_show', 'por_acontecer'].includes(r.resultado?.tipo));
+  const realizadas = doOraculo.filter(r => new Date(r.quando).getTime() <= agora && !['no_show', 'por_acontecer'].includes(r.resultado?.tipo));
   const soma = arr => arr.reduce((s, l) => s + l.valor, 0);
   const porCloser = {};
-  for (const r of doRadar) { const c = (porCloser[r.closer || '(sem dono)'] ||= { closer: r.closer || '(sem dono)', reunioes: 0, realizadas: 0, noShow: 0, vendas: 0, valor: 0, abertas: 0, perdidas: 0 }); c.reunioes++; if (realizadas.includes(r)) c.realizadas++; if (r.resultado?.tipo === 'no_show') c.noShow++; }
+  for (const r of doOraculo) { const c = (porCloser[r.closer || '(sem dono)'] ||= { closer: r.closer || '(sem dono)', reunioes: 0, realizadas: 0, noShow: 0, vendas: 0, valor: 0, abertas: 0, perdidas: 0 }); c.reunioes++; if (realizadas.includes(r)) c.realizadas++; if (r.resultado?.tipo === 'no_show') c.noShow++; }
   for (const l of linhas) { const c = (porCloser[l.closer] ||= { closer: l.closer, reunioes: 0, realizadas: 0, noShow: 0, vendas: 0, valor: 0, abertas: 0, perdidas: 0 }); if (l.status === 'won') { c.vendas++; c.valor += l.valor; } else if (l.status === 'open') c.abertas++; else if (l.status === 'lost') c.perdidas++; }
   const mediana = a => { const x = a.filter(v => v != null).sort((p, q) => p - q); if (!x.length) return null; const m = x.length >> 1; return x.length % 2 ? x[m] : Math.round((x[m - 1] + x[m]) / 2); };
   const ponderado = abertas.reduce((t, l) => t + l.valor * (l.prob || 0) / 100, 0);
   const ranking = arr => { const m = {}; for (const l of arr) for (const nome of (l.produtos.length ? l.produtos : ['(sem produto no negócio)'])) { const o = (m[nome] ||= { nome, n: 0, valor: 0 }); o.n++; o.valor += l.valor / Math.max(1, l.produtos.length); } return Object.values(m).sort((a, b) => b.n - a.n || b.valor - a.valor); };
   const rankVendas = ranking(vendas), rankAbertas = ranking(abertas);
   return {
-    reunioes: doRadar, vendas, abertas, perdidas, semNegocio, rankVendas, rankAbertas,
+    reunioes: doOraculo, vendas, abertas, perdidas, semNegocio, rankVendas, rankAbertas,
     produtoTop: rankVendas.find(x => !x.nome.startsWith('(')) ? { ...rankVendas.find(x => !x.nome.startsWith('(')), fonte: 'ganhos' } : rankAbertas.find(x => !x.nome.startsWith('(')) ? { ...rankAbertas.find(x => !x.nome.startsWith('(')), fonte: 'em negociação' } : null,
     porCloser: Object.values(porCloser).sort((a, b) => b.valor - a.valor || b.vendas - a.vendas || b.reunioes - a.reunioes),
     totais: {
-      reunioes: doRadar.length, realizadas: realizadas.length, noShow: doRadar.filter(r => r.resultado?.tipo === 'no_show').length, futuras: doRadar.filter(r => r.resultado?.tipo === 'por_acontecer').length,
+      reunioes: doOraculo.length, realizadas: realizadas.length, noShow: doOraculo.filter(r => r.resultado?.tipo === 'no_show').length, futuras: doOraculo.filter(r => r.resultado?.tipo === 'por_acontecer').length,
       vendas: vendas.length, valor: soma(vendas), ticket: vendas.length ? soma(vendas) / vendas.length : 0, emNegociacao: soma(abertas), ponderado, estimado: soma(vendas) + ponderado, semProb: abertas.filter(l => !l.prob).length, diasMediana: mediana(vendas.map(v => v.diasAteVenda)),
       conversao: realizadas.length ? vendas.length / realizadas.length : 0,
     },
@@ -62,11 +62,11 @@ export function atribuir(reunioes, negocios, produtosPorNegocio = {}, agora = Da
 /** Lê do CRM e atribui. Cache curto via dados.reunioes e crm.get. */
 export async function carregar(agora = Date.now()) {
   const R = await dados.reunioes({ diasAtras: JANELA_DIAS });
-  const doRadar = R.todas.filter(r => r.doRadar);
+  const doOraculo = R.todas.filter(r => r.doOraculo);
   const sel = 'id,title,value,status,responsible,contact_id,created_at,won_at,updated_at,probability';
   const [porNeg, porCont] = await Promise.all([
-    crm.porIds('deals', sel, 'id', doRadar.map(r => r.negocioId), { ttl: 180 }),
-    crm.porIds('deals', sel, 'contact_id', doRadar.map(r => r.contatoId), { ttl: 180 }),
+    crm.porIds('deals', sel, 'id', doOraculo.map(r => r.negocioId), { ttl: 180 }),
+    crm.porIds('deals', sel, 'contact_id', doOraculo.map(r => r.contatoId), { ttl: 180 }),
   ]);
   const negocios = [...new Map([...porNeg, ...porCont].map(d => [d.id, d])).values()];
   const ids = negocios.filter(d => d.status !== 'lost').map(d => d.id);

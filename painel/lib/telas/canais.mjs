@@ -1,20 +1,20 @@
 // Código das telas de canais (Abordagem ativa, E-mail marketing, Reengajamento). Só o construtor de canais edita este arquivo.
-// Só leitura: CRM por crm.mjs (GET) e arquivos do radar/email por radar.mjs. Nada aqui grava no CRM nem envia mensagem.
+// Só leitura: CRM por crm.mjs (GET) e arquivos do oraculo/email por oraculo.mjs. Nada aqui grava no CRM nem envia mensagem.
 import * as crm from '../crm.mjs';
 import * as dados from '../dados.mjs';
-import * as radar from '../radar.mjs';
+import * as oraculo from '../oraculo.mjs';
 import * as ui from '../ui.mjs';
 import * as L from './pipeline-vendas.mjs';
 
 export const DIA = 864e5;
 
 /** Dia da semana em Brasília (0 = domingo). */
-export const diaSemanaSP = (agora = new Date()) => new Date(radar.diaSP(agora) + 'T12:00:00-03:00').getDay();
+export const diaSemanaSP = (agora = new Date()) => new Date(oraculo.diaSP(agora) + 'T12:00:00-03:00').getDay();
 
 // ---------- plano diretor, seção 6 (lido do arquivo, não copiado) ----------
 /** Tabelas da seção 6 do plano diretor: [{ cabecalho: [...], linhas: [[...], ...] }]. Vazio se o arquivo não existe. */
 export function tabelasDoPlano() {
-  const txt = radar.doc('plano-diretor-comercial.md') || '';
+  const txt = oraculo.doc('plano-diretor-comercial.md') || '';
   const sec = txt.split(/^## /m).find(s => /^6\. /.test(s)) || '';
   const tabelas = []; let atual = null;
   for (const l of sec.split('\n')) {
@@ -143,12 +143,12 @@ export async function cartaoFilas(titulo, ids, { sub = '', nota = '' } = {}) {
   return ui.cartao(titulo, corpo, { sub });
 }
 
-// ---------- leitura de arquivos do radar ----------
+// ---------- leitura de arquivos do Oráculo ----------
 /** Data (AAAA-MM-DD, Brasília) N dias atrás. */
-export const diaAtras = (n, agora = new Date()) => radar.diaSP(new Date(agora).getTime() - n * DIA);
-/** Teto frio do dia e a conta dele, igual ao radar (min de DISPARO_MAX_DIA e DISPARO_INSCRITOS_MAX; padrões 20 e 10). */
+export const diaAtras = (n, agora = new Date()) => oraculo.diaSP(new Date(agora).getTime() - n * DIA);
+/** Teto frio do dia e a conta dele, igual ao Oráculo (min de DISPARO_MAX_DIA e DISPARO_INSCRITOS_MAX; padrões 20 e 10). */
 export function configFrio() {
-  const v = radar.config().valores;
+  const v = oraculo.config().valores;
   const num = (k, p) => (v[k] === undefined || v[k] === '' || isNaN(+v[k]) ? p : +v[k]);
   return {
     teto: Math.min(num('DISPARO_MAX_DIA', 20), num('DISPARO_INSCRITOS_MAX', 10)),
@@ -158,18 +158,18 @@ export function configFrio() {
     aquecimentoDias: num('WARMUP_DIAS', 7),
   };
 }
-/** Telefone do estado do radar: 55 + DDD + número (mesma regra do radar). */
+/** Telefone do estado do Oráculo: 55 + DDD + número (mesma regra do Oráculo). */
 export const telNorm = s => { const d = String(s || '').replace(/\D/g, ''); return d.length === 10 || d.length === 11 ? '55' + d : d; };
-/** Envios frios de um dia: disparos (inscritos, perdidos, 40k), boas-vindas e campanha de reengajar. Mesma conta do teto do radar, sem o que está reservado.
+/** Envios frios de um dia: disparos (inscritos, perdidos, 40k), boas-vindas e campanha de reengajar. Mesma conta do teto do Oráculo, sem o que está reservado.
  *  A campanha também grava em estado.disparos; por isso um telefone conta uma vez só. */
 export function enviosFriosDoDia(estado, dia) {
-  const doDia = t => !!t && radar.diaSP(t) === dia;
+  const doDia = t => !!t && oraculo.diaSP(t) === dia;
   const tels = new Set(Object.entries(estado.disparos || {}).filter(([, x]) => !x.pulado && doDia(x.t)).map(([tel]) => tel));
   for (const l of estado.campanha?.levas || []) for (const i of l.itens || []) if (i.status === 'enviado' && doDia(i.enviado_em)) tels.add(String(i.tel));
   return tels.size + Object.values(estado.boasvindas || {}).filter(x => !x.pulado && doDia(x.t)).length;
 }
 /** Teto frio de um dia, a conta única das telas Abordagem e Indicadores: { teto, usados, reservados, livre }. Reservados = horários pendentes do disparo de inscritos. */
-export function tetoFrioDoDia(dia = radar.diaSP(), estado = radar.estado()) {
+export function tetoFrioDoDia(dia = oraculo.diaSP(), estado = oraculo.estado()) {
   const teto = configFrio().teto, usados = enviosFriosDoDia(estado, dia), d = estado.disparo_inscritos?.[dia];
   const reservados = d && !d.pausado ? (d.agenda || []).filter(s => s.status === 'pendente').length : 0;
   return { teto, usados, reservados, livre: Math.max(0, teto - usados - reservados) };

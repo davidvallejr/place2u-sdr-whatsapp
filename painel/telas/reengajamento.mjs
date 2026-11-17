@@ -1,7 +1,7 @@
 // Tela /reengajamento — Reengajamento e perdidos. Só o construtor desta tela edita este arquivo. Contrato em ARQUITETURA.md.
-// CRM só leitura (GET, via lib/telas/canais.mjs, com cache de 5 min) e arquivos do radar (plano diretor, seção 6). Nada grava nem envia.
+// CRM só leitura (GET, via lib/telas/canais.mjs, com cache de 5 min) e arquivos do Oráculo (plano diretor, seção 6). Nada grava nem envia.
 import * as ui from '../lib/ui.mjs';
-import * as radar from '../lib/radar.mjs';
+import * as oraculo from '../lib/oraculo.mjs';
 import * as dados from '../lib/dados.mjs';
 import * as C from '../lib/telas/canais.mjs';
 import * as crm from '../lib/crm.mjs';
@@ -22,7 +22,7 @@ export async function tela(ctx) {
   });
 
   let lista = null, erroCRM = null;
-  // a aba Campanha lê o estado do radar: não espera a lista de perdidos (10 s a frio) e abre mesmo sem o CRM
+  // a aba Campanha lê o estado do Oráculo: não espera a lista de perdidos (10 s a frio) e abre mesmo sem o CRM
   if (atual !== 'campanha') try { lista = await C.perdidosCRM(); } catch (e) { erroCRM = e; console.error('[reengajamento] CRM:', e); }
   if (erroCRM) {
     return { titulo: 'Reengajamento', html: ui.h`${cabecalho}${ui.aviso('O CRM não respondeu agora, então esta tela não tem os perdidos. Ela tenta de novo sozinha quando a próxima consulta rodar. Veja o terminal do painel para o erro.', 'erro')}` };
@@ -38,10 +38,10 @@ export async function tela(ctx) {
   return { titulo: 'Reengajamento', html: ui.h`${cabecalho}${ui.abas('/reengajamento', abas, atual)}${corpo}` };
 }
 
-// ---------- campanha de reengajar (estado.campanha do radar; a conta e o HTML ficam em lib/telas/campanha.mjs) ----------
+// ---------- campanha de reengajar (estado.campanha do Oráculo; a conta e o HTML ficam em lib/telas/campanha.mjs) ----------
 async function abaCampanha(agora) {
-  const camp = radar.estado().campanha || null; // lido do estado.json a cada abertura (só relê o arquivo quando ele muda): a fila bate com o radar na hora
-  // quem respondeu depois do envio: uma consulta ao CRM (GET) pelas conversas dos enviados. Se falhar, vale o número que o radar gravou na leva.
+  const camp = oraculo.estado().campanha || null; // lido do estado.json a cada abertura (só relê o arquivo quando ele muda): a fila bate com o Oráculo na hora
+  // quem respondeu depois do envio: uma consulta ao CRM (GET) pelas conversas dos enviados. Se falhar, vale o número que o Oráculo gravou na leva.
   const enviados = (camp?.levas || []).flatMap(l => l.itens || []).filter(i => i.status === 'enviado' && i.conversa_id && i.enviado_em);
   let respondeu = null;
   if (enviados.length) try {
@@ -51,7 +51,7 @@ async function abaCampanha(agora) {
     respondeu = new Set(enviados.filter(i => msgs.some(m => m.conversa_id === i.conversa_id && m.enviada_em > i.enviado_em)).map(i => i.conversa_id));
   } catch (e) { console.error('[reengajamento] respostas da campanha:', e); }
   else respondeu = new Set();
-  return K.html(K.resumo(camp, K.cfgDoRadar(agora), agora, respondeu));
+  return K.html(K.resumo(camp, K.cfgDoOraculo(agora), agora, respondeu));
 }
 
 // ---------- grupos por motivo (mesma conta nas duas abas) ----------
@@ -151,7 +151,7 @@ async function abaReativacao() {
   }
   const etapas = [...porEtapa.values()].sort((a, b) => a.ordem - b.ordem);
   const total = abertos.length, valor = abertos.reduce((s, n) => s + (n.valor || 0), 0);
-  const plano = radar.doc('plano-diretor-comercial.md') || '';
+  const plano = oraculo.doc('plano-diretor-comercial.md') || '';
   const paragrafo = (plano.match(/### 6\.5[^\n]*\n+([\s\S]*?)(?=\n---|\n##|$)/)?.[1] || '').trim();
   const kpis = ui.grade(3, [
     ui.kpi({ rotulo: 'Negócios abertos na Reativação', valor: ui.num(total), destaque: true, icone: 'ciclo', como: `negócios abertos em funil(s) cujo nome contém "Reativação" (${reativacao.map(x => x.nome).join(', ') || 'nenhum'}). Ao vivo do CRM, cache de 2 min.` }),

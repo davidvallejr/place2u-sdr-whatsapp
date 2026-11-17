@@ -2,7 +2,7 @@
 import * as ui from '../lib/ui.mjs';
 import * as C from '../lib/telas/central.mjs';
 import * as V from '../lib/telas/central-ui.mjs';
-import * as VR from '../lib/telas/vendas-radar.mjs';
+import * as VR from '../lib/telas/vendas-oraculo.mjs';
 
 export async function tela(ctx) {
   const D = await C.carregar(ctx.agora), hoje = C.diaSP(ctx.agora), agora = ctx.agora;
@@ -46,7 +46,7 @@ export async function tela(ctx) {
         ui.numero({ valor: ui.num(ia.length), rotulo: 'reuniões marcadas' }),
         ui.numero({ valor: ui.num(ia.filter(r => r.status === 'realizada').length), rotulo: 'realizadas' }),
         ui.numero({ valor: ui.num(ia.filter(r => C.AVANCOU.has(r.etapa)).length), rotulo: 'em negociação ou além' }),
-      ])}${ui.comoContamos('reuniões em que "Quem agendou" é o SDR David (IA) ou "Radar IA (David via WhatsApp)". Manual do David no CRM não entra aqui.')}`, { acao: ui.botao('Resultados do David', '/central/david') })}
+      ])}${ui.comoContamos('reuniões em que "Quem agendou" é o SDR David (IA) ou "Oráculo IA (David via WhatsApp)". Manual do David no CRM não entra aqui.')}`, { acao: ui.botao('Resultados do David', '/central/david') })}
     </div>`,
   };
 }

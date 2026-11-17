@@ -1,13 +1,13 @@
-import { atribuir } from './lib/telas/vendas-radar.mjs';
+import { atribuir } from './lib/telas/vendas-oraculo.mjs';
 const ag = Date.parse('2026-11-20T12:00:00Z');
-const R = (o) => ({ doRadar: true, closer: 'Amanda Augusto', resultado: { tipo: 'feita' }, marcadaEm: '2026-11-13T19:00:00Z', ...o });
+const R = (o) => ({ doOraculo: true, closer: 'Amanda Augusto', resultado: { tipo: 'feita' }, marcadaEm: '2026-11-13T19:00:00Z', ...o });
 const reunioes = [
   R({ id: 'a1', quando: '2026-11-14T14:00:00Z', negocioId: 'd1', contatoId: 'c1', nome: 'Matheus' }),               // ganho no próprio negócio
   R({ id: 'a2', quando: '2026-11-16T19:00:00Z', negocioId: 'd2', contatoId: 'c2', nome: 'Guilherme', closer: 'Ricardo Gomes' }), // closer abriu negócio novo d3 e ganhou
   R({ id: 'a3', quando: '2026-11-17T18:00:00Z', negocioId: null, contatoId: 'c4', nome: 'Fabio', resultado: { tipo: 'no_show' } }), // ganho antigo do contato: não conta
   R({ id: 'a4', quando: '2026-11-25T18:00:00Z', negocioId: 'd5', contatoId: 'c5', nome: 'Futuro', resultado: { tipo: 'por_acontecer' } }),
   R({ id: 'a5', quando: '2026-11-15T18:00:00Z', negocioId: 'd6', contatoId: 'c6', nome: 'Cancelado', resultado: { tipo: 'cancelada' } }),
-  { id: 'a6', doRadar: false, quando: '2026-11-15T18:00:00Z', negocioId: 'd7', contatoId: 'c7', closer: 'Luis', resultado: { tipo: 'feita' } },
+  { id: 'a6', doOraculo: false, quando: '2026-11-15T18:00:00Z', negocioId: 'd7', contatoId: 'c7', closer: 'Luis', resultado: { tipo: 'feita' } },
 ];
 const negocios = [
   { id: 'd1', title: 'Matheus Co', value: 3600, status: 'won', responsible: 'Amanda Augusto', contact_id: 'c1', created_at: '2026-11-13T19:00:00Z', won_at: '2026-11-15T12:00:00Z' },

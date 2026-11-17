@@ -1,10 +1,10 @@
-// Dados da Sala de guerra (tela Visão geral) e de parte da Agenda. Só leitura: CRM por GET e arquivos do radar.
+// Dados da Sala de guerra (tela Visão geral) e de parte da Agenda. Só leitura: CRM por GET e arquivos do Oráculo.
 // Cada parte é uma função própria: a tela embrulha cada uma com ui.bloco, então uma falha não derruba as outras.
 // ponytail: cache curto por função (60 a 300 s); o CRM é consultado só quando o cache venceu.
 import crypto from 'node:crypto';
 import * as dados from '../dados.mjs';
 import * as crm from '../crm.mjs';
-import * as radar from '../radar.mjs';
+import * as oraculo from '../oraculo.mjs';
 
 const DIA = 864e5;
 const memo = dados.memo; // cache por chave, o mesmo de dados.mjs
@@ -26,7 +26,7 @@ export function confirmacaoDos(negocioIds) {
   });
 }
 
-/** Temperatura do radar por contato do CRM: { [contatoId]: 'quente' | 'morno' | ... } (conversas dos últimos 30 dias com decisão). */
+/** Temperatura do Oráculo por contato do CRM: { [contatoId]: 'quente' | 'morno' | ... } (conversas dos últimos 30 dias com decisão). */
 export function temperaturaDos(contatoIds) {
   const lista = ids(contatoIds);
   if (!lista.length) return Promise.resolve({});
@@ -41,13 +41,13 @@ export function temperaturaDos(contatoIds) {
 /** Mensagens de saída do chat do CRM: contagem entre `desde` (ISO) e agora. */
 export const mensagensDesde = desde => crm.contar(`whatsapp_mensagens?direcao=eq.saida&enviada_em=gte.${desde}`, { ttl: 60 });
 
-/** Confirmações registradas pelo radar em cada reunião (valores são datas ou texto). Conta as que caem no período. */
+/** Confirmações registradas pelo Oráculo em cada reunião (valores são datas ou texto). Conta as que caem no período. */
 const toquesNo = (r, periodo) => r.todas.reduce((s, x) => s + Object.values(x.confirmacoes || {}).filter(t => dados.noPeriodo(t, periodo)).length, 0);
 
-/** Potes: reuniões marcadas pelo SDR David (doRadar) hoje, na semana e no mês, contra as metas. `crm` traz a mesma conta com as reuniões de todo o CRM. */
+/** Potes: reuniões marcadas pelo SDR David (doOraculo) hoje, na semana e no mês, contra as metas. `crm` traz a mesma conta com as reuniões de todo o CRM. */
 export async function potes() {
   const r = await reunioes(), p = dados.periodos(), m = dados.metas();
-  const conta = (per, soRadar) => r.todas.filter(x => x.marcadaEm && dados.noPeriodo(x.marcadaEm, per) && (!soRadar || x.doRadar)).length;
+  const conta = (per, soOraculo) => r.todas.filter(x => x.marcadaEm && dados.noPeriodo(x.marcadaEm, per) && (!soOraculo || x.doOraculo)).length;
   return { hoje: conta(p.hoje, true), semana: conta(p.semana, true), mes: conta(p.mes, true), crm: { hoje: conta(p.hoje), semana: conta(p.semana), mes: conta(p.mes) }, metas: m };
 }
 
@@ -78,11 +78,11 @@ export async function ultimasMarcadas(n = 6) {
 export async function ultimos30() {
   const r = await reunioes(), desde = dados.corte(30), dec = dados.decisoesPorConversa(30);
   const atendidos = Object.values(dec).filter(x => x.mensagensEnviadas > 0), leads = atendidos.length;
-  const agendaram = atendidos.filter(x => x.agendou).length; // mesma população do denominador: leads atendidos pelo radar que tiveram reunião marcada por ele
+  const agendaram = atendidos.filter(x => x.agendou).length; // mesma população do denominador: leads atendidos pelo Oráculo que tiveram reunião marcada por ele
   const msgs = await mensagensDesde(desde);
   const marcadas = r.todas.filter(x => x.marcadaEm && new Date(x.marcadaEm) >= new Date(desde));
   const ainda = marcadas.filter(x => x.status === 'pending' && new Date(x.quando).getTime() > agoraMs()).length;
-  return { leads, msgs, marcadas: marcadas.length, marcadasRadar: marcadas.filter(x => x.doRadar).length, ainda, agendaram, taxa: leads ? agendaram / leads : 0 };
+  return { leads, msgs, marcadas: marcadas.length, marcadasOraculo: marcadas.filter(x => x.doOraculo).length, ainda, agendaram, taxa: leads ? agendaram / leads : 0 };
 }
 
 /** Funil do SDR (últimos 30 dias): conversas conduzidas, negócio no CRM, em qualificação ou além, reunião confirmada ou além. */
@@ -108,22 +108,22 @@ export async function funil() {
 export async function porDia(dias = 14) {
   const r = await reunioes();
   const linhas = await crm.get(`whatsapp_mensagens?select=enviada_em&direcao=eq.saida&enviada_em=gte.${dados.corte(dias - 1)}`, { ttl: 120, todas: true, max: 20000 });
-  const chaves = Array.from({ length: dias }, (_, i) => radar.diaSP(agoraMs() - (dias - 1 - i) * DIA));
+  const chaves = Array.from({ length: dias }, (_, i) => oraculo.diaSP(agoraMs() - (dias - 1 - i) * DIA));
   const msgs = {}, reun = {};
-  for (const m of linhas) { const k = radar.diaSP(m.enviada_em); msgs[k] = (msgs[k] || 0) + 1; }
-  for (const x of r.todas) if (x.marcadaEm) { const k = radar.diaSP(x.marcadaEm); reun[k] = (reun[k] || 0) + 1; }
+  for (const m of linhas) { const k = oraculo.diaSP(m.enviada_em); msgs[k] = (msgs[k] || 0) + 1; }
+  for (const x of r.todas) if (x.marcadaEm) { const k = oraculo.diaSP(x.marcadaEm); reun[k] = (reun[k] || 0) + 1; }
   return chaves.map(k => ({ dia: k, msgs: msgs[k] || 0, reunioes: reun[k] || 0 }));
 }
 
-/** Temperatura, encaixe no ICP e objeções das conversas com decisão do radar (últimos 30 dias). */
-export async function leadsRadar() {
+/** Temperatura, encaixe no ICP e objeções das conversas com decisão do Oráculo (últimos 30 dias). */
+export async function leadsOraculo() {
   const q = await dados.qualificacao({ dias: 30 }), dec = dados.decisoesPorConversa(30);
   const contar = (lista, chave) => lista.reduce((m, x) => { const k = chave(x); m[k] = (m[k] || 0) + 1; return m; }, {});
   const objecoes = contar(Object.values(dec).flatMap(x => x.objecoes), o => o);
   return { total: q.length, temperatura: contar(q, x => x.temperatura || 'indefinido'), icp: contar(q, x => x.icp.faixa), objecoes, humano: q.filter(x => x.pediuHumano) };
 }
 
-/** Cases que mais geram reunião (últimos 30 dias): usos = conversas em que o radar usou o case; reuniões = dessas, as que marcaram reunião. */
+/** Cases que mais geram reunião (últimos 30 dias): usos = conversas em que o Oráculo usou o case; reuniões = dessas, as que marcaram reunião. */
 export async function cases() {
   const dec = dados.decisoesPorConversa(30), mapa = {};
   for (const c of Object.values(dec)) for (const nome of c.cases) {
@@ -143,7 +143,7 @@ export async function resultados() {
   return Object.entries(cont).map(([rotulo, valor]) => ({ rotulo, valor })).sort((a, b) => b.valor - a.valor);
 }
 
-/** Base do David: o que está guardado no radar e no painel. */
+/** Base do David: o que está guardado no Oráculo e no painel. */
 export function base() {
-  return { fila: radar.fila().length, cases: radar.cases().length, docs: radar.conhecimento().length, entradas: dados.entradas().length };
+  return { fila: oraculo.fila().length, cases: oraculo.cases().length, docs: oraculo.conhecimento().length, entradas: dados.entradas().length };
 }

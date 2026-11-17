@@ -1,11 +1,11 @@
 // Tela /alimentar — Alimentar dados. Só o construtor desta tela edita este arquivo. Contrato em ARQUITETURA.md.
 // Grava SÓ em painel/dados: um .jsonl por tipo (lead, lista, case, conhecimento, objecao, resultado_reuniao) e metas.json.
-// Nada disso entra ainda na fila do radar nem no CRM.
+// Nada disso entra ainda na fila do Oráculo nem no CRM.
 import fs from 'node:fs';
 import path from 'node:path';
 import * as ui from '../lib/ui.mjs';
 import * as dados from '../lib/dados.mjs';
-import * as radar from '../lib/radar.mjs';
+import * as oraculo from '../lib/oraculo.mjs';
 import { TIPOS_OBJECAO } from '../lib/telas/conhecimento.mjs';
 
 const BASE = '/alimentar';
@@ -21,14 +21,14 @@ const ABAS = [
   { id: 'metas', rotulo: 'Metas' },
 ];
 const ROTULO_TIPO = Object.fromEntries(ABAS.map(a => [a.id, a.rotulo]));
-let CLOSERS = dados.closersDoRadar(); // a tela troca pela lista com quem tem reunião no CRM (dados.closers)
+let CLOSERS = dados.closersDoOraculo(); // a tela troca pela lista com quem tem reunião no CRM (dados.closers)
 const TAGS = TIPOS_OBJECAO.map(t => ({ valor: t.tag, rotulo: `${t.tag} · ${t.rotulo}` }));
 const OK = {
-  lead: 'Lead gravado no painel. Ainda não entra na fila do radar nem no CRM.',
-  lista: 'Lista gravada no painel. Ainda não entra na fila do radar nem no CRM.',
-  case: 'Case gravado no painel. Ainda não entra na base de cases do radar.',
-  conhecimento: 'Conhecimento gravado no painel. Ainda não entra nos arquivos do radar.',
-  objecao: 'Objeção gravada no painel. Ainda não entra no banco de objeções do radar.',
+  lead: 'Lead gravado no painel. Ainda não entra na fila do Oráculo nem no CRM.',
+  lista: 'Lista gravada no painel. Ainda não entra na fila do Oráculo nem no CRM.',
+  case: 'Case gravado no painel. Ainda não entra na base de cases do Oráculo.',
+  conhecimento: 'Conhecimento gravado no painel. Ainda não entra nos arquivos do Oráculo.',
+  objecao: 'Objeção gravada no painel. Ainda não entra no banco de objeções do Oráculo.',
   resultado_reuniao: 'Resultado gravado no painel. Ainda não atualiza o CRM.',
   metas: 'Metas salvas. Os potes da Visão geral já usam os novos números.',
 };
@@ -85,7 +85,7 @@ const CAMPOS = {
   ],
 };
 
-const DIR = radar.DADOS_DIR;
+const DIR = oraculo.DADOS_DIR;
 const arquivoDo = tipo => path.join(DIR, tipo + '.jsonl');
 const valorDe = v => { const x = Array.isArray(v) ? v[0] : v; return String(x ?? '').trim(); };
 const opcoesDe = c => (c.opcoes || []).map(o => o.valor ?? o);
@@ -161,7 +161,7 @@ function formulario(aba, valores, metas) {
     return ui.formulario({ acao: ui.url(BASE, {}, { aba }), tipo: 'metas', botao: 'Salvar metas', campos: ui.h`${CAMPOS.metas.map(c => ui.campo({ ...c, valor: v[c.nome] ?? '' }))}` });
   }
   const campos = CAMPOS[aba].map(c => {
-    const valor = valores[c.nome] ?? (c.nome === 'data' ? radar.diaSP(new Date()) : '');
+    const valor = valores[c.nome] ?? (c.nome === 'data' ? oraculo.diaSP(new Date()) : '');
     return ui.campo({ ...c, valor: c.tipo === 'number' && typeof valor === 'number' ? String(valor) : valor });
   });
   const botao = { lead: 'Gravar lead', lista: 'Gravar lista', case: 'Gravar case', conhecimento: 'Gravar conhecimento', objecao: 'Gravar objeção', resultado_reuniao: 'Gravar resultado' }[aba];
@@ -182,11 +182,11 @@ function pagina({ aba, ok = '', erros = [], valores = {}, rec = 0 }, metas) {
   }));
   const todas = Object.entries(contagens).flatMap(([t, linhas]) => linhas.map(e => ({ ...e, tipo: t }))).sort((a, b) => String(b.t).localeCompare(String(a.t))).slice(0, 15);
   const abaAtiva = aba;
-  return ui.h`${ui.cabecalho({ titulo: 'Alimentar dados', sub: 'O que entra pelo painel fica gravado só aqui (painel/dados). Ainda não entra na fila do radar nem no CRM.' })}
+  return ui.h`${ui.cabecalho({ titulo: 'Alimentar dados', sub: 'O que entra pelo painel fica gravado só aqui (painel/dados). Ainda não entra na fila do Oráculo nem no CRM.' })}
     ${ui.abas(BASE, ABAS, abaAtiva)}
     ${avisos}
     ${ui.cartao(ROTULO_TIPO[aba], ui.h`${aba === 'metas' ? ui.aviso(`Valores atuais: ${ui.num(metas.dia)} reuniões por dia, ${ui.num(metas.semana)} por semana, ${ui.num(metas.mes)} por mês e ${ui.num(metas.leadsDia)} leads por dia.`, 'info') : ''}
-      ${formulario(aba, valores, metas)}`, { sub: aba === 'metas' ? 'Muda os potes da Visão geral.' : 'Gravado no painel. Ainda não vai para o radar.' })}
+      ${formulario(aba, valores, metas)}`, { sub: aba === 'metas' ? 'Muda os potes da Visão geral.' : 'Gravado no painel. Ainda não vai para o Oráculo.' })}
     <h2 class="secao-titulo">O que já foi alimentado</h2>
     ${ui.grade(3, feitos)}
     ${ui.comoContamos('contagem de linhas de cada arquivo em painel/dados. Metas não entram aqui; estão na aba Metas.')}

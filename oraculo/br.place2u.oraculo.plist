@@ -2,19 +2,19 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>br.place2u.radar</string>
+  <key>Label</key><string>br.place2u.oraculo</string>
   <key>ProgramArguments</key>
   <array>
     <string>/Users/davidvallejr/.local/node/bin/node</string>
-    <string>/Users/davidvallejr/sdr-whatsapp/radar/radar.mjs</string>
+    <string>/Users/davidvallejr/sdr-whatsapp/oraculo/oraculo.mjs</string>
   </array>
-  <key>WorkingDirectory</key><string>/Users/davidvallejr/sdr-whatsapp/radar</string>
+  <key>WorkingDirectory</key><string>/Users/davidvallejr/sdr-whatsapp/oraculo</string>
   <key>EnvironmentVariables</key>
   <dict><key>PATH</key><string>/Users/davidvallejr/.local/bin:/Users/davidvallejr/.local/node/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>30</integer>
-  <key>StandardOutPath</key><string>/Users/davidvallejr/sdr-whatsapp/radar/log/stdout.log</string>
-  <key>StandardErrorPath</key><string>/Users/davidvallejr/sdr-whatsapp/radar/log/stderr.log</string>
+  <key>StandardOutPath</key><string>/Users/davidvallejr/sdr-whatsapp/oraculo/log/stdout.log</string>
+  <key>StandardErrorPath</key><string>/Users/davidvallejr/sdr-whatsapp/oraculo/log/stderr.log</string>
 </dict>
 </plist>

@@ -5,21 +5,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 
-const BASE = '/opt/sdr-whatsapp', R = path.join(BASE, 'radar'), ESTADO = '/var/lib/place2u-vigia.json', SO_MOSTRAR = process.argv.includes('--so-mostrar');
+const BASE = '/opt/sdr-whatsapp', R = path.join(BASE, 'oraculo'), ESTADO = '/var/lib/place2u-vigia.json', SO_MOSTRAR = process.argv.includes('--so-mostrar');
 const env = {}; for (const l of fs.readFileSync(path.join(R, '.env'), 'utf8').split('\n')) { const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/); if (m && !l.trim().startsWith('#')) env[m[1]] = m[2]; }
 const agora = Date.now(), horaSP = (new Date(agora - 3 * 3600e3)).getUTCHours(), diaSP = new Date(agora - 3 * 3600e3).toISOString().slice(0, 10);
 const idadeMin = f => { try { return (agora - fs.statSync(f).mtimeMs) / 60000; } catch { return Infinity; } };
 const ativo = s => { try { return execSync(`systemctl is-active ${s}`, { encoding: 'utf8' }).trim() === 'active'; } catch { return false; } };
 
 const problemas = {}; // chave -> texto
-if (!ativo('radar')) problemas.radar = '🔴 O radar (SDR David) está PARADO. Ninguém está respondendo os leads.';
+if (!ativo('oraculo')) problemas.Oráculo = '🔴 O Oráculo (SDR David) está PARADO. Ninguém está respondendo os leads.';
 if (!ativo('place2u-painel')) problemas.painel = '🔴 O painel (sdria.playtodigital.com.br) está fora do ar.';
 const logHoje = path.join(R, 'log', diaSP + '.jsonl'), semSinal = Math.min(idadeMin(logHoje), idadeMin(path.join(R, 'estado.json')));
-if (ativo('radar') && horaSP >= 8 && horaSP < 22 && semSinal > 45) problemas.sinal = `🟠 O radar está ligado mas sem sinal de vida há ${Math.round(semSinal)} min (log e memória parados).`;
-if (fs.existsSync(path.join(R, 'PAUSADO'))) problemas.pausado = '⏸️ O radar está em PAUSA MANUAL (arquivo PAUSADO).';
+if (ativo('oraculo') && horaSP >= 8 && horaSP < 22 && semSinal > 45) problemas.sinal = `🟠 O Oráculo está ligado mas sem sinal de vida há ${Math.round(semSinal)} min (log e memória parados).`;
+if (fs.existsSync(path.join(R, 'PAUSADO'))) problemas.pausado = '⏸️ O Oráculo está em PAUSA MANUAL (arquivo PAUSADO).';
 if (fs.existsSync(path.join(R, 'PAUSADO-RISCO'))) problemas.risco = `⚠️ PAUSA DE RISCO: ${(() => { try { return fs.readFileSync(path.join(R, 'risco.md'), 'utf8').trim().split('\n').pop().slice(0, 200); } catch { return 'número caiu ou mensagens sem entrega'; } })()}. Confira os números no CRM.`;
 try { const n = fs.readFileSync(path.join(R, 'planilha-pendente.jsonl'), 'utf8').split('\n').filter(Boolean).length; if (n >= 30) problemas.planilha = `🟠 ${n} eventos esperando para ir à planilha: o App da Web (SHEET_WEBHOOK_BF) pode estar falhando. A Central fica desatualizada.`; } catch {}
-if (ativo('radar') && idadeMin(path.join(R, 'agenda-google.json')) > 90) problemas.google = '🟠 O Google Agenda dos closers não é lido há mais de 1h30: horários livres podem estar errados.';
+if (ativo('oraculo') && idadeMin(path.join(R, 'agenda-google.json')) > 90) problemas.google = '🟠 O Google Agenda dos closers não é lido há mais de 1h30: horários livres podem estar errados.';
 try { const ult = fs.readdirSync('/var/backups/place2u').filter(f => f.endsWith('.tgz')).sort().pop(); if (!ult || idadeMin(path.join('/var/backups/place2u', ult)) > 8 * 60) problemas.backup = '🟠 O backup não roda há mais de 8 h.'; } catch { problemas.backup = '🟠 Pasta de backup não encontrada.'; }
 try { const livre = Number(execSync("df --output=avail -k / | tail -1", { encoding: 'utf8' }).trim()) / 1048576; if (livre < 3) problemas.disco = `🟠 Disco do servidor quase cheio: ${livre.toFixed(1)} GB livres.`; } catch {}
 
@@ -32,7 +32,7 @@ console.log(new Date().toISOString(), Object.keys(problemas).length ? 'problemas
 est.ultimo = agora; est.problemas = Object.values(problemas); // o painel mostra a última checagem
 if (!avisar.length || SO_MOSTRAR) { if (SO_MOSTRAR) avisar.forEach(a => console.log('  ' + a)); else fs.writeFileSync(ESTADO, JSON.stringify(est)); process.exit(0); }
 
-// envio pelo CRM (mesmo caminho dos alertas do radar); se o CRM estiver fora, fica só no log e tenta de novo na próxima rodada
+// envio pelo CRM (mesmo caminho dos alertas do Oráculo); se o CRM estiver fora, fica só no log e tenta de novo na próxima rodada
 try {
   const U = (env.CRM_URL || 'https://crm.place2u.com.br').replace(/\/+$/, '');
   const html = await (await fetch(U + '/')).text(); const js = await (await fetch(U + html.match(/\/assets\/index-[^"]+\.js/)[0])).text();

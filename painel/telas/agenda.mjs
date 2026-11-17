@@ -1,7 +1,7 @@
 // Tela /agenda — Agendamentos. Só o construtor desta tela edita este arquivo. Contrato em ARQUITETURA.md.
 // Reuniões vêm do CRM (activities tipo meeting) por lib/telas/sala-de-guerra.mjs. Só leitura.
 import * as ui from '../lib/ui.mjs';
-import * as radar from '../lib/radar.mjs';
+import * as oraculo from '../lib/oraculo.mjs';
 import * as dados from '../lib/dados.mjs';
 import { URL_CRM } from '../lib/crm.mjs';
 import * as S from '../lib/telas/sala-de-guerra.mjs';
@@ -14,18 +14,18 @@ const DIA = 864e5;
 const curto = (t, n = 40) => (String(t || '').length > n ? String(t).slice(0, n - 1) + '…' : String(t || ''));
 const ROTULO_CONF = { Confirmada: 'Confirmada', 'Aguardando confirmação': 'Aguardando', 'No-show': 'No-show', Reagendada: 'Reagendada' };
 
-/** Closers do horário comercial, pela configuração do radar (CLOSERS_COMERCIAL). Se faltar, valem os vendedores do radar. */
+/** Closers do horário comercial, pela configuração do Oráculo (CLOSERS_COMERCIAL). Se faltar, valem os vendedores do Oráculo. */
 function closersComercial() {
-  const lista = String(radar.config().valores.CLOSERS_COMERCIAL || '').split(',').map(s => s.trim()).filter(Boolean);
-  return lista.length ? lista : dados.closersDoRadar();
+  const lista = String(oraculo.config().valores.CLOSERS_COMERCIAL || '').split(',').map(s => s.trim()).filter(Boolean);
+  return lista.length ? lista : dados.closersDoOraculo();
 }
 
 /** Próximos `n` dias úteis a partir de hoje (Brasília). Se hoje for fim de semana, começa na segunda. */
 function diasUteis(agora, n = 5) {
-  const saida = []; let t = new Date(radar.diaSP(agora) + 'T12:00:00-03:00').getTime();
+  const saida = []; let t = new Date(oraculo.diaSP(agora) + 'T12:00:00-03:00').getTime();
   while (saida.length < n) {
     const dow = new Date(t).getUTCDay();
-    if (dow !== 0 && dow !== 6) saida.push({ chave: radar.diaSP(new Date(t)), rotulo: new Date(t).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' }) });
+    if (dow !== 0 && dow !== 6) saida.push({ chave: oraculo.diaSP(new Date(t)), rotulo: new Date(t).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' }) });
     t += DIA;
   }
   return saida;
@@ -42,14 +42,14 @@ async function kpis(r, agora, cl) {
     ui.kpi({ rotulo: 'Por acontecer', valor: ui.num(futuras.length), sub: futuras[0] ? `próxima: ${ui.fmtDataHora(futuras[0].quando)}` : 'nenhuma marcada', como: 'reuniões futuras com status pendente no CRM (activities de reunião)', icone: 'calendario', destaque: true }),
     ui.kpi({ rotulo: 'Já aconteceram', valor: ui.num(feitas), sub: `${ui.num(semResultado)} sem resultado no CRM`, como: 'reuniões com status feito, nos últimos 45 dias; "sem resultado" = data passou e o desfecho não foi registrado', icone: 'check' }),
     ui.kpi({ rotulo: 'No Google Agenda', valor: `${ui.num(google)} de ${ui.num(futuras.length)}`, como: 'reuniões futuras que já têm evento no Google Agenda, de todas as futuras', icone: 'calendario' }),
-    ui.kpi({ rotulo: 'Carga por closer', valor: ui.grade(Math.min(4, carga.length), carga.map(c => ui.numero({ valor: ui.num(c.n), rotulo: c.nome }))), como: 'reuniões futuras de cada vendedor: os da ordem do radar (CLOSERS_ORDEM) e quem mais tiver reunião por acontecer no CRM', icone: 'pessoas' }),
+    ui.kpi({ rotulo: 'Carga por closer', valor: ui.grade(Math.min(4, carga.length), carga.map(c => ui.numero({ valor: ui.num(c.n), rotulo: c.nome }))), como: 'reuniões futuras de cada vendedor: os da ordem do Oráculo (CLOSERS_ORDEM) e quem mais tiver reunião por acontecer no CRM', icone: 'pessoas' }),
   ], 'agenda-kpis');
 }
 
 function semana(r, agora, cl) {
   const dias = diasUteis(agora, 5), futuras = r.futuras;
   const colunas = dias.map(d => {
-    const do_dia = futuras.filter(x => radar.diaSP(x.quando) === d.chave).sort((a, b) => new Date(a.quando) - new Date(b.quando));
+    const do_dia = futuras.filter(x => oraculo.diaSP(x.quando) === d.chave).sort((a, b) => new Date(a.quando) - new Date(b.quando));
     return ui.h`<section class="dia"><h3>${d.rotulo}</h3><small class="sub">${do_dia.length ? `${do_dia.length} ${do_dia.length > 1 ? 'reuniões' : 'reunião'}` : 'livre'}</small>${do_dia.length
       ? ui.h`<ul class="lista-dia">${do_dia.map(x => ui.h`<li><b>${horaBr(x.quando)}</b> <span>${curto(x.nome, 26)}</span><small>${x.closer || 'sem closer'}</small></li>`)}</ul>`
       : ui.h`<p class="dia-livre">Sem reunião marcada.</p>`}</section>`;
@@ -81,11 +81,11 @@ async function tabela(r, query) {
   ], lista, { vazio: 'Nenhuma reunião nesse filtro.' });
   return ui.cartao('Todas as reuniões', J(ui.filtros('/agenda', query, filtros),
     ui.h`<p class="sub">Mostrando ${ui.num(lista.length)} de ${ui.num(r.todas.length)} reuniões dos últimos 45 dias e futuras, da mais recente para a mais antiga.</p>`,
-    corpo, ui.comoContamos('reuniões do CRM (activities de reunião) desde 45 dias atrás. Confirmação = campo Status da reunião no negócio. Temperatura = última do radar para o contato.')));
+    corpo, ui.comoContamos('reuniões do CRM (activities de reunião) desde 45 dias atrás. Confirmação = campo Status da reunião no negócio. Temperatura = última do Oráculo para o contato.')));
 }
 
 function comoAgenda(cl) {
-  const cfg = radar.config().valores;
+  const cfg = oraculo.config().valores;
   const fora = String(cfg.CLOSERS_FORA || '').trim();
   return ui.cartao('Como o David agenda', ui.ficha([
     ['Reunião', '15 minutos, por videochamada'],
@@ -97,19 +97,19 @@ function comoAgenda(cl) {
 }
 
 function checklist() {
-  const t = radar.conhecimentoTexto('playbooks.md') || '';
+  const t = oraculo.conhecimentoTexto('playbooks.md') || '';
   const i = t.indexOf('Jogada 7');
-  if (i < 0) return ui.cartao('Checklist do repasse (Jogada 7)', ui.vazio('Não achei a Jogada 7 na base de conhecimento do radar.'));
+  if (i < 0) return ui.cartao('Checklist do repasse (Jogada 7)', ui.vazio('Não achei a Jogada 7 na base de conhecimento do Oráculo.'));
   const resto = t.slice(i), fim = resto.search(/\n#{2,3}\s/);
   const trecho = resto.slice(0, fim > 0 && fim < 2500 ? fim : 1800);
-  return ui.cartao('Checklist do repasse (Jogada 7)', J(ui.md(trecho), ui.comoContamos('texto da Jogada 7 em conhecimento/playbooks.md do radar; é a regra, não um contador.')));
+  return ui.cartao('Checklist do repasse (Jogada 7)', J(ui.md(trecho), ui.comoContamos('texto da Jogada 7 em conhecimento/playbooks.md do Oráculo; é a regra, não um contador.')));
 }
 
 function ultimos() {
-  const linhas = radar.agendamentos().split('\n').filter(Boolean).slice(-8).reverse();
-  if (!linhas.length) return ui.cartao('Últimos agendamentos do radar', ui.vazio('O radar ainda não registrou agendamentos.'));
+  const linhas = oraculo.agendamentos().split('\n').filter(Boolean).slice(-8).reverse();
+  if (!linhas.length) return ui.cartao('Últimos agendamentos do Oráculo', ui.vazio('O Oráculo ainda não registrou agendamentos.'));
   const sem = linhas.map(l => l.replace(/\(\d{10,14}\)/g, '(—)'));
-  return ui.cartao('Últimos agendamentos do radar', J(ui.h`<ul class="lista">${sem.map(l => ui.h`<li class="mono">${l}</li>`)}</ul>`, ui.comoContamos('últimas 8 linhas de agendamentos.md do radar (mais recente primeiro). Telefones escondidos nesta tela.')));
+  return ui.cartao('Últimos agendamentos do Oráculo', J(ui.h`<ul class="lista">${sem.map(l => ui.h`<li class="mono">${l}</li>`)}</ul>`, ui.comoContamos('últimas 8 linhas de agendamentos.md do Oráculo (mais recente primeiro). Telefones escondidos nesta tela.')));
 }
 
 export async function tela(ctx) {
@@ -117,22 +117,22 @@ export async function tela(ctx) {
   const r = await S.reunioes();
   const atual = ui.abaAtual(ctx.query, ABAS), cabe = ui.cabecalho({ titulo: "Agendamentos", sub: "Reuniões marcadas no CRM, as que vêm e as que já aconteceram, com o closer e a confirmação.", acoes: ui.botao("Atividades no CRM", URL_CRM + "/", { externo: true }) });
   if (atual === 'vendedor') {
-    const c = radar.config(), cfg = c.valores;
-    // primeiro nível da ordem do radar ("A+B > C > D"): a dupla que divide as reuniões
+    const c = oraculo.config(), cfg = c.valores;
+    // primeiro nível da ordem do Oráculo ("A+B > C > D"): a dupla que divide as reuniões
     const nivel1 = String(cfg.CLOSERS_ORDEM || '').split('>')[0].split('+').map(s => s.trim()).filter(Boolean);
-    const g = V.montar(r.todas, { closers: cl, nivel1: nivel1.length === 2 ? nivel1 : dados.closersDoRadar().slice(0, 2), bloqueioMin: +cfg.REUNIAO_BLOQUEIO_MIN || 40, indisp: V.lerIndisponiveis(cfg.CLOSERS_INDISPONIVEIS), agora });
+    const g = V.montar(r.todas, { closers: cl, nivel1: nivel1.length === 2 ? nivel1 : dados.closersDoOraculo().slice(0, 2), bloqueioMin: +cfg.REUNIAO_BLOQUEIO_MIN || 40, indisp: V.lerIndisponiveis(cfg.CLOSERS_INDISPONIVEIS), agora });
     return { titulo: "Agendamentos", html: ui.h`${cabe}${ui.abas('/agenda', ABAS, atual)}${V.html(g, { temChave: 'CLOSERS_INDISPONIVEIS' in c.definidas })}` };
   }
-  const [k, sem, tab, como, lista, ultimosRadar] = await Promise.all([
+  const [k, sem, tab, como, lista, ultimosOraculo] = await Promise.all([
     ui.bloco("Agenda: números", async () => kpis(r, agora.getTime(), cl)),
     ui.bloco("Próximos dias úteis", async () => semana(r, agora, cl)),
     ui.bloco("Tabela de reuniões", () => tabela(r, ctx.query)),
     ui.bloco("Como o David agenda", async () => comoAgenda(cl)),
     ui.bloco("Checklist do repasse", async () => checklist()),
-    ui.bloco("Últimos agendamentos do radar", async () => ultimos()),
+    ui.bloco("Últimos agendamentos do Oráculo", async () => ultimos()),
   ]);
   return {
     titulo: "Agendamentos",
-    html: ui.h`${cabe}${ui.abas('/agenda', ABAS, atual)}${k}${sem}<div class="grade g2">${como}${lista}</div>${ultimosRadar}${tab}`,
+    html: ui.h`${cabe}${ui.abas('/agenda', ABAS, atual)}${k}${sem}<div class="grade g2">${como}${lista}</div>${ultimosOraculo}${tab}`,
   };
 }

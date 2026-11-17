@@ -1,11 +1,11 @@
 services:
-  radar:
+  Oráculo:
     build: { context: .., dockerfile: deploy/Dockerfile }
-    container_name: radar-sdr
+    container_name: Oráculo-sdr
     restart: unless-stopped
-    env_file: ../radar/.env            # CRM_EMAIL, CRM_PASSWORD, SHEET_WEBHOOK_BF, ANTHROPIC_API_KEY…
+    env_file: ../oraculo/.env            # CRM_EMAIL, CRM_PASSWORD, SHEET_WEBHOOK_BF, ANTHROPIC_API_KEY…
     volumes:
-      - ../radar:/app/radar            # estado.json, log/, recortes/, PAUSADO*
+      - ../oraculo:/app/oraculo            # estado.json, log/, recortes/, PAUSADO*
       - claude-auth:/root/.claude      # login do claude (se usar assinatura em vez de API key)
       - hf-cache:/root/.cache/huggingface
     environment:

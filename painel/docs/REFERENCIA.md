@@ -1,6 +1,6 @@
 # Referência: painel "SDR David · Place2u" (http://187.41.123.137:4310)
 
-Lido pelo navegador em 15/11/2026. É um painel do próprio David, montado sobre uma cópia antiga do radar (dados parados em 13/11). O código-fonte não está disponível: esta especificação e as imagens em `docs/ref/` são a fonte para reproduzir estrutura e visual. As imagens têm nome de lead: não vão para o git.
+Lido pelo navegador em 15/11/2026. É um painel do próprio David, montado sobre uma cópia antiga do Oráculo (dados parados em 13/11). O código-fonte não está disponível: esta especificação e as imagens em `docs/ref/` são a fonte para reproduzir estrutura e visual. As imagens têm nome de lead: não vão para o git.
 
 ## Visual
 
@@ -14,7 +14,7 @@ html.dark { --background: 227 74% 5%; --foreground: 220 20% 94%; --titulo: 0 0% 
 - Fonte: `ui-sans-serif, system-ui, sans-serif`, 14px, linha 21px. Números grandes em peso 700–800.
 - Laranja `--primary` é o destaque (item ativo, botão principal, barra "de destino"). Azul-petróleo `--g-base` é a cor das barras comuns; laranja `--g-dest` marca a barra que é o objetivo (ex.: "Reunião confirmada", "Quente").
 - Layout: barra lateral fixa à esquerda (~250px, fundo `--sidebar-background`), conteúdo com `padding: 28px 32px 48px`, largura máxima 1440px.
-- Barra lateral: marca "Place2u" (o "2" em laranja), "SDR David", subtítulo "Atendimento · qualificação · agenda". Grupos com rótulo pequeno ("Operação", "Empresa"). Item: ícone de linha + texto; item ativo com fundo laranja translúcido, texto laranja e borda esquerda laranja. No rodapé: selo de estado do radar (ex.: "Pausa por risco" em vermelho + "há 1 d"), botão "Alternar tema" e a frase "Eles cuidam da sua conta. **A Place2u constrói a sua empresa.**" (segunda parte em laranja).
+- Barra lateral: marca "Place2u" (o "2" em laranja), "SDR David", subtítulo "Atendimento · qualificação · agenda". Grupos com rótulo pequeno ("Operação", "Empresa"). Item: ícone de linha + texto; item ativo com fundo laranja translúcido, texto laranja e borda esquerda laranja. No rodapé: selo de estado do Oráculo (ex.: "Pausa por risco" em vermelho + "há 1 d"), botão "Alternar tema" e a frase "Eles cuidam da sua conta. **A Place2u constrói a sua empresa.**" (segunda parte em laranja).
 - Cartões: fundo `--card`, borda `--border` 1px, raio 10px, título 15–16px peso 600 e subtítulo em `--muted-foreground`.
 - Cartão de número (KPI): ícone pequeno em quadrado laranja translúcido + rótulo, número grande, e embaixo uma linha "Como contamos: ..." explicando a conta. Essa linha é regra da casa: todo número mostra como é contado.
 - Barras horizontais: trilho `--g-trilho`, preenchimento azul ou laranja, valor à direita e percentual pequeno embaixo.
@@ -53,7 +53,7 @@ Imagem: 06. Quatro cartões A/B/C/D (nome, quantidade, "score ≥ N · ação").
 - Também mostra: Método SPIN, mapa rápido (5 perguntas), pergunta-pivot, 3 perfis de empresa (P1, P2, P3) e 4 perfis de conversa (A Iniciante, B Estagnado, C Queimado, D Growth).
 
 ### `/objecoes` Contorno de objeções
-Imagem: 07. Subtítulo com o P.O.N.T.E. Seis cartões por tag (obj-preco, obj-dinheiro, obj-timing, obj-necessidade, obj-concorrencia, obj-decisao): número de conversas, quantas viraram reunião, histórico (usos, respostas) e fichas ligadas. Cartão "Regras invioláveis" em pílulas. Depois, lista de fichas à esquerda agrupadas (A Preço e dinheiro, B Tempo e momento, C Necessidade e autonomia, D Concorrência, E Decisão e confiança, F Fit e nicho, G Silêncio) e a ficha aberta à direita (tipo, por baixo, P.O.N.T.E. letra a letra, pergunta que move, não faça, tag e régua). O conteúdo vem de `radar/conhecimento/banco-de-objecoes.md` e `metodo-ponte.md`.
+Imagem: 07. Subtítulo com o P.O.N.T.E. Seis cartões por tag (obj-preco, obj-dinheiro, obj-timing, obj-necessidade, obj-concorrencia, obj-decisao): número de conversas, quantas viraram reunião, histórico (usos, respostas) e fichas ligadas. Cartão "Regras invioláveis" em pílulas. Depois, lista de fichas à esquerda agrupadas (A Preço e dinheiro, B Tempo e momento, C Necessidade e autonomia, D Concorrência, E Decisão e confiança, F Fit e nicho, G Silêncio) e a ficha aberta à direita (tipo, por baixo, P.O.N.T.E. letra a letra, pergunta que move, não faça, tag e régua). O conteúdo vem de `oraculo/conhecimento/banco-de-objecoes.md` e `metodo-ponte.md`.
 
 ### `/agenda` Agendamentos
 Imagem: 08. Botão "Atividades no CRM". Quatro KPIs (Por acontecer, Já aconteceram, No Google Agenda "3 de 3", Closers com a contagem por nome). "Próximos dias úteis" em cinco colunas (seg a sex) com as reuniões do dia ou "livre"; janela 09:12–18:00. Tabela "Todas as reuniões" (Quando, Lead, Closer, Agenda, Confirmação, Temperatura). "Como o David agenda" e "Checklist do repasse (Jogada 7)".
@@ -69,11 +69,11 @@ Abas: Novo lead · Importar lista · Novo case · Conhecimento · Objeção nova
 ### `/playbooks` Playbooks e produtos
 Imagem: 10. Abas: Produtos e empresa · Ferramentas estratégicas · Base de conhecimento · Banco de cases.
 - Produtos: cartões Assessoria, Consultoria, Place Prime, Estruturação de canal (descrição, "Para quem", lista numerada), "Quem somos", "Canais", "Não fazemos", "A frase-arma".
-- Base de conhecimento: lista dos arquivos de `radar/conhecimento/` e a persona, com o texto aberto ao lado.
+- Base de conhecimento: lista dos arquivos de `oraculo/conhecimento/` e a persona, com o texto aberto ao lado.
 - Banco de cases: cases com situação → ação → número.
 
-### `/saude` Saúde do radar
+### `/saude` Saúde do Oráculo
 "Estado" (pausa manual, pausa por risco, abordagem fria), "Erros recentes" (últimas 48 h), "Histórico de risco", "Planilha BF" (eventos pendentes) e "Guardas do atendimento".
 
-## Diferença de regra entre a referência e o radar deste Mac
-A referência usa uma persona antiga: "preço nunca em reais" e âncora de "50 mil reais". O radar deste Mac segue as regras mais novas do David (preço só para lead quente, consultoria direta até R$ 7 mil, faixas de assessoria e consultoria acima de R$ 40 mil, Black Friday até 27/11). O sistema novo mostra as regras do radar deste Mac, lidas de `radar/persona.md`, e não copia as frases da persona antiga.
+## Diferença de regra entre a referência e o Oráculo deste Mac
+A referência usa uma persona antiga: "preço nunca em reais" e âncora de "50 mil reais". O Oráculo deste Mac segue as regras mais novas do David (preço só para lead quente, consultoria direta até R$ 7 mil, faixas de assessoria e consultoria acima de R$ 40 mil, Black Friday até 27/11). O sistema novo mostra as regras do Oráculo deste Mac, lidas de `oraculo/persona.md`, e não copia as frases da persona antiga.

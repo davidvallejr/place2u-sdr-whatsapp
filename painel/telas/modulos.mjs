@@ -1,5 +1,5 @@
 // Tela /modulos — Módulos M0 a M15. Só o construtor desta tela edita este arquivo. Contrato em ARQUITETURA.md.
-// Fonte: seção 4 de radar/docs/plano-diretor-comercial.md (estado na tabela; campos em cada módulo).
+// Fonte: seção 4 de oraculo/docs/plano-diretor-comercial.md (estado na tabela; campos em cada módulo).
 import * as ui from '../lib/ui.mjs';
 import * as d from '../lib/telas/direcao.mjs';
 
@@ -81,14 +81,14 @@ export async function tela(ctx) {
 
   let ativas = '';
   try {
-    ativas = ui.cartao('Frentes que o radar já roda (estado real)', ui.h`${ui.tabela([
+    ativas = ui.cartao('Frentes que o Oráculo já roda (estado real)', ui.h`${ui.tabela([
       { rotulo: 'Frente', valor: x => ui.h`<a href="${x.link}"><b>${x.frente}</b></a>` },
       { rotulo: 'Situação agora', valor: x => ui.selo(x.selo.rotulo, x.selo.tom) },
       { rotulo: 'Como roda (.env)', valor: x => x.env, classe: 'sub' },
       { rotulo: 'Estado agora', valor: x => x.estado },
       { rotulo: 'Módulo do plano', valor: x => x.modulo },
-    ], d.frentesAtivas(ctx.agora || new Date()))}${ui.comoContamos('lido agora do radar: estado.campanha (fila, levas, enviados), radar/.env (só valores que não são segredo) e log dos últimos 7 dias (reuniões marcadas no CRM, remarcadas e avisos ao vendedor). O estado de cada módulo logo abaixo continua sendo o que está escrito no plano; esta tela não altera o plano.')}`, { sub: 'A campanha de reengajar e o motor de agenda existem no radar, mesmo com o módulo do plano ainda como parcial ou a construir.' });
-  } catch (e) { console.error('[modulos] frentes do radar:', e.message); ativas = ui.aviso('Não consegui ler o estado do radar agora. As frentes ativas voltam na próxima abertura.', 'erro'); }
+    ], d.frentesAtivas(ctx.agora || new Date()))}${ui.comoContamos('lido agora do Oráculo: estado.campanha (fila, levas, enviados), oraculo/.env (só valores que não são segredo) e log dos últimos 7 dias (reuniões marcadas no CRM, remarcadas e avisos ao vendedor). O estado de cada módulo logo abaixo continua sendo o que está escrito no plano; esta tela não altera o plano.')}`, { sub: 'A campanha de reengajar e o motor de agenda existem no Oráculo, mesmo com o módulo do plano ainda como parcial ou a construir.' });
+  } catch (e) { console.error('[modulos] frentes do Oráculo:', e.message); ativas = ui.aviso('Não consegui ler o estado do Oráculo agora. As frentes ativas voltam na próxima abertura.', 'erro'); }
 
   const aviso = !lidos.tabela ? ui.aviso('A tabela de estado da seção 4 não foi achada. O estado de cada módulo veio do campo "Estado atual".', 'alerta') : '';
   return {

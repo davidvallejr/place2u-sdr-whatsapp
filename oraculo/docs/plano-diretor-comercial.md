@@ -12,7 +12,7 @@ Como ler este documento:
 - **Hipótese**: não há dado que prove. Só um teste diz.
 - **Faixa**: toda estimativa é uma faixa com a premissa ao lado. Nenhuma faixa é meta nem promessa.
 - **Escolha feita**: onde as propostas de partida divergiam, o texto diz qual ficou e por quê.
-- **SDR David**: o SDR IA no WhatsApp (radar). **E-mail**: o e-mail marketing pelo ActiveCampaign.
+- **SDR David**: o SDR IA no WhatsApp (Oráculo). **E-mail**: o e-mail marketing pelo ActiveCampaign.
 
 ---
 
@@ -208,7 +208,7 @@ As metas são sugestões tiradas de 6 meses de história. Revisar depois de 60 d
 | SDRs humanos e discador | Hoje fazem o primeiro contato por ligação (12,0% atendidas). O plano não cria tarefa nova para eles | Papel a decidir pelo David (seção 11, item 13) |
 | David | Aprova textos, tetos e ofertas; lê o aviso diário e o painel; decide carteiras | O número pessoal só responde e recebe alertas |
 | Gestor comercial (a nomear pelo David) | Confirma em lote as baixas da Reativação; revisa a lista "não contatar" | — |
-| Quem mantém o n8n e o radar | Constrói o porteiro, as réguas e o registro | — |
+| Quem mantém o n8n e o Oráculo | Constrói o porteiro, as réguas e o registro | — |
 
 O que o CRM mostra sobre a estrutura: 613 negócios abertos em nome de uma pessoa; 120 negócios abertos com dois responsáveis sem atividade recente; 137 das 740 reuniões das últimas 12 semanas em nome de uma quarta pessoa, fora do trio de closers. O plano não dimensiona o time nem trata de remuneração: não há dado de capacidade no CRM.
 
@@ -264,7 +264,7 @@ Estado atual de cada módulo:
 
 - **Automático, assistido, humano.** Automático. Assistido: revisão semanal da lista "não contatar" e dos repetidos que o sistema não juntou; revisão dos pesos da nota a cada 60 dias.
 - **Indicador.** Envios bloqueados por motivo. Clientes ou negócios abertos que receberam régua de perdido (meta zero). Pedidos de saída por régua.
-- **Estado atual.** A construir. O radar já tem limite por conversa, pausa de risco e respeito ao pedido de saída. Falta a visão por pessoa somando os canais.
+- **Estado atual.** A construir. O Oráculo já tem limite por conversa, pausa de risco e respeito ao pedido de saída. Falta a visão por pessoa somando os canais.
 
 ### M1 — Lead novo: um primeiro contato e cadência até o 16º dia
 
@@ -278,7 +278,7 @@ Estado atual de cada módulo:
 - **Oferta ou mensagem.** Sem preço. Pergunta simples: o que vende e quanto fatura. Até R$ 7 mil sem outro negócio segue para o M2. Acima disso, reunião de 15 minutos em até 48 horas.
 - **Automático, assistido, humano.** Automático do primeiro toque ao agendamento. Assistido: alerta de lead com responsável sem atividade há 3 dias, para redistribuir. Humano: a reunião.
 - **Indicador.** Primeiro contato em 24 horas. Nunca contatados. Reunião feita por lead (não usar "lead que virou negócio": depende do critério de cada SDR). Descartados sem contato (meta zero).
-- **Estado atual.** Parcial. Já existem as boas-vindas, os 2 retornos do radar e o disparo diário de 5 a 10 inscritos dos últimos 90 dias sem contato. Falta: desligar uma das duas automações duplicadas, os 3 e-mails, espaçar os retornos e ordenar a fila de inscritos por quem está mais perto do 20º dia.
+- **Estado atual.** Parcial. Já existem as boas-vindas, os 2 retornos do Oráculo e o disparo diário de 5 a 10 inscritos dos últimos 90 dias sem contato. Falta: desligar uma das duas automações duplicadas, os 3 e-mails, espaçar os retornos e ordenar a fila de inscritos por quem está mais perto do 20º dia.
 
 ### M2 — Consultoria direta para até R$ 7 mil
 
@@ -286,13 +286,13 @@ Estado atual de cada módulo:
 - **Quem entra.** Lead que fatura até R$ 7 mil e não tem outro negócio. A faixa até R$ 7 mil tem cerca de 135 negócios por mês (406 em 90 dias); o CRM não diz quantos têm outro negócio. Quem tem segue para reunião.
 - **Gatilho.** Faixa de faturamento no formulário mais a resposta "sem outro negócio" na conversa.
 - **Canais.** SDR David: qualifica, apresenta a consultoria quando o lead está quente, manda o link, cobra o link e marca as reuniões da consultoria. E-mail: conteúdo para quem ainda não está quente. Humano: nenhum na venda; consultor na entrega.
-- **Cadência.** Na conversa, os retornos que o radar já faz (no máximo 2). No e-mail, 1 por semana por 4 semanas e depois 1 por mês.
+- **Cadência.** Na conversa, os retornos que o Oráculo já faz (no máximo 2). No e-mail, 1 por semana por 4 semanas e depois 1 por mês.
 - **Teto.** Teto semanal da seção 5. Nada de abordagem fria.
 - **Parada.** Pagou, pediu para sair ou disse que não quer.
 - **Oferta ou mensagem.** Teste de 1 mês por R$ 1.200 (7x de R$ 171,42) ou pacote de 4 meses por R$ 4.800 (7x de R$ 685,71), com no mínimo 2 reuniões por mês. Preço só para lead quente e só na conversa.
 - **Automático, assistido, humano.** Automático na venda. Humano na entrega.
 - **Indicador.** Vendas diretas por mês. Receita da faixa contra a linha de base de cerca de R$ 25 mil por mês (R$ 214 por negócio x 693 negócios em 6 meses). Passagens pelo closer liberadas: até cerca de 70 por mês com a faixa inteira (52,1% de 135); cerca de 35 no piloto com metade.
-- **Estado atual.** Parcial. O radar já tem o fluxo com link do Mercado Pago, mas a produção está desligada.
+- **Estado atual.** Parcial. O Oráculo já tem o fluxo com link do Mercado Pago, mas a produção está desligada.
 - **Escolha feita.** Uma estratégia mandava todos os leads da faixa direto para o SDR David; outra pedia piloto com metade por 30 dias. Fico com o **piloto com metade**. Motivo: o teste de R$ 1.200 pode tomar o lugar de vendas maiores, a entrega precisa caber, e o dado não prova que tirar esses leads do closer melhora o resto. Decisão final em janeiro de 2027.
 
 ### M3 — Reunião marcada: confirmação
@@ -307,7 +307,7 @@ Estado atual de cada módulo:
 - **Oferta ou mensagem.** Nenhuma oferta. O SDR David oferece primeiro horários nas próximas 48 horas; data mais longe só se o lead pedir.
 - **Automático, assistido, humano.** Automático. Humano só na reunião.
 - **Indicador.** Taxa de falta por semana. Reuniões confirmadas na véspera. Campo "Status Confirmação da reunião" preenchido (hoje 33%).
-- **Estado atual.** Parcial. O radar já agenda sem conflito e manda o lembrete de 30 minutos. Faltam a confirmação da véspera, o lembrete de 2 horas e o e-mail.
+- **Estado atual.** Parcial. O Oráculo já agenda sem conflito e manda o lembrete de 30 minutos. Faltam a confirmação da véspera, o lembrete de 2 horas e o e-mail.
 
 ### M4 — Falta na reunião: resgate
 
@@ -350,7 +350,7 @@ Estado atual de cada módulo:
 - **Oferta ou mensagem.** A que já foi combinada. Aqui o preço pode aparecer: é lead quente, com proposta aceita.
 - **Automático, assistido, humano.** Automático nos lembretes e na baixa. Humano na ligação de resgate.
 - **Indicador.** Aceites que viram ganho. Dias entre aceite e pagamento. Negócios pagos ainda abertos no CRM (meta zero).
-- **Estado atual.** Parcial. O radar já cobra o link. Faltam a baixa automática como ganho, a tarefa no vencimento e a abertura do negócio de renovação (M11).
+- **Estado atual.** Parcial. O Oráculo já cobra o link. Faltam a baixa automática como ganho, a tarefa no vencimento e a abertura do negócio de renovação (M11).
 
 ### M7 — Black Friday (até 27/11/2026)
 
@@ -465,7 +465,7 @@ Estado atual de cada módulo:
 - **Oferta ou mensagem.** Nenhuma.
 - **Automático, assistido, humano.** Automático no rodízio. Humano na decisão das carteiras. As 1.405 pendências vencidas em registros já encerrados são baixadas de uma vez.
 - **Indicador.** Reuniões marcadas, feitas e faltas por closer. Ganho por reunião feita. Campo Closer preenchido em 100% dos negócios.
-- **Estado atual.** Parcial. O radar já agenda com closer livre e sem conflito. Faltam a regra de equilíbrio e o campo Closer.
+- **Estado atual.** Parcial. O Oráculo já agenda com closer livre e sem conflito. Faltam a regra de equilíbrio e o campo Closer.
 
 ### M15 — Registro no CRM, painel e grupo de comparação
 
@@ -479,7 +479,7 @@ Estado atual de cada módulo:
 - **Grupo de comparação.** Em cada régua de base fria (perdidos, Reativação, descartados), 10% dos contatos ficam de fora por 60 dias. É o único jeito de saber se a régua trouxe o ganho ou se ele viria sozinho.
 - **Automático, assistido, humano.** Automático no registro. Assistido na leitura.
 - **Indicador.** Toques sem nota no CRM (meta zero). Por régua: pessoas tocadas, toques por pessoa, saídas, respostas, reuniões, ganhos.
-- **Estado atual.** Parcial. O radar já grava no CRM. O e-mail não registra nada.
+- **Estado atual.** Parcial. O Oráculo já grava no CRM. O e-mail não registra nada.
 
 ### Mapa das automações
 
@@ -501,14 +501,14 @@ O que construir:
 
 | Automação nova | Módulo | Onde roda |
 |---|---|---|
-| Porteiro: checagem antes de cada envio e fila do número frio | M0 | n8n e radar, com campos novos no CRM |
+| Porteiro: checagem antes de cada envio e fila do número frio | M0 | n8n e Oráculo, com campos novos no CRM |
 | E-mails de cada régua, com retorno de abertura, clique e saída para o CRM | M1, M5, M7 a M13, M15 | ActiveCampaign, acionado pelo n8n |
-| Confirmação na véspera e 2 horas antes; resgate 15 minutos depois da falta | M3, M4 | radar |
-| Régua de 14 dias e próximo passo obrigatório ao fechar a reunião | M5 | n8n, radar e campo obrigatório no CRM |
+| Confirmação na véspera e 2 horas antes; resgate 15 minutos depois da falta | M3, M4 | Oráculo |
+| Régua de 14 dias e próximo passo obrigatório ao fechar a reunião | M5 | n8n, Oráculo e campo obrigatório no CRM |
 | Pagamento confirmado vira ganho; tarefa de ligação no link vencido | M6 | CRM e n8n |
 | Ganho abre o negócio de renovação com data de fim; avisos de 45, 30, 15 e 7 dias | M11 | n8n |
 | Motor da Reativação por data de retorno, com proposta de baixa | M9 | n8n |
-| Rodízio da agenda entre os três closers | M14 | radar |
+| Rodízio da agenda entre os três closers | M14 | Oráculo |
 | Aviso diário, painel semanal e freio de 2% | M15 | n8n lendo o CRM |
 
 ---
@@ -577,13 +577,13 @@ Exceção: lead novo, que pediu contato, recebe até 4 WhatsApp em 16 dias (M1).
 - "Pare", "não quero", "me tira" encerra tudo na hora, nos dois canais, sem prazo para voltar. Fica gravado no contato com data e motivo.
 - Todo e-mail tem link de saída. O descadastro do e-mail volta para o CRM e vale também para o WhatsApp de base fria.
 - Só voltamos a falar se a própria pessoa procurar.
-- O radar já respeita o pedido de saída no WhatsApp. Falta o campo no contato e a volta do descadastro do e-mail.
+- O Oráculo já respeita o pedido de saída no WhatsApp. Falta o campo no contato e a volta do descadastro do e-mail.
 - O CRM não guarda consentimento, só 18 negócios em Blacklist. Antes do primeiro lote, conferir a lista de descadastrados que já existe no ActiveCampaign.
 
 ### 5.5 Número frio: capacidade do dia
 
 - Abordagem fria sai **só pelo número frio**, em dia útil, espaçada como já funciona hoje. A fila antiga de disparo em massa para perdidos continua desligada.
-- Teto único de **10 por dia**, somando todas as filas. Cai para **5** quando o radar apontar risco no número. Se o número frio entrar em pausa ou reconexão, a fila fria para e só o e-mail segue.
+- Teto único de **10 por dia**, somando todas as filas. Cai para **5** quando o Oráculo apontar risco no número. Se o número frio entrar em pausa ou reconexão, a fila fria para e só o e-mail segue.
 - O **número pessoal do David** só responde e recebe alertas. Nenhuma régua sai por ele.
 - Cada pessoa recebe no máximo 1 WhatsApp frio a cada 14 dias, e 2 no total sem resposta.
 - Conversa aberta pelo próprio lead (botão do e-mail) não gasta o teto.
@@ -739,7 +739,7 @@ Em todas: resposta do lead pausa a régua e vira conversa; pedido de saída ence
 
 ### 7.0 Dentro da conversa (já existe)
 
-O radar já retoma a conversa que parou: um retorno depois de 20 horas sem resposta (no máximo 2) e um depois de 4 horas quando o time falou por último. Fica como está, passando pelo porteiro.
+O Oráculo já retoma a conversa que parou: um retorno depois de 20 horas sem resposta (no máximo 2) e um depois de 4 horas quando o time falou por último. Fica como está, passando pelo porteiro.
 
 ### 7.1 Lead novo
 
@@ -883,7 +883,7 @@ O que ficou de fora de propósito: oferta de ADS (zero vendas e 3 linhas de prop
 | Desligar uma das duas automações de lead novo | David escolhe qual fica |
 | Lista de exclusão aplicada à mão na lista da Black Friday em 16/11 (condição para o primeiro lote) | Quem mantém o n8n |
 | Porteiro mínimo automático (exclusão, pedido de saída, teto semanal) até 20/11. Até lá, o número frio só aborda inscritos e quem reagiu ao e-mail | Campos novos no CRM; n8n |
-| Aceite verbal e Pagamento: SDR David cobra os 16 negócios; os 2 links que vencem em 21/11 | Nada: o radar já faz |
+| Aceite verbal e Pagamento: SDR David cobra os 16 negócios; os 2 links que vencem em 21/11 | Nada: o Oráculo já faz |
 | Conferir os 2 negócios com links já pagos (R$ 25.000 no total) e marcar como ganho ou cancelar | David |
 | Estoque da Negociação (50 negócios): SDR David nas conversas que já existem; e-mail quando a chave sair | Closers respondem a quem reagir |
 | Renovação: Growth confere os 43 clientes (16 que vencem em 30 dias e 27 vencidos) e abre os negócios | Time de Growth |
@@ -894,9 +894,9 @@ O que ficou de fora de propósito: oferta de ADS (zero vendas e 3 linhas de prop
 | O que entra | Depende de |
 |---|---|
 | Black Friday: resto do e-mail 1 (23 e 24/11) e e-mail 2 (25 e 26/11). Encerra em 27/11 | E-mail no ar |
-| Confirmação de reunião na véspera e 2 horas antes; horários em até 48 horas | Ajuste no radar |
-| Resgate de falta, 15 minutos depois do horário | Ajuste no radar |
-| Rodízio entre Ricardo Gomes, Amanda Augusto e Luis Fernando | Regra no radar |
+| Confirmação de reunião na véspera e 2 horas antes; horários em até 48 horas | Ajuste no Oráculo |
+| Resgate de falta, 15 minutos depois do horário | Ajuste no Oráculo |
+| Rodízio entre Ricardo Gomes, Amanda Augusto e Luis Fernando | Regra no Oráculo |
 | Aviso diário ao David, a partir de 23/11 | n8n lendo o CRM |
 | Nota do lead, versão 1, até 27/11 | Faixas de faturamento unificadas |
 
@@ -904,7 +904,7 @@ O que ficou de fora de propósito: oferta de ADS (zero vendas e 3 linhas de prop
 
 | O que entra | Depende de |
 |---|---|
-| Porteiro completo (prioridade entre réguas e cadastros repetidos) até 30/11 | n8n e radar |
+| Porteiro completo (prioridade entre réguas e cadastros repetidos) até 30/11 | n8n e Oráculo |
 | Lead novo: cadência com os 3 e-mails e resgate da fila antes do 20º dia | E-mail no ar |
 | Reativação: motor por data, a partir de 01/12, começando por quem não recebeu a Black Friday (primeiro quem fatura R$ 40 mil ou mais) | Porteiro completo |
 | Estoque de faltas sem resgate (59 negócios abertos): 1 e-mail e, se reagir, 1 WhatsApp | Porteiro completo |
@@ -1001,8 +1001,8 @@ As metas são sugestões sobre 6 meses de história. Revisar em 60 dias. A meta 
 1. **Chaves do ActiveCampaign**, até 17/11. Sem elas não sai nenhum e-mail, e a Black Friday fica limitada a cerca de 45 contatos frios e às ligações dos closers.
 2. **Acesso para olhar o ActiveCampaign e os fluxos do n8n por dentro.** A sincronização de etapas roda desde 16/09 (1.722 execuções) e ninguém conferiu o que ela dispara. Ligar régua nova sem olhar pode mandar e-mail em dobro.
 3. **Mercado Pago em produção.** Hoje está desligado. Sem ele, a consultoria direta não cobra de verdade.
-4. **Números de WhatsApp.** Na leitura, 2 dos 3 estavam reconectando e o radar pulou centenas de envios por risco em 13 e 14/11. Confirmar qual é o número frio e se está estável.
-5. **Infraestrutura já pendente**: n8n, servidor e espaço em disco do radar.
+4. **Números de WhatsApp.** Na leitura, 2 dos 3 estavam reconectando e o Oráculo pulou centenas de envios por risco em 13 e 14/11. Confirmar qual é o número frio e se está estável.
+5. **Infraestrutura já pendente**: n8n, servidor e espaço em disco do Oráculo.
 
 ### Decisões desta semana (até 17/11)
 
@@ -1034,5 +1034,5 @@ As metas são sugestões sobre 6 meses de história. Revisar em 60 dias. A meta 
 - Todas as relações entre perfil e ganho são correlações. Não houve teste.
 - Não existe taxa medida de recuperação de perdido, de descartado nem de resposta a e-mail. O grupo de comparação existe para trocar hipótese por medida.
 - Os valores em reais das listas são valor de face. As listas se sobrepõem.
-- O ActiveCampaign e os fluxos do n8n não foram vistos por dentro. "Sem automação" quer dizer "sem automação visível no CRM e nos arquivos do radar".
+- O ActiveCampaign e os fluxos do n8n não foram vistos por dentro. "Sem automação" quer dizer "sem automação visível no CRM e nos arquivos do Oráculo".
 - Nenhum dado pessoal de lead foi usado neste documento.

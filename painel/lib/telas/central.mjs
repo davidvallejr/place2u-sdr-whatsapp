@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as P from '../planilha.mjs';
-import { RADAR_DIR } from '../radar.mjs';
+import { ORACULO_DIR } from '../oraculo.mjs';
 
 const DIA = 864e5;
 const C_norm = s => norm(s);
@@ -14,8 +14,8 @@ export const norm = s => String(s ?? '').toLowerCase().normalize('NFD').replace(
 const lista = (v, padrao) => String(v ?? padrao).split(',').map(x => x.trim()).filter(Boolean);
 export const CFG = {
   horaIni: Number(process.env.AGENDA_HORA_INI ?? 9), horaFim: Number(process.env.AGENDA_HORA_FIM ?? 19), slotMin: Number(process.env.AGENDA_SLOT_MIN ?? 60),
-  dias: Number(process.env.AGENDA_DIAS ?? 6), duracaoMin: Number(process.env.AGENDA_DURACAO_MIN ?? 60), // reunião de 1 h, sem intervalo (mesma regra do radar)
-  semHora: lista(process.env.AGENDA_SEM_HORA, '12').map(Number), // horas sem reunião (almoço), igual ao radar sabado: /^s/i.test(process.env.AGENDA_SABADO || 'nao'),
+  dias: Number(process.env.AGENDA_DIAS ?? 6), duracaoMin: Number(process.env.AGENDA_DURACAO_MIN ?? 60), // reunião de 1 h, sem intervalo (mesma regra do Oráculo)
+  semHora: lista(process.env.AGENDA_SEM_HORA, '12').map(Number), // horas sem reunião (almoço), igual ao Oráculo sabado: /^s/i.test(process.env.AGENDA_SABADO || 'nao'),
   closersAgenda: lista(process.env.AGENDA_CLOSERS, 'Luis Fernando, Amanda Augusto, Ricardo Gomes'), // quem recebe reunião nova (horários livres)
 };
 
@@ -62,7 +62,7 @@ const ordemEtapa = e => { const i = ETAPAS.findIndex(x => norm(x) === norm(e)); 
 /** Quem agendou → origem: 'ia' (SDR David IA), 'manual' (David no CRM), 'closer' (o próprio closer/outro), 'humana' (SDR do time). */
 export function origem({ classificacao = '', agendadoPor = '', closer = '' }) {
   const c = norm(classificacao), a = norm(agendadoPor);
-  if (/ia\)|radar ia|\(ia\)/.test(c) || /radar ia|\(ia\)/.test(a)) return 'ia';
+  if (/ia\)|(radar|oraculo) ia|\(ia\)/.test(c) || /(radar|oraculo) ia|\(ia\)/.test(a)) return 'ia'; // "Radar IA" no histórico antigo, "Oráculo IA" daqui pra frente
   if (/manual/.test(c)) return 'manual';
   if (/closer|outro/.test(c)) return 'closer';
   if (/sdr humana/.test(c)) return 'humana';
@@ -220,9 +220,9 @@ export async function carregar(agora = new Date()) {
   const G = lerGoogle();
   return { agora, reunioes, pessoas, grade: grade(reunioes, pessoas, agora, CFG, G.ocupado), funil: funil(reunioes), erros, desde13: rPz.length, google: G };
 }
-/** Compromissos do Google Agenda que o radar leu (radar/agenda-google.json: só início e fim, sem título). */
+/** Compromissos do Google Agenda que o Oráculo leu (oraculo/agenda-google.json: só início e fim, sem título). */
 export function lerGoogle() {
-  try { const j = JSON.parse(fs.readFileSync(path.join(RADAR_DIR, 'agenda-google.json'), 'utf8')); const oc = {};
+  try { const j = JSON.parse(fs.readFileSync(path.join(ORACULO_DIR, 'agenda-google.json'), 'utf8')); const oc = {};
     for (const [n, l] of Object.entries(j.ocupado || {})) oc[n] = l.map(([a, b]) => [Date.parse(a), Date.parse(b)]);
     const porNome = {}; for (const [n, l] of Object.entries(oc)) porNome[n] = l; // nomes como no CRM; a grade casa por nome normalizado abaixo
     return { t: j.t, status: j.status || {}, ocupado: new Proxy(porNome, { get: (o, k) => o[k] ?? Object.entries(o).find(([n]) => norm(n) === norm(k))?.[1] }) };

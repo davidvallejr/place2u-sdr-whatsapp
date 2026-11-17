@@ -1,10 +1,10 @@
-// Código auxiliar das telas /crm (Integração CRM) e /saude (Saúde do radar). Só leitura:
-// CRM por GET (crm.mjs, com cache) e radar por arquivo (radar.mjs). Cada seção devolve HTML pronto;
+// Código auxiliar das telas /crm (Integração CRM) e /saude (Saúde do Oráculo). Só leitura:
+// CRM por GET (crm.mjs, com cache) e Oráculo por arquivo (oraculo.mjs). Cada seção devolve HTML pronto;
 // quem chama embrulha com ui.bloco, para uma seção quebrada não derrubar as outras.
 import { execFile } from 'node:child_process';
 import * as ui from '../ui.mjs';
 import * as crm from '../crm.mjs';
-import * as radar from '../radar.mjs';
+import * as oraculo from '../oraculo.mjs';
 import * as dados from '../dados.mjs';
 
 const { h } = ui;
@@ -79,11 +79,11 @@ function nomesDasConversas(evs) {
   return m;
 }
 
-/** Tabela de sincronização: eventos do radar que gravam no CRM, últimos 7 dias, do mais novo para o mais antigo.
+/** Tabela de sincronização: eventos do Oráculo que gravam no CRM, últimos 7 dias, do mais novo para o mais antigo.
  *  f: '' (todos), 'gravado' (só o que foi gravado de verdade) ou 'simulado' (o que só seria gravado). */
 export function sincronizacao(query = {}) {
   const f = query.f || '';
-  const todos = radar.log(7);
+  const todos = oraculo.log(7);
   const nomes = nomesDasConversas(todos);
   const lista = todos
     .filter(e => SINC[e.ev])
@@ -99,13 +99,13 @@ export function sincronizacao(query = {}) {
     { rotulo: 'Lead', valor: e => nomes.get(e.conversa) || '—' },
     { rotulo: 'Detalhe', valor: e => detalheSinc(e) },
   ], lista, { vazio: 'Nenhum registro no CRM nos últimos 7 dias' + (f ? ' com este filtro.' : '.') });
-  return ui.cartao('Sincronização', h`${filtro}${tab}${ui.comoContamos(`eventos do log do radar dos últimos 7 dias, até 40 linhas, do mais novo para o mais antigo. "Gravado" é o que o radar gravou no CRM; "simulado" é o que gravaria, em rodada de teste.`)}`,
-    { sub: 'Últimos eventos do radar que gravam no CRM' });
+  return ui.cartao('Sincronização', h`${filtro}${tab}${ui.comoContamos(`eventos do log do Oráculo dos últimos 7 dias, até 40 linhas, do mais novo para o mais antigo. "Gravado" é o que o Oráculo gravou no CRM; "simulado" é o que gravaria, em rodada de teste.`)}`,
+    { sub: 'Últimos eventos do Oráculo que gravam no CRM' });
 }
 
 /** Como cada tipo de envio ou alerta grava no contato e no negócio, com a contagem dos últimos 7 dias (gravado e simulado). */
 export function registros() {
-  const evs = radar.log(7);
+  const evs = oraculo.log(7);
   const real = ev => e => e.ev === ev && !e.simulado;
   const sim = ev => e => e.ev === ev && !!e.simulado;
   const ehBriefing = e => String(e.nota || '').includes('Briefing da conversa');
@@ -128,9 +128,9 @@ export function registros() {
       g: contar(evs, e => (e.ev === 'negocio_criado' || e.ev === 'lead_convertido') && !e.simulado), s: 0 },
     { o: 'Pagamento de venda (link pago)', c: 'Nada', n: 'Negócio vira ganho (won); link encerrado sem pagamento gera nota',
       g: contar(evs, real('venda_paga')), s: 0 },
-    { o: 'Mensagem do radar (abordagem, follow-up, lembrete, boas-vindas, disparo)', c: 'Nenhuma nota própria', n: 'A mensagem fica no chat do CRM (whatsapp_mensagens)',
+    { o: 'Mensagem do Oráculo (abordagem, follow-up, lembrete, boas-vindas, disparo)', c: 'Nenhuma nota própria', n: 'A mensagem fica no chat do CRM (whatsapp_mensagens)',
       g: contar(evs, e => MSG.includes(e.ev) && !e.simulado), s: contar(evs, e => MSG.includes(e.ev) && !!e.simulado) },
-    { o: 'Pedido de saída (opt-out)', c: 'Nada', n: 'Fica só no radar, na lista de quem não pode receber mensagem. Não grava no CRM',
+    { o: 'Pedido de saída (opt-out)', c: 'Nada', n: 'Fica só no Oráculo, na lista de quem não pode receber mensagem. Não grava no CRM',
       g: 0, s: 0 },
   ];
   const tab = ui.tabela([
@@ -140,7 +140,7 @@ export function registros() {
     { rotulo: 'Gravado (7 dias)', valor: l => ui.num(l.g), classe: 'nowrap' },
     { rotulo: 'Simulado (7 dias)', valor: l => ui.num(l.s), classe: 'nowrap' },
   ], linhas, { vazio: 'Sem regras para mostrar.' });
-  return ui.cartao('O que fica registrado no CRM', h`${tab}${ui.comoContamos('contagem de eventos do log do radar nos últimos 7 dias (Brasília). "Gravado" = a gravação aconteceu; "simulado" = a rodada de teste só mostrou que gravaria. O texto de cada coluna descreve o que o radar faz no código; a contagem vem do log.')}`,
+  return ui.cartao('O que fica registrado no CRM', h`${tab}${ui.comoContamos('contagem de eventos do log do Oráculo nos últimos 7 dias (Brasília). "Gravado" = a gravação aconteceu; "simulado" = a rodada de teste só mostrou que gravaria. O texto de cada coluna descreve o que o Oráculo faz no código; a contagem vem do log.')}`,
     { sub: 'Cada tipo de envio ou alerta, e o que ele grava' });
 }
 
@@ -208,12 +208,12 @@ export async function automacoes(query = {}) {
 }
 
 // ====================================================================
-// SAÚDE DO RADAR (/saude)
+// SAÚDE DO ORÁCULO (/saude)
 // ====================================================================
 
 // Processos: consulta a lista de processos desta máquina, por 20 s (não repete a cada abertura).
 let cacheProcessos = { t: 0, valor: null };
-/** Processos do radar rodando (comando termina em radar.mjs, sem argumentos = serviço; os modos de teste têm flags). */
+/** Processos do Oráculo rodando (comando termina em oraculo.mjs, sem argumentos = serviço; os modos de teste têm flags). */
 export function processos() {
   if (cacheProcessos.valor && Date.now() - cacheProcessos.t < 20_000) return Promise.resolve(cacheProcessos.valor);
   return new Promise(resolve => {
@@ -224,7 +224,7 @@ export function processos() {
         const lista = [];
         for (const l of String(saida).split('\n')) {
           const m = l.match(/^\s*(\d+)\s+(\w{3}\s+\w{3}\s+\d{1,2}\s+[\d:]+\s+\d{4})\s+(.*)$/);
-          if (m && /radar\.mjs\s*$/.test(m[3])) lista.push({ pid: m[1], inicio: new Date(m[2]) });
+          if (m && /oraculo\.mjs\s*$/.test(m[3])) lista.push({ pid: m[1], inicio: new Date(m[2]) });
         }
         valor = { ok: true, lista };
       }
@@ -234,9 +234,9 @@ export function processos() {
   });
 }
 
-/** Estado do radar: pausa manual, pausa por risco, abordagem fria e risco atual (só arquivos). */
+/** Estado do Oráculo: pausa manual, pausa por risco, abordagem fria e risco atual (só arquivos). */
 export function estadoAgora() {
-  const p = radar.pausas(), e = radar.estado(), r = dados.estadoRadar();
+  const p = oraculo.pausas(), e = oraculo.estado(), r = dados.estadoOraculo();
   const risco = e.risco || {};
   const nivel = risco.nivel ? ({ total: 'total (tudo pausado)', frio: 'frio (só abordagem fria)' }[risco.nivel] || risco.nivel) : (p.pausadoRisco ? 'total (tudo pausado)' : 'nenhum');
   return { p, r, risco, nivel };
@@ -244,7 +244,7 @@ export function estadoAgora() {
 
 /** Erros dos últimos 2 dias (log), agrupados por tipo e mensagem (números trocados por #). */
 export function errosRecentes() {
-  const evs = radar.log(2).filter(e => /^erro/.test(e.ev || ''));
+  const evs = oraculo.log(2).filter(e => /^erro/.test(e.ev || ''));
   const grupos = new Map();
   for (const e of evs) {
     const msg = cortar(ui.semHtml(e.erro || e.motivo || e.nota || '(sem texto no log)'), 160);
@@ -260,7 +260,7 @@ export function errosRecentes() {
 /** Últimas linhas do histórico de risco (risco.md): [{ quando, texto }], mais nova primeiro. */
 export function historicoRisco(limite = 20) {
   const linhas = [];
-  for (const l of String(radar.risco() || '').split('\n')) {
+  for (const l of String(oraculo.risco() || '').split('\n')) {
     const m = l.match(/^-\s*(\d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}:\d{2})\s*·\s*(.*)$/);
     if (m) linhas.push({ quando: m[1], texto: m[2] });
   }
@@ -277,7 +277,7 @@ const GUARDAS = {
   CAMPANHA_FDS: ['Campanha de reengajar roda no sábado e domingo', ''],
   MAX_POR_HORA: ['Máximo de mensagens por hora', ''],
   MAX_POR_CONVERSA_DIA: ['Máximo de mensagens por conversa por dia', ''],
-  INTERVALO_S: ['Intervalo do loop do radar', 's'],
+  INTERVALO_S: ['Intervalo do loop do Oráculo', 's'],
   FOLLOWUP_H: ['Horas de silêncio até o follow-up', 'h'],
   MAX_FOLLOWUPS: ['Máximo de follow-ups por conversa', ''],
   DISPARO_POR_HORA: ['Disparo frio por hora', ''],
@@ -296,7 +296,7 @@ const SENSIVEIS_DEFINIDAS = { ALERTA_TELEFONE: 'Telefone que recebe o alerta de 
 
 /** Guardas do atendimento com os valores reais não sensíveis, e se as chaves sensíveis estão definidas (sem valor). */
 export function guardas() {
-  const c = radar.config();
+  const c = oraculo.config();
   const linhas = Object.entries(c.valores).map(([k, v]) => {
     const g = GUARDAS[k];
     return { chave: k, rotulo: g ? g[0] : k, valor: g && g[1] && v !== '' ? `${v} ${g[1]}` : (v === '' ? '(vazio)' : v) };
@@ -307,13 +307,13 @@ export function guardas() {
 
 /** Quedas do número de WhatsApp (estado.quedas), das mais novas para as mais antigas. */
 export function quedas(limite = 10) {
-  const q = Array.isArray(radar.estado().quedas) ? radar.estado().quedas : [];
+  const q = Array.isArray(oraculo.estado().quedas) ? oraculo.estado().quedas : [];
   return [...q].reverse().slice(0, limite);
 }
 
 /** Estado do e-mail marketing (email-bf): o que existe e quais chaves de envio faltam, sem valor. */
 export function emailEstado() {
-  const e = radar.emailBf();
+  const e = oraculo.emailBf();
   const recortes = e.recortes ? Object.keys(e.recortes).filter(k => !k.startsWith('_')).length : 0;
   const chaves = Object.entries(e.chaves || {});
   const faltam = chaves.filter(([k, ok]) => !ok && /AC|ACTIVE|ACTIVECAMPAIGN/i.test(k)).map(([k]) => k);

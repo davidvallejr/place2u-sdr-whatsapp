@@ -1,7 +1,7 @@
 // Tela /atendimento — Atendimento 24/7. Só o construtor desta tela edita este arquivo. Contrato em ARQUITETURA.md.
 import * as ui from '../lib/ui.mjs';
 import * as dados from '../lib/dados.mjs';
-import * as radar from '../lib/radar.mjs';
+import * as oraculo from '../lib/oraculo.mjs';
 import * as crm from '../lib/crm.mjs';
 import * as aux from '../lib/telas/atendimento-icp.mjs';
 
@@ -22,7 +22,7 @@ const corte = (t, n) => (String(t || '').length > n ? String(t).slice(0, n) + '�
 
 export async function tela(ctx) {
   const q = ctx.query || {};
-  const est = dados.estadoRadar();
+  const est = dados.estadoOraculo();
   let lista = null, erroLista = null;
   try { lista = await aux.conversas(); } catch (e) { erroLista = e; }
   const abordagens = aux.abordagem({ dias: 30 });
@@ -32,8 +32,8 @@ export async function tela(ctx) {
     { id: 'regras', rotulo: 'Regras e guardas' },
   ];
   const aba = ui.abaAtual(q, itens);
-  const avisoRadar = est.tom === 'erro' || est.tom === 'morno'
-    ? ui.aviso(`Radar: ${est.rotulo}. ${est.detalhe}`, est.tom === 'erro' ? 'erro' : 'alerta') : '';
+  const avisoOraculo = est.tom === 'erro' || est.tom === 'morno'
+    ? ui.aviso(`Oráculo: ${est.rotulo}. ${est.detalhe}`, est.tom === 'erro' ? 'erro' : 'alerta') : '';
 
   let corpo;
   if (aba === 'conversas') corpo = await abaConversas(q, lista, erroLista);
@@ -46,7 +46,7 @@ export async function tela(ctx) {
       titulo: 'Atendimento 24/7',
       sub: 'Quem respondeu agora, quem pede humano e a conversa completa de cada lead no chat do CRM.',
       acoes: ui.botao('Abrir inbox do CRM', crm.URL_CRM + '/inbox', { externo: true, icone: 'externo' }),
-    })}${avisoRadar}${ui.abas(BASE, itens, aba)}${corpo}`,
+    })}${avisoOraculo}${ui.abas(BASE, itens, aba)}${corpo}`,
   };
 }
 
@@ -75,14 +75,14 @@ async function abaConversas(q, lista, erro) {
       ${ui.filtros(BASE, semPaginacao, itensFiltro)}
       ${linhas}
       ${paginacao}
-      ${ui.comoContamos(`cada conversa com mensagem nos últimos 30 dias, no chat do CRM. "Quentes", "Pedem humano" e temperatura vêm do log do radar. "Com reunião" é reunião futura no radar ou no CRM. "Sem resposta" é a última mensagem ser do lead (fila W1 do Pipeline Review).`)}
+      ${ui.comoContamos(`cada conversa com mensagem nos últimos 30 dias, no chat do CRM. "Quentes", "Pedem humano" e temperatura vêm do log do Oráculo. "Com reunião" é reunião futura no Oráculo ou no CRM. "Sem resposta" é a última mensagem ser do lead (fila W1 do Pipeline Review).`)}
     </section>
     <div class="at-lado-direito">${lado}</div>
   </div>`;
 }
 
 function linhaConversa(r, q, selId) {
-  const selos = h`${r.radar ? ui.seloTemperatura(r.temperatura || 'indefinido') : ui.selo('Sem decisão do radar', 'neutro')}${r.pediuHumano ? ui.selo('humano', 'tag') : ''}${r.temReuniao ? ui.selo('reunião', 'info') : ''}${r.semResposta ? ui.selo('sem resposta', 'erro') : ''}`;
+  const selos = h`${r.oraculo ? ui.seloTemperatura(r.temperatura || 'indefinido') : ui.selo('Sem decisão do Oráculo', 'neutro')}${r.pediuHumano ? ui.selo('humano', 'tag') : ''}${r.temReuniao ? ui.selo('reunião', 'info') : ''}${r.semResposta ? ui.selo('sem resposta', 'erro') : ''}`;
   return h`<li><a class="at-item${r.id === selId ? ' ativo' : ''}" href="${ui.url(BASE, q, { c: r.id })}"><span class="at-item-topo"><b>${r.nome || r.telefone || '(sem nome)'}</b><small>${ui.haQuanto(r.ultimaMensagemEm)}</small></span><span class="at-selos">${selos}</span>${r.motivo ? h`<span class="at-trecho">${corte(r.motivo, 140)}</span>` : ''}</a></li>`;
 }
 
@@ -91,14 +91,14 @@ function acaoSugerida(r, q) {
   if (r.semResposta) return 'Responder agora: o lead escreveu e ninguém voltou.';
   if (r.temReuniao) return 'Confirmar a reunião marcada.';
   if (q?.icp) return `${q.icp.nome}: ${q.icp.acao}.`;
-  return 'Sem ação sugerida: o radar ainda não atendeu esta conversa.';
+  return 'Sem ação sugerida: o Oráculo ainda não atendeu esta conversa.';
 }
 
 function painelConversa(r, d) {
   const q = d.q;
   const topo = h`<section class="cartao at-topo">
     <div class="cartao-topo"><div><h2>${r.nome || r.telefone || '(sem nome)'}</h2><p class="sub">${r.telefone ? h`${r.telefone} · ` : ''}última mensagem ${ui.haQuanto(r.ultimaMensagemEm)}</p></div>${q?.icp ? ui.anel(q.icp.score, { rotulo: 'ICP' }) : ''}</div>
-    <div class="at-selos">${r.radar ? ui.seloTemperatura(r.temperatura || 'indefinido') : ui.selo('Sem decisão do radar', 'neutro')}${q?.icp ? ui.seloIcp(q.icp.faixa, q.icp.score) : ''}${r.objecoes.map(o => ui.selo(o, 'tag'))}</div>
+    <div class="at-selos">${r.oraculo ? ui.seloTemperatura(r.temperatura || 'indefinido') : ui.selo('Sem decisão do Oráculo', 'neutro')}${q?.icp ? ui.seloIcp(q.icp.faixa, q.icp.score) : ''}${r.objecoes.map(o => ui.selo(o, 'tag'))}</div>
     <p class="at-acao"><b>Próxima ação:</b> ${acaoSugerida(r, q)}</p>
     <div class="at-acoes-lead">${ui.botao('Abrir conversa no CRM', crm.URL_CRM + '/inbox', { externo: true, icone: 'externo' })}<span class="sub">No CRM, procure pelo nome ou pelo telefone.</span></div>
   </section>`;
@@ -108,7 +108,7 @@ function painelConversa(r, d) {
 
 function balaoMensagem(m) {
   const texto = (m.conteudo || `[${m.tipo || 'mensagem'}]`) + (m.transcricao ? `\n[transcrição] ${m.transcricao}` : '');
-  const quem = m.direcao === 'saida' ? (m.doRadar ? 'SDR David' : 'Humano no CRM') : 'Lead';
+  const quem = m.direcao === 'saida' ? (m.doOraculo ? 'SDR David' : 'Humano no CRM') : 'Lead';
   return ui.balao({ texto, lado: m.direcao === 'saida' ? 'saida' : 'entrada', rodape: `${quem} · ${ui.fmtDataHora(m.enviadaEm)}` });
 }
 
@@ -120,7 +120,7 @@ function cartaoConversa(msgs) {
 }
 
 function cartaoDecisoes(d) {
-  if (!d.decisoes.length) return ui.cartao('O que o SDR David decidiu', ui.vazio('O SDR David ainda não decidiu nada nesta conversa nos últimos 30 dias.'), { sub: 'Log do radar' });
+  if (!d.decisoes.length) return ui.cartao('O que o SDR David decidiu', ui.vazio('O SDR David ainda não decidiu nada nesta conversa nos últimos 30 dias.'), { sub: 'Log do Oráculo' });
   const enviadas = d.decisoes.reduce((s, e) => s + (e.mensagens || []).length, 0);
   const itens = d.decisoes.map(e => {
     const caso = semValor(e.case), obj = semValor(e.objecao), temp = semValor(e.classificacao);
@@ -130,19 +130,19 @@ function cartaoDecisoes(d) {
       ${(e.mensagens || []).map(t => ui.balao({ texto: t, lado: 'saida', rodape: `SDR David · ${ui.fmtDataHora(e.t)}${caso ? ' · ' + caso : ''}` }))}
     </div>`;
   });
-  return ui.cartao('O que o SDR David decidiu', h`${itens}${ui.comoContamos(`${d.decisoes.length} decisões e ${enviadas} mensagens enviadas nesta conversa, nos últimos 30 dias (log do radar). Decisões de teste não entram.`)}`, { sub: 'Log do radar' });
+  return ui.cartao('O que o SDR David decidiu', h`${itens}${ui.comoContamos(`${d.decisoes.length} decisões e ${enviadas} mensagens enviadas nesta conversa, nos últimos 30 dias (log do Oráculo). Decisões de teste não entram.`)}`, { sub: 'Log do Oráculo' });
 }
 
 function cartaoEventos(eventos) {
   if (!eventos.length) return '';
   const linhas = eventos.map(e => h`<li><small>${ui.fmtDataHora(e.t)}</small> ${rotuloEvento(e.ev)}${semValor(e.erro) ? h`<span class="sub"> · ${corte(ui.semHtml(e.erro), 140)}</span>` : ''}</li>`);
-  return ui.cartao('Eventos da conversa', h`<ul class="at-lista-simples">${linhas}</ul>${ui.comoContamos('últimos 12 eventos do radar nesta conversa, nos últimos 30 dias.')}`);
+  return ui.cartao('Eventos da conversa', h`<ul class="at-lista-simples">${linhas}</ul>${ui.comoContamos('últimos 12 eventos do Oráculo nesta conversa, nos últimos 30 dias.')}`);
 }
 
 function cartaoBriefing(q) {
   const corpo = q?.resumo
-    ? h`<p class="at-texto">${q.resumo}</p>${ui.comoContamos('resumo da última decisão do radar nesta conversa.')}`
-    : ui.vazio('Sem briefing: o radar ainda não escreveu resumo para esta conversa.');
+    ? h`<p class="at-texto">${q.resumo}</p>${ui.comoContamos('resumo da última decisão do Oráculo nesta conversa.')}`
+    : ui.vazio('Sem briefing: o Oráculo ainda não escreveu resumo para esta conversa.');
   return ui.cartao('Briefing para o closer', corpo);
 }
 
@@ -157,7 +157,7 @@ function cartaoCampos(q) {
 }
 
 function cartaoIcp(q) {
-  if (!q?.icp) return ui.cartao('ICP', ui.vazio('Sem ICP: a conversa ainda não tem decisão do radar para pontuar.'));
+  if (!q?.icp) return ui.cartao('ICP', ui.vazio('Sem ICP: a conversa ainda não tem decisão do Oráculo para pontuar.'));
   const icp = q.icp;
   const criterios = icp.criterios.map(c => h`<li><b>${c.nome}</b> ${c.pontos} de ${c.max} <span class="sub">· ${c.motivo}</span></li>`);
   const corpo = h`<div class="at-icp">${ui.anel(icp.score, { rotulo: 'ICP' })}<div><p><b>${icp.nome}</b> · faixa ${icp.faixa}</p><p class="sub">${icp.acao}</p></div></div>
@@ -178,22 +178,22 @@ function abaAbordagem(linhas) {
     { rotulo: 'Mensagem', valor: l => corte(l.mensagem, 160) || '—' },
     { rotulo: 'Status', valor: l => l.enviado ? ui.selo('enviado', 'ok') : h`${ui.selo('falhou', 'erro')}<br><small class="sub">${corte(ui.semHtml(l.erro), 120)}</small>` },
   ], linhas.slice(0, 200), { vazio: 'Nenhuma abordagem ativa nos últimos 30 dias.' });
-  return h`<div class="grade g2">${ui.kpi({ rotulo: 'Enviados', valor: ui.num(enviados), como: 'mensagens de abordagem ativa enviadas nos últimos 30 dias (log do radar, sem as simuladas)', icone: 'enviar', destaque: true })}${ui.kpi({ rotulo: 'Falharam', valor: ui.num(falhas), como: 'tentativas de abordagem que o WhatsApp recusou nos últimos 30 dias (erro registrado no log)', icone: 'alerta' })}</div>
-    ${ui.cartao('Abordagem ativa', h`${tabela}${ui.comoContamos(`mostra até 200 envios, o mais recente primeiro. Fila "Inscritos" é o disparo diário de inscritos; "Fila 40k" é a fila de perdidos. Mensagem aparece quando o log guardou o texto.`)}`, { sub: 'Disparos do radar' })}`;
+  return h`<div class="grade g2">${ui.kpi({ rotulo: 'Enviados', valor: ui.num(enviados), como: 'mensagens de abordagem ativa enviadas nos últimos 30 dias (log do Oráculo, sem as simuladas)', icone: 'enviar', destaque: true })}${ui.kpi({ rotulo: 'Falharam', valor: ui.num(falhas), como: 'tentativas de abordagem que o WhatsApp recusou nos últimos 30 dias (erro registrado no log)', icone: 'alerta' })}</div>
+    ${ui.cartao('Abordagem ativa', h`${tabela}${ui.comoContamos(`mostra até 200 envios, o mais recente primeiro. Fila "Inscritos" é o disparo diário de inscritos; "Fila 40k" é a fila de perdidos. Mensagem aparece quando o log guardou o texto.`)}`, { sub: 'Disparos do Oráculo' })}`;
 }
 
 // ---------- aba Regras e guardas ----------
 function abaRegras(est) {
-  const cfg = radar.config().valores;
-  const v = (k, unidade = '') => (cfg[k] === undefined || cfg[k] === '' ? 'padrão do radar' : `${cfg[k]}${unidade}`);
-  const faixa = (a, b, unidade) => (cfg[a] !== undefined && cfg[b] !== undefined && cfg[a] !== '' && cfg[b] !== '' ? `${cfg[a]} a ${cfg[b]}${unidade}` : 'padrão do radar');
+  const cfg = oraculo.config().valores;
+  const v = (k, unidade = '') => (cfg[k] === undefined || cfg[k] === '' ? 'padrão do Oráculo' : `${cfg[k]}${unidade}`);
+  const faixa = (a, b, unidade) => (cfg[a] !== undefined && cfg[b] !== undefined && cfg[a] !== '' && cfg[b] !== '' ? `${cfg[a]} a ${cfg[b]}${unidade}` : 'padrão do Oráculo');
   const guardas = [
-    ['Espera antes de responder', faixa('ESPERA_MIN_S', 'ESPERA_MAX_S', ' s'), 'Dá tempo para o lead terminar de escrever antes do radar responder.'],
+    ['Espera antes de responder', faixa('ESPERA_MIN_S', 'ESPERA_MAX_S', ' s'), 'Dá tempo para o lead terminar de escrever antes do Oráculo responder.'],
     ['Intervalo entre envios', faixa('ENVIO_GAP_MIN_S', 'ENVIO_GAP_MAX_S', ' s'), 'Espaça as mensagens enviadas em seguida, para não parecer robô.'],
-    ['Teto de mensagens por hora', v('MAX_POR_HORA'), 'Quantas mensagens o radar envia no total numa hora.'],
-    ['Teto por conversa no dia', v('MAX_POR_CONVERSA_DIA'), 'Quantas mensagens o radar manda para o mesmo lead num dia.'],
-    ['Humano ativo', v('HUMANO_MIN', ' min'), 'Se alguém da equipe respondeu a conversa há menos desse tempo, o radar fica quieto.'],
-    ['Janela de envio', radar.janela(cfg).texto, 'Fora dessa janela o radar só observa e não envia. Lido de HORA_INICIO, HORA_FIM e HORA_FIM_FDS do radar/.env.'],
+    ['Teto de mensagens por hora', v('MAX_POR_HORA'), 'Quantas mensagens o Oráculo envia no total numa hora.'],
+    ['Teto por conversa no dia', v('MAX_POR_CONVERSA_DIA'), 'Quantas mensagens o Oráculo manda para o mesmo lead num dia.'],
+    ['Humano ativo', v('HUMANO_MIN', ' min'), 'Se alguém da equipe respondeu a conversa há menos desse tempo, o Oráculo fica quieto.'],
+    ['Janela de envio', oraculo.janela(cfg).texto, 'Fora dessa janela o Oráculo só observa e não envia. Lido de HORA_INICIO, HORA_FIM e HORA_FIM_FDS do oraculo/.env.'],
     ['Pausa por risco (frio)', v('RISCO_LIMITE_FRIO'), 'Nível de risco do número a partir do qual só o contato frio para.'],
     ['Pausa por risco (total)', v('RISCO_LIMITE_TOTAL'), 'Nível de risco a partir do qual nenhum envio sai.'],
     ['Tempo de espera depois da pausa', v('RISCO_COOLDOWN_MIN', ' min'), 'Tempo mínimo antes de voltar a enviar depois de uma pausa por risco.'],
@@ -204,7 +204,7 @@ function abaRegras(est) {
     { rotulo: 'O que faz', valor: g => g[2] },
   ], guardas, { vazio: 'Sem guardas para mostrar.' });
   const passos = [
-    'Antes de tudo: se o número está em pausa por risco total, o radar não envia nada.',
+    'Antes de tudo: se o número está em pausa por risco total, o Oráculo não envia nada.',
     'Espera o tempo mínimo desde a última mensagem do lead.',
     'Confere o ritmo: teto por hora e por conversa no dia.',
     'Se alguém da equipe respondeu a conversa há pouco, fica quieto.',
@@ -213,12 +213,12 @@ function abaRegras(est) {
     'Envia com intervalo entre as mensagens e atualiza o CRM.',
   ];
   return h`<div class="grade g2">
-    ${ui.cartao('Regra de ouro', h`<p class="at-texto">Preço só para lead quente. Nunca passar preço para quem não está quente. Nunca prometer resultado.</p>${ui.comoContamos('regra das conversas comerciais do David (ESCOPO.md). Vale para toda resposta do radar.')}`)}
-    ${ui.cartao('Estado agora', h`<div class="at-selos">${ui.selo(est.rotulo, est.tom === 'ok' ? 'ok' : est.tom === 'erro' ? 'erro' : est.tom === 'morno' ? 'morno' : 'info')}</div><p class="sub">${est.detalhe}</p>${ui.comoContamos('lido dos arquivos do radar (estado.json e log), sem consultar o CRM.')}`)}
+    ${ui.cartao('Regra de ouro', h`<p class="at-texto">Preço só para lead quente. Nunca passar preço para quem não está quente. Nunca prometer resultado.</p>${ui.comoContamos('regra das conversas comerciais do David (ESCOPO.md). Vale para toda resposta do Oráculo.')}`)}
+    ${ui.cartao('Estado agora', h`<div class="at-selos">${ui.selo(est.rotulo, est.tom === 'ok' ? 'ok' : est.tom === 'erro' ? 'erro' : est.tom === 'morno' ? 'morno' : 'info')}</div><p class="sub">${est.detalhe}</p>${ui.comoContamos('lido dos arquivos do Oráculo (estado.json e log), sem consultar o CRM.')}`)}
   </div>
-  ${ui.cartao('Guardas', h`${tabelaGuardas}${ui.comoContamos('valores lidos do .env do radar (só chaves que não são sensíveis). Quando a chave não está no .env, vale o padrão do código do radar.')}`, { sub: 'Limites do radar' })}
+  ${ui.cartao('Guardas', h`${tabelaGuardas}${ui.comoContamos('valores lidos do .env do Oráculo (só chaves que não são sensíveis). Quando a chave não está no .env, vale o padrão do código do Oráculo.')}`, { sub: 'Limites do Oráculo' })}
   <div class="grade g2">
-    ${ui.cartao('Passa para humano quando', h`<ul class="at-lista-simples"><li>O lead pede uma pessoa: a decisão do radar vira "humano".</li><li>Alguém da equipe já respondeu a conversa no chat dentro do prazo de humano ativo.</li></ul>`)}
-    ${ui.cartao('Fluxo de cada mensagem', h`<ol class="at-fluxo">${passos.map(p => h`<li>${p}</li>`)}</ol>`, { sub: 'Ordem de checagem do radar' })}
+    ${ui.cartao('Passa para humano quando', h`<ul class="at-lista-simples"><li>O lead pede uma pessoa: a decisão do Oráculo vira "humano".</li><li>Alguém da equipe já respondeu a conversa no chat dentro do prazo de humano ativo.</li></ul>`)}
+    ${ui.cartao('Fluxo de cada mensagem', h`<ol class="at-fluxo">${passos.map(p => h`<li>${p}</li>`)}</ol>`, { sub: 'Ordem de checagem do Oráculo' })}
   </div>`;
 }
