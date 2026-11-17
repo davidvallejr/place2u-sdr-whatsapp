@@ -4,7 +4,7 @@
 import http from 'node:http';
 import assert from 'node:assert/strict';
 import { iniciar } from './server.mjs';
-import { ROTAS } from './lib/rotas.mjs';
+import { ROTAS, GRUPOS } from './lib/rotas.mjs';
 import * as ui from './lib/ui.mjs';
 import * as crm from './lib/crm.mjs';
 import * as radar from './lib/radar.mjs';
@@ -65,8 +65,8 @@ console.log('Barra, tema e selo');
 for (const r of ROTAS.filter(x => !soRota || x.rota === soRota)) {
   await caso(`${r.rota}: barra lateral, tema, selo e arquivos da tela`, async () => {
     const html = await (await fetch(base + r.rota)).text();
-    assert.equal((html.match(/class="lat-item/g) || []).length, 21, 'a barra lateral não tem as 21 telas');
-    assert.equal((html.match(/class="lat-grupo"/g) || []).length, 4, 'a barra lateral não tem os 4 grupos');
+    assert.equal((html.match(/class="lat-item/g) || []).length, ROTAS.length, 'a barra lateral não tem todas as telas');
+    assert.equal((html.match(/class="lat-grupo"/g) || []).length, GRUPOS.length, 'a barra lateral não tem todos os grupos');
     assert.equal((html.match(/class="lat-item[^"]*"[^>]*aria-current/g) || []).length, 1, 'mais de um item marcado como atual');
     assert.ok(html.includes('SDR David Place2u') && html.includes('<span class="marca-nome">Place<b>2</b>u</span>'), 'marca da barra');
     assert.ok(html.includes('<html lang="pt-BR" class="dark"'), 'tema escuro não é o padrão do servidor');

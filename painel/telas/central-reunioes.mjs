@@ -14,9 +14,9 @@ export async function tela(ctx) {
   if (q.origem) rs = rs.filter(r => r.origem === q.origem);
   if (q.status) rs = rs.filter(r => r.status === q.status);
   const T = C.totais(rs, ctx.agora);
-  const sel = (nome, rot, opcoes) => ui.h`<label class="sel-central">${rot} <select name="${nome}" onchange="this.form.submit()"><option value="">Todos</option>${opcoes.map(([v, t]) => ui.h`<option value="${v}" ${q[nome] === v ? ui.cru('selected') : ''}>${t}</option>`)}</select></label>`;
+  const sel = (nome, rot, opcoes) => ui.h`<label class="sel-central">${rot} <select name="${nome}"><option value="">Todos</option>${opcoes.map(([v, t]) => ui.h`<option value="${v}" ${q[nome] === v ? ui.cru('selected') : ''}>${t}</option>`)}</select></label>`;
   const form = ui.h`<form method="get" action="/central/reunioes" class="linha form-central"><input type="hidden" name="aba" value="${aba}"><input type="hidden" name="p" value="${periodo}">
-    ${sel('closer', 'Closer', closers.map(c => [c, c]))}${sel('origem', 'Origem', Object.entries(C.ORIGEM_ROTULO))}${sel('status', 'Status', Object.entries(C.STATUS_ROTULO))}</form>`;
+    ${sel('closer', 'Closer', closers.map(c => [c, c]))}${sel('origem', 'Origem', Object.entries(C.ORIGEM_ROTULO))}${sel('status', 'Status', Object.entries(C.STATUS_ROTULO))}<button type="submit" class="botao">Filtrar</button></form>`;
   let corpo;
   if (aba === 'closer') corpo = ui.cartao('Por closer', ui.h`${V.tabelaPessoas(C.porChave(rs, r => r.closer, ctx.agora), 'Closer')}${ui.comoContamos('closer = responsável pela reunião no CRM. Qualificadas = resultado começa com "Qualificado" ou "Parcialmente qualificado". Comparecimento = realizadas ÷ (realizadas + não compareceu).')}`);
   else if (aba === 'agendou') corpo = ui.h`${ui.cartao('Por origem', V.tabelaPessoas(C.porChave(rs, r => C.ORIGEM_ROTULO[r.origem], ctx.agora), 'Origem'))}${ui.cartao('Por quem agendou', ui.h`${V.tabelaPessoas(C.porChave(rs, r => r.agendadoPor || '(sem registro)', ctx.agora), 'Quem agendou')}${ui.comoContamos('coluna "Agendado por" do CRM (aba REUNIÕES AGENDADAS) e "Quem agendou" da aba AGENDA · PONTO ZERO.')}`)}`;
