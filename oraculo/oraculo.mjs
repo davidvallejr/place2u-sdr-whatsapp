@@ -71,7 +71,7 @@ const CFG = {
   metaHoras: (env.META_HORAS || '8,14').split(',').map(Number),
   mentorHora: +(env.MENTOR_HORA ?? 9), mentorPorVendedor: +env.MENTOR_POR_VENDEDOR || 3, mentorMaxDia: +env.MENTOR_MAX_DIA || 40, mentorNota: env.MENTOR_NOTA_CRM !== 'nao', // mentor de negociação: hora do envio diário, negócios por vendedor, teto do dia, nota no negócio do CRM
   semantica: env.SEMANTICA !== 'nao', concorrencia: Math.max(1, +env.CONCORRENCIA || 3), // conversas pensadas ao mesmo tempo (o envio segue um a um, no ritmo)
-  fwImgDia: +env.FW_IMG_DIA || 3, frameworkSempre: env.FRAMEWORK_SEMPRE !== 'nao', // toda resposta ensina um framework (FRAMEWORK_SEMPRE=nao volta ao modo por tema) maxHora: +env.MAX_POR_HORA || 40, maxConvDia: +env.MAX_POR_CONVERSA_DIA || 5, maxRespostaHora: +env.MAX_RESPOSTA_HORA || 40, maxRespostasConvDia: +env.MAX_RESPOSTAS_CONVERSA_DIA || 80, ativaMin: +env.CONVERSA_ATIVA_MIN || 90, ativaJanelaH: +env.CONVERSA_ATIVA_JANELA_H || 3, // conversa ativa: lead respondendo agora → o Oráculo continua respondendo a qualquer hora (texto, framework, imagem)
+  fwImgDia: +env.FW_IMG_DIA || 3, carrosselDia: +env.CARROSSEL_DIA || 2, // carrosséis por lead por dia (cada um 4 a 7 imagens) frameworkSempre: env.FRAMEWORK_SEMPRE !== 'nao', // toda resposta ensina um framework (FRAMEWORK_SEMPRE=nao volta ao modo por tema) maxHora: +env.MAX_POR_HORA || 40, maxConvDia: +env.MAX_POR_CONVERSA_DIA || 5, maxRespostaHora: +env.MAX_RESPOSTA_HORA || 40, maxRespostasConvDia: +env.MAX_RESPOSTAS_CONVERSA_DIA || 80, ativaMin: +env.CONVERSA_ATIVA_MIN || 90, ativaJanelaH: +env.CONVERSA_ATIVA_JANELA_H || 3, // conversa ativa: lead respondendo agora → o Oráculo continua respondendo a qualquer hora (texto, framework, imagem)
   webhookBF: env.SHEET_WEBHOOK_BF || '',
   audioConf: env.AUDIO_CONFIRMACAO === 'sim', audioBV: env.AUDIO_BOASVINDAS === 'sim', // áudios de confirmação e de boas-vindas só saem depois da aprovação do David
   audio: (env.AUDIO_VOZ || 'nao') === 'sim', audioMaxDia: +env.AUDIO_MAX_CONVERSA_DIA || 2,
@@ -123,7 +123,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--saude', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--saude', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 const salvar = () => { if (MODO_MANUAL) return; fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1)); }; // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
 const LOG = path.join(HERE, 'log');
@@ -639,6 +639,57 @@ const IMG_FW = { // um diagrama fixo por framework (gerado uma vez e reaproveita
   'fwd-ciclo-de-caixa.md': ['Ciclo de caixa', "Equação em blocos: 'Dias de estoque' mais 'Prazo de recebimento' menos 'Prazo de pagamento' igual a 'Ciclo de caixa' (destacado). Título no topo: 'Ciclo de caixa'."],
   'fwa-escala-travada-canal-produto.md': ['Onde crescer', "Matriz 2 por 2 de crescimento. Quadrantes: 'Vender mais do mesmo', 'Novo canal', 'Novo produto', 'Diversificar'. Título no topo: 'Onde crescer'."],
 };
+// ---------- carrossel educativo (estilo Instagram) de cada framework: roteiro pela IA a partir da micro-aula, arte por código ----------
+// Roteiro em conhecimento/carrosseis/<framework>.json (vai para o git); imagens em imagens-ia/carrossel/<framework>/NN.png (cache).
+// As contas dos exemplos são conferidas pelo código: exemplo com conta errada é descartado (número errado nunca vai para o lead).
+const CARR_DIR = path.join(CONH, 'carrosseis'), CARR_IMG = path.join(HERE, 'imagens-ia', 'carrossel');
+const SCHEMA_CARR = JSON.stringify({ type: 'object', additionalProperties: false, properties: {
+  titulo: { type: 'string', description: 'título da capa, até 55 caracteres, promessa clara (ex.: "Cobertura de estoque: quando pedir de novo")' },
+  gancho: { type: 'string', description: 'subtítulo da capa, até 140 caracteres: a dor que o post resolve' },
+  passos: { type: 'array', minItems: 3, maxItems: 5, items: { type: 'object', additionalProperties: false, properties: {
+    titulo: { type: 'string', description: 'até 45 caracteres, verbo no imperativo' }, texto: { type: 'string', description: 'até 190 caracteres, simples, tratando por "tu"' },
+    formula: { type: ['string', 'null'], description: 'a fórmula do passo, até 80 caracteres, se houver; senão null' },
+    exemplo: { type: ['string', 'null'], description: 'exemplo com números simples e conta CERTA (ex.: "Tem 200 e vende 10 por dia: 200 ÷ 10 = 20 dias"), até 130 caracteres; null se não couber' } }, required: ['titulo', 'texto', 'formula', 'exemplo'] } },
+  fechamento: { type: 'string', description: 'frase-resumo marcante, até 100 caracteres' },
+  pergunta: { type: 'string', description: 'pergunta para o lead responder com o caso dele, até 110 caracteres' },
+}, required: ['titulo', 'gancho', 'passos', 'fechamento', 'pergunta'] });
+const numBR = t => Number(String(t).replace(/\./g, '').replace(',', '.'));
+function contaConfere(txt) { // confere toda conta "a op b = c" do texto; false se alguma estiver errada
+  for (const m of String(txt || '').matchAll(/(\d[\d.]*(?:,\d+)?)\s*([÷×x*\/+−-])\s*(\d[\d.]*(?:,\d+)?)\s*=\s*(?:R\$\s*)?(\d[\d.]*(?:,\d+)?)/g)) {
+    const a = numBR(m[1]), b = numBR(m[3]), c = numBR(m[4]), op = m[2]; const v = /[÷\/]/.test(op) ? a / b : /[×x*]/.test(op) ? a * b : op === '+' ? a + b : a - b;
+    if (!Number.isFinite(v) || Math.abs(v - c) > Math.max(0.6, Math.abs(c) * 0.02)) return false;
+  }
+  return true;
+}
+async function roteiroCarrossel(fw, forcar = false) {
+  const arq = path.join(CARR_DIR, fw.replace(/\.md$/, '.json'));
+  if (!forcar && fs.existsSync(arq)) return JSON.parse(fs.readFileSync(arq, 'utf8'));
+  const micro = lerArq(path.join(CONH, 'digest', fw)); if (!micro) return null;
+  const prompt = `## MODO CARROSSEL EDUCATIVO (post de Instagram da Place2u, não é conversa com lead)\nTransforme o framework abaixo num carrossel que ENSINA o passo a passo: capa com gancho, de 3 a 5 passos (1 por imagem, com fórmula quando houver e um exemplo com números simples e CONTA CERTA), frase de fechamento e uma pergunta para o lead responder com o caso dele. Português simples, tratando por "tu", sem jargão sem explicar, sem preço da Place2u, sem promessa de resultado.\n\n## Framework (${fw})\n${micro.split(/^## (?:Divergências|Lacunas)/m)[0].slice(0, 6000)}\n\nResponda só o JSON.`;
+  const r = await gerarA(prompt, { schema: SCHEMA_CARR });
+  for (const p of r.passos || []) { if (p.exemplo && !contaConfere(p.exemplo)) { log({ ev: 'carrossel_exemplo_descartado', fw, exemplo: p.exemplo }); p.exemplo = null; } if (p.formula && /=\s*\d/.test(p.formula) && !contaConfere(p.formula)) p.formula = null; }
+  const limpo = { titulo: r.titulo, gancho: r.gancho, passos: r.passos, fechamento: r.fechamento, pergunta: r.pergunta, framework: fw, gerado_em: new Date().toISOString() };
+  fs.mkdirSync(CARR_DIR, { recursive: true }); fs.writeFileSync(arq, JSON.stringify(limpo, null, 1)); log({ ev: 'carrossel_roteiro', fw, passos: r.passos?.length, custo: r.custo });
+  return limpo;
+}
+async function imagensCarrossel(fw, forcar = false) { // PNGs do carrossel (gera o roteiro e as imagens na primeira vez)
+  const dir = path.join(CARR_IMG, fw.replace(/\.md$/, ''));
+  if (!forcar && fs.existsSync(dir)) { const l = fs.readdirSync(dir).filter(f => /^\d+\.png$/.test(f)).sort(); if (l.length >= 4) return l.map(f => path.join(dir, f)); }
+  const rot = await roteiroCarrossel(fw, forcar); if (!rot) return [];
+  fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, 'roteiro.json'); fs.writeFileSync(tmp, JSON.stringify(rot));
+  const r = await spawnA(PY, ['-I', path.join(HERE, 'carrossel.py'), tmp, dir], { timeout: 120_000 }); if (r.status !== 0) { log({ ev: 'erro_carrossel', fw, erro: (r.stderr || '').slice(-200) }); return []; }
+  return fs.readdirSync(dir).filter(f => /^\d+\.png$/.test(f)).sort().map(f => path.join(dir, f));
+}
+const temCarrossel = fw => !!fw && fs.existsSync(path.join(CARR_DIR, fw.replace(/\.md$/, '.json')));
+function podeCarrossel(convId, fw) { const l = (estado.fw_img_lead ||= {})[convId] || []; return !l.some(x => x.fw === fw) && l.filter(x => x.carrossel && Date.now() - x.t < 864e5).length < CFG.carrosselDia; }
+async function enviarCarrossel(conv, fw) {
+  if (!podeCarrossel(conv.id, fw)) return;
+  const imgs = await imagensCarrossel(fw); if (!imgs.length) return;
+  for (const [i, arq] of imgs.entries()) { await enviarMidia(conv.id, arq, ''); if (i < imgs.length - 1) await new Promise(r => setTimeout(r, 2500 + Math.random() * 2000)); } // em sequência, como um carrossel
+  ((estado.fw_img_lead ||= {})[conv.id] ||= []).push({ fw, t: Date.now(), carrossel: true }); salvar(); log({ ev: 'carrossel_enviado', conversa: conv.id, fw, imagens: imgs.length });
+}
+
 async function imagemDoFramework(arqFw) { // devolve o PNG em cache do framework; gera na primeira vez
   const d = IMG_FW[arqFw]; if (!d) return null; const dir = path.join(HERE, 'imagens-ia', 'fw'), alvo = path.join(dir, d[0].normalize('NFD').replace(/[^a-zA-Z0-9]+/g, '-').toLowerCase() + '.png');
   if (fs.existsSync(alvo)) return alvo; const novo = await gerarImagemIA('framework', d[1]); if (!novo) return null; fs.mkdirSync(dir, { recursive: true }); fs.copyFileSync(novo, alvo); return alvo;
@@ -922,10 +973,11 @@ function blocoConhecimento(ctx, canal, textoLead, temReuniao = false, convId = n
   const arq = tema && /^fw/.test(tema) ? tema : (sentido || (sempre ? frameworkPadrao(ctx, convId) : '')), apoio = tema && !/^fw/.test(tema) ? tema : ''; // framework da vez (do tema ou da ordem padrão) + referência de processo, se a fala pedir
   const resumo = arq ? cortarResumo(lerArq(path.join(CONH, 'digest', arq))) : '', resumoApoio = apoio ? cortarResumo(lerArq(path.join(CONH, 'digest', apoio))).slice(0, 1500) : '';
   if (convId) { fwDoTurno[convId] = arq || null; fwFonte[convId] = !arq ? null : tema === arq ? 'tema' : sentido === arq ? 'sentido' : 'ordem'; }
-  const vaiDesenho = !AUTOTESTE && convId && CFG.imagemIA && arq && typeof estado !== 'undefined' && podeImagemFw(convId, arq);
+  const vaiCarrossel = !AUTOTESTE && convId && arq && typeof estado !== 'undefined' && temCarrossel(arq) && podeCarrossel(convId, arq);
+  const vaiDesenho = !vaiCarrossel && !AUTOTESTE && convId && CFG.imagemIA && arq && typeof estado !== 'undefined' && podeImagemFw(convId, arq);
   return (perfil ? `## Quem já comprou com este perfil (INTERNO: use para entender dor e objetivo, nunca cite número nem diga que é estatística)\n${perfil}\n\n` : '')
     + (resumoApoio ? `## Referência de processo (${apoio}; use só o que responde à fala dele)\n${resumoApoio}\n\n` : '')
-    + (resumo ? `## FRAMEWORK DESTA RESPOSTA (${arq})\n${resumo}\n${sempre ? `OBRIGATÓRIO nesta resposta (salvo se o lead pediu pausa, confirmou a reunião, pediu para parar ou pediu um humano): 1) identifique a dúvida real dele, mesmo implícita (se ele só cumprimentou ou perguntou preço, a dúvida é "como a Place2u resolve isso pra mim"); 2) responda essa dúvida ensinando ESTE framework por texto, de forma completa: o nome, pra que serve, os passos ou a fórmula (use a micro-aula acima) e como fica no caso DELE, com os números dele se houver; 3) feche com UMA pergunta que leve ao próximo passo. Parágrafos curtos de 1 a 2 linhas, até ~1.000 caracteres, linguagem simples, sem jargão sem explicar.\n` : ''}${vaiDesenho ? `IMAGEM: logo depois desta resposta vai um desenho do framework "${IMG_FW[arq][0]}". Se for explicar esse framework agora, explique em 1 mensagem e diga algo natural como "te mando o desenho aqui embaixo pra ficar mais fácil". Não descreva a imagem inteira.\n` : ''}\n` : '');
+    + (resumo ? `## FRAMEWORK DESTA RESPOSTA (${arq})\n${resumo}\n${sempre ? `OBRIGATÓRIO nesta resposta (salvo se o lead pediu pausa, confirmou a reunião, pediu para parar ou pediu um humano): 1) identifique a dúvida real dele, mesmo implícita (se ele só cumprimentou ou perguntou preço, a dúvida é "como a Place2u resolve isso pra mim"); 2) responda essa dúvida ensinando ESTE framework por texto, de forma completa: o nome, pra que serve, os passos ou a fórmula (use a micro-aula acima) e como fica no caso DELE, com os números dele se houver; 3) feche com UMA pergunta que leve ao próximo passo. Parágrafos curtos de 1 a 2 linhas, até ~1.000 caracteres, linguagem simples, sem jargão sem explicar.\n` : ''}${vaiCarrossel ? `IMAGEM: logo depois desta resposta vai um CARROSSEL (sequência de imagens estilo post) ensinando este framework passo a passo. Explique por texto e diga algo natural como "te mandei aqui embaixo o passo a passo em imagens, salva aí". Não repita o carrossel inteiro no texto.\n` : ''}${vaiDesenho ? `IMAGEM: logo depois desta resposta vai um desenho do framework "${IMG_FW[arq][0]}". Se for explicar esse framework agora, explique em 1 mensagem e diga algo natural como "te mando o desenho aqui embaixo pra ficar mais fácil". Não descreva a imagem inteira.\n` : ''}\n` : '');
 }
 function autotesteConhecimento() { // node oraculo.mjs --autoteste-conhecimento (offline: sem rede, sem .env, sem estado.json; não grava nada)
   let n = 0; const ok = (c, m) => { if (!c) throw new Error('FALHOU: ' + m); n++; console.log('  ok  ' + m); };
@@ -1887,7 +1939,7 @@ async function tratar(conv, msgsPre) {
     if (r.imagem_ia?.pedido && CFG.imagemIA) { estado.fila_midia.push({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: r.imagem_ia, t: Date.now() }); salvar(); }
     try { await criarLigacao(conv, ctx, r); } catch (e) { log({ ev: 'erro_ligacao', conversa: conv.id, erro: String(e).slice(0, 150) }); } registrarDuvida(conv, r);
     { const fwU = fwDoTurno[conv.id]; if (fwU && !(estado.fw_usados ||= {})[conv.id]?.includes(fwU)) { (estado.fw_usados[conv.id] ||= []).push(fwU); salvar(); log({ ev: 'framework_ensinado', conversa: conv.id, fw: fwU, fonte: fwFonte[conv.id] }); } } // framework ensinado nesta resposta: entra no histórico do lead
-    { const fw = fwDoTurno[conv.id]; if (fw && CFG.imagemIA && podeImagemFw(conv.id, fw) && !estado.fila_midia.some(x => x.conv?.id === conv.id && x.ia?.fw === fw)) { estado.fila_midia.unshift({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: { tipo: 'framework', fw, legenda: IMG_FW[fw][0], naConversa: true }, t: Date.now() }); salvar(); } } // desenho do framework ensinado nesta resposta vai logo depois do texto
+    { const fw = fwDoTurno[conv.id]; if (fw && temCarrossel(fw) && podeCarrossel(conv.id, fw) && !estado.fila_midia.some(x => x.conv?.id === conv.id && x.fw === fw)) { estado.fila_midia.unshift({ tipo: 'carrossel', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, fw, t: Date.now() }); salvar(); } else if (fw && !temCarrossel(fw) && CFG.imagemIA && podeImagemFw(conv.id, fw) && !estado.fila_midia.some(x => x.conv?.id === conv.id && x.ia?.fw === fw)) { estado.fila_midia.unshift({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: { tipo: 'framework', fw, legenda: IMG_FW[fw][0], naConversa: true }, t: Date.now() }); salvar(); } } // desenho do framework ensinado nesta resposta vai logo depois do texto
     if (r.audio_texto) estado.fila_midia.push({ tipo: 'audio', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, texto: r.audio_texto, t: Date.now() });
   }
   estado.respondidas[conv.id] = ult.id; salvar();
@@ -2287,12 +2339,13 @@ async function drenarFilaMidia() {
   if (estado.fila_midia.length !== antes) { log({ ev: 'fila_midia_limpa', descartados: antes - estado.fila_midia.length }); salvar(); }
   if (!estado.fila_midia.length) return;
   const iImg = estado.fila_midia.findIndex(x => x.tipo !== 'audio' || !audioOcupado); if (iImg < 0) return; // imagem e card na frente quando a voz está ocupada
-  const pri = estado.fila_midia.findIndex(x => x.tipo === 'imagem_ia' || x.tipo === 'card' || x.tipo === 'card_agenda'), idx = pri >= 0 ? pri : iImg;
+  const pri = estado.fila_midia.findIndex(x => x.tipo === 'imagem_ia' || x.tipo === 'carrossel' || x.tipo === 'card' || x.tipo === 'card_agenda'), idx = pri >= 0 ? pri : iImg;
   if (!podeEnviarAgora('midia', estado.fila_midia[idx]?.conv?.id || estado.fila_midia[idx]?.conversa_id)) return; // mídia tem vez própria; em conversa ativa sai a qualquer hora (framework, imagem, card)
   const item = estado.fila_midia.splice(idx, 1)[0]; salvar();
   try {
     if (item.tipo === 'card') { await enviarCard(item.conv, item.r); }
     else if (item.tipo === 'audio') { if (audioOcupado) { estado.fila_midia.unshift(item); salvar(); return; } audioOcupado = true; enviarAudio(item.conv, item.texto).catch(e => log({ ev: 'erro_fila_midia', conversa: item.conv.id, erro: String(e).slice(0, 200) })).finally(() => { audioOcupado = false; }); } // em segundo plano: a rodada não espera a voz
+    else if (item.tipo === 'carrossel') { await enviarCarrossel(item.conv, item.fw); }
     else if (item.tipo === 'imagem_ia') { await enviarImagemIA(item.conv, item.ia); }
     else if (item.tipo === 'card_agenda') { await enviarCardAgenda(item); }
   } catch (e) { log({ ev: 'erro_fila_midia', conversa: item.conv.id, erro: String(e).slice(0, 200) }); }
@@ -2783,7 +2836,7 @@ async function ensinoCadencia(previa = false) { // cadência de ensino: leva cad
       st.i = prox; st.t = Date.now(); st.ens = 1; estado.fw_trilha ||= {}; estado.fw_trilha[conv.id] = st; estado.ensino[conv.id] = { t: Date.now(), trilha: casa.nome, passo: prox + 1, contato: conv.contact_id, numero: conv.numero_id, vistos: [...(en?.vistos || []), arq] }; salvar();
       log({ ev: 'ensino_cadencia', conversa: conv.id, nome: conv.nome_contato, trilha: casa.nome, passo: prox + 1, arquivo: arq, negociacao: !!dn, mensagens: txts });
       enfileirarAudio(conv, txts[0], r);
-      if (CFG.imagemIA && IMG_FW[arq] && podeImagem(conv.id)) { estado.fila_midia.push({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: { tipo: 'framework', fw: arq, legenda: IMG_FW[arq][0] }, t: Date.now() }); salvar(); } // toda micro-aula leva o diagrama do framework
+      if (temCarrossel(arq) && podeCarrossel(conv.id, arq)) { estado.fila_midia.push({ tipo: 'carrossel', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, fw: arq, t: Date.now() }); salvar(); } else if (CFG.imagemIA && IMG_FW[arq] && podeImagem(conv.id)) { estado.fila_midia.push({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: { tipo: 'framework', fw: arq, legenda: IMG_FW[arq][0] }, t: Date.now() }); salvar(); } // toda micro-aula leva o diagrama do framework
       await planilha({ tipo: 'conversa', nome: conv.nome_contato, telefone: conv.telefone, conversa_id: conv.id, acao: 'ensino ' + casa.nome + ' ' + (prox + 1), linhas: txts.map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
     } catch (e) { if (!e.ritmo) log({ ev: 'erro_ensino', conversa: conv.id, erro: String(e).slice(0, 150) }); }
   }
@@ -4032,6 +4085,8 @@ async function rodada() {
     return;
   }
   await token();
+  if (flag('--carrosseis')) { const fws = fs.readdirSync(path.join(CONH, 'digest')).filter(f => /^fw.*\.md$/.test(f)); for (const fw of fws) { try { const l = await imagensCarrossel(fw, flag('--forcar')); console.log(fw, '→', l.length, 'imagens'); } catch (e) { console.log(fw, 'ERRO', String(e).slice(0, 120)); } } return; } // gera os carrosséis de todos os frameworks (pula os prontos; --forcar refaz)
+  if (flag('--carrossel')) { const fw = arg('--carrossel', ''); console.log((await imagensCarrossel(fw.endsWith('.md') ? fw : fw + '.md', true)).join('\n')); return; }
   if (flag('--discord-confirmacoes')) { await discordConfirmacoes(true); return; } // node oraculo.mjs --discord-confirmacoes [--so-mostrar]
   if (flag('--mentor')) { const alvo = arg('--mentor', ''); const id = /^[0-9a-f-]{36}$/.test(alvo) ? alvo : (await GET(`deals?select=id&title=ilike.*${encodeURIComponent(alvo)}*&status=eq.open&limit=1`))[0]?.id; if (!id) { console.log('negócio não encontrado'); return; } await mentorDoNegocio(id, { enviar: flag('--enviar'), nota: flag('--enviar'), forcar: true }); return; } // teste: node oraculo.mjs --mentor <deal_id|nome> [--so-mostrar] [--enviar]
   if (flag('--resumo-vendedor')) { await resumosVendedores(arg('--resumo-vendedor', 'Ricardo Gomes')); return; } // teste: monta (e envia, sem --so-mostrar) o resumo de um vendedor agora

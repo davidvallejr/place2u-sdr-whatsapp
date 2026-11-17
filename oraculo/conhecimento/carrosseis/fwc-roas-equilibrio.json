@@ -1,0 +1,40 @@
+{
+ "titulo": "ROAS de equilíbrio: até onde o Ads dá lucro",
+ "gancho": "Tu vende com Ads e no fim do mês não sobra nada? Talvez o anúncio esteja comendo tua margem inteira sem tu perceber.",
+ "passos": [
+  {
+   "titulo": "Calcula a margem do produto",
+   "texto": "Do preço, tira custo, comissão, taxa fixa, imposto e o frete que tu paga. Não conta o anúncio. Comissão e taxa tu pega no teu painel, não chuta.",
+   "formula": "Margem = (preço − custos) ÷ preço",
+   "exemplo": "Preço R$ 100, custos somando R$ 80: (100 − 80) ÷ 100 = 0,20, ou seja, 20% de margem"
+  },
+  {
+   "titulo": "Acha o ROAS de equilíbrio",
+   "texto": "ROAS é quanto volta de venda pra cada R$ 1 no anúncio. No equilíbrio, o Ads come a margem inteira: tu vende e fica no zero a zero.",
+   "formula": "ROAS de equilíbrio = 1 ÷ margem",
+   "exemplo": "Margem de 20%: 1 ÷ 0,20 = 5. Cada R$ 1 de Ads precisa virar R$ 5 de venda só pra empatar"
+  },
+  {
+   "titulo": "Define o ROAS alvo",
+   "texto": "Pensa na margem como a gasolina da viagem: primeiro tu separa o teu lucro, e o Ads só gasta o que sobrar.",
+   "formula": "ROAS alvo = 1 ÷ (margem − lucro que tu quer)",
+   "exemplo": "Margem 20%, quer lucrar 10%: 1 ÷ (0,20 − 0,10) = 1 ÷ 0,10 = 10"
+  },
+  {
+   "titulo": "Lê a semana com os dois números",
+   "texto": "Abaixo do equilíbrio é prejuízo. Entre o equilíbrio e o alvo, tu lucra menos que o planejado. Acima do alvo, tá dentro do que tu quer.",
+   "formula": null,
+   "exemplo": "R$ 25 de Ads, R$ 100 de venda: ROAS 4, abaixo de 5. Margem R$ 20 − R$ 25 de Ads = R$ 5 de prejuízo"
+  },
+  {
+   "titulo": "Ajusta um passo por vez",
+   "texto": "Mexe numa coisa, espera o resultado e só então mexe de novo. ROAS alto demais derruba as impressões: o alvo é equilíbrio entre lucro e volume. Anúncio fraco, nenhum ROAS salva.",
+   "formula": null,
+   "exemplo": null
+  }
+ ],
+ "fechamento": "Ads não é gasto nem milagre: é conta. Faz a conta antes de ligar a campanha.",
+ "pergunta": "Qual a margem do teu produto que mais vende e qual o ROAS dele hoje? Me conta aqui.",
+ "framework": "fwc-roas-equilibrio.md",
+ "gerado_em": "2026-11-17T11:59:09.584Z"
+}
