@@ -10,7 +10,8 @@ export const norm = s => String(s ?? '').toLowerCase().normalize('NFD').replace(
 const lista = (v, padrao) => String(v ?? padrao).split(',').map(x => x.trim()).filter(Boolean);
 export const CFG = {
   horaIni: Number(process.env.AGENDA_HORA_INI ?? 9), horaFim: Number(process.env.AGENDA_HORA_FIM ?? 19), slotMin: Number(process.env.AGENDA_SLOT_MIN ?? 60),
-  dias: Number(process.env.AGENDA_DIAS ?? 6), sabado: /^s/i.test(process.env.AGENDA_SABADO || 'nao'),
+  dias: Number(process.env.AGENDA_DIAS ?? 6), duracaoMin: Number(process.env.AGENDA_DURACAO_MIN ?? 60), // reunião de 1 h, sem intervalo (mesma regra do radar)
+  semHora: lista(process.env.AGENDA_SEM_HORA, '12').map(Number), // horas sem reunião (almoço), igual ao radar sabado: /^s/i.test(process.env.AGENDA_SABADO || 'nao'),
   closersAgenda: lista(process.env.AGENDA_CLOSERS, 'Luis Fernando, Amanda Augusto, Ricardo Gomes'), // quem recebe reunião nova (horários livres)
 };
 
@@ -137,13 +138,15 @@ export function diasAgenda(agora = new Date(), n = CFG.dias, sabado = CFG.sabado
  *  Devolve { dias, horarios: ['09:00'…], pessoas, celulas: { 'dia|hora|pessoa': { reunioes, estado: livre|ocupado|conflito|passado } }, livres, ocupacao } */
 export function grade(reunioes, pessoas, agora = new Date(), cfg = CFG) {
   const dias = diasAgenda(agora, cfg.dias, cfg.sabado), horarios = [];
-  for (let m = cfg.horaIni * 60; m <= cfg.horaFim * 60; m += cfg.slotMin) horarios.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+  for (let m = cfg.horaIni * 60; m <= cfg.horaFim * 60; m += cfg.slotMin) if (!(cfg.semHora || []).includes(m / 60)) horarios.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
   const nomeDe = new Map(pessoas.map(p => [norm(p), p]));
   const celulas = {}, ativas = reunioes.filter(r => r.status !== 'cancelada' && dias.includes(r.dia));
   for (const r of ativas) {
     const p = nomeDe.get(norm(r.closer)); if (!p) continue;
-    const min = minutosSP(r.quando), idx = Math.floor((min - cfg.horaIni * 60) / cfg.slotMin);
-    const h = horarios[Math.max(0, Math.min(horarios.length - 1, idx))];
+    const ini = minutosSP(r.quando), fim = ini + (cfg.duracaoMin || cfg.slotMin), mins = horarios.map(x => +x.slice(0, 2) * 60 + +x.slice(3));
+    let idx = mins.findIndex(m => m <= ini && ini < m + cfg.slotMin); if (idx < 0) idx = ini < mins[0] ? 0 : mins.findIndex(m => m > ini) >= 0 ? mins.findIndex(m => m > ini) : mins.length - 1;
+    const h = horarios[idx];
+    mins.forEach((m, j) => { if (j !== idx && m < fim && m + cfg.slotMin > ini) ((celulas[`${r.dia}|${horarios[j]}|${p}`] ||= { reunioes: [] }).continua ||= []).push(r); }); // a reunião de 1 h também ocupa o horário seguinte se não começou na hora cheia
     const c = (celulas[`${r.dia}|${h}|${p}`] ||= { reunioes: [] }), k = r.telefone.slice(-8) || norm(r.lead);
     const i = c.reunioes.findIndex(x => (x.telefone.slice(-8) || norm(x.lead)) === k); // mesmo lead registrado duas vezes no horário: fica uma, a do PONTO ZERO e a mais recente
     if (i < 0) c.reunioes.push(r); else { const a = c.reunioes[i]; if ((r.fonte === 'pz' && a.fonte !== 'pz') || (r.fonte === a.fonte && (r.marcadaEm || 0) > (a.marcadaEm || 0))) c.reunioes[i] = { ...r, duplicada: true }; else a.duplicada = true; }
@@ -153,9 +156,10 @@ export function grade(reunioes, pessoas, agora = new Date(), cfg = CFG) {
     const inicio = new Date(`${d}T${h}:00-03:00`), passado = inicio.getTime() + cfg.slotMin * 6e4 <= agora.getTime();
     for (const p of pessoas) {
       const c = (celulas[`${d}|${h}|${p}`] ||= { reunioes: [] });
-      c.estado = c.reunioes.length > 1 ? 'conflito' : c.reunioes.length ? 'ocupado' : passado ? 'passado' : 'livre';
+      const outras = (c.continua || []).filter(x => !c.reunioes.some(y => y.telefone.slice(-8) === x.telefone.slice(-8)));
+      c.estado = c.reunioes.length + (c.reunioes.length ? outras.length : 0) > 1 ? 'conflito' : c.reunioes.length || outras.length ? 'ocupado' : passado ? 'passado' : 'livre';
       const o = ((ocupacao[p] ||= {})[d] ||= { ocupados: 0, livres: 0 });
-      if (c.reunioes.length) o.ocupados += 1; else if (!passado) o.livres += 1;
+      if (c.reunioes.length) o.ocupados += 1; else if (!passado && !outras.length) o.livres += 1;
     }
     if (!passado && inicio.getTime() > agora.getTime()) {
       const quem = cfg.closersAgenda.filter(n => nomeDe.has(norm(n))).map(n => nomeDe.get(norm(n))).filter(p => celulas[`${d}|${h}|${p}`].estado === 'livre');
