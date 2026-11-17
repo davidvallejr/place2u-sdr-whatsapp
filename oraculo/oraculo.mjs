@@ -43,6 +43,7 @@ function lerEnv() {
 const env = AUTOTESTE ? {} : lerEnv();
 const CFG = {
   consultoriaDireta: (env.CONSULTORIA_DIRETA || 'sim') !== 'nao', mpProducao: env.MP_PRODUCAO === 'sim',
+  funilImpacto: env.FUNIL_IMPACTO !== 'nao', funilLigacaoH: +env.FUNIL_LIGACAO_H || 48, // 3º toque com imagem de impacto e, sem resposta, sugestão de ligação à SDR
   funilAtivo: env.FUNIL_ATIVO === 'sim', funilMaxDia: +env.FUNIL_MAX_DIA || 6, // retomarFunil: desligada por padrão; teto de envios por dia
   campanhaAtiva: env.CAMPANHA_ATIVA === 'sim', campanhaLevasDia: +env.CAMPANHA_LEVAS_DIA || 2, // reengajar: desligada por padrão; máx. de levas de 7 por dia
   assMin1: +(env.ASSESSORIA_MIN_1_CONTA || 3000), assMin2: +(env.ASSESSORIA_MIN_2_CONTAS || 4200), // assessoria 7 a 40 mil: minimo mensal
@@ -124,7 +125,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--saude', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--saude', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 const salvar = () => { if (MODO_MANUAL) return; fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1)); }; // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
 const LOG = path.join(HERE, 'log');
@@ -1646,7 +1647,7 @@ async function criarLigacao(conv, ctx, r) {
   if (!res.ok) { log({ ev: 'erro_ligacao', conversa: conv.id, erro: (await res.text()).slice(0, 200) }); return; }
   const [atv] = await res.json(); estado.ligacoes[conv.id] = { t: Date.now(), sdr: sdr.name, atividade: atv?.id, motivo: r.ligacao.motivo, nome, telefone: conv.telefone }; salvar();
   log({ ev: 'ligacao_criada', conversa: conv.id, nome, sdr: sdr.name, motivo: r.ligacao.motivo, atividade: atv?.id });
-  const tel = CFG.closerFones[normNome(sdr.name)];
+  const tel = foneDoTime(sdr.name);
   await alertar(`📞 ${primeiroNomeDe(sdr.name)}, o Oráculo pediu uma ligação: *${nome}* · ${fmtFone(conv.telefone)}\nMotivo: ${r.ligacao.motivo}${r.ligacao.melhor_horario ? '\nMelhor horário: ' + r.ligacao.melhor_horario : ''}\nRoteiro e briefing na atividade: ${CFG.url}/deal/${ctx.negocio_id || ''}`, tel ? [tel] : [CFG.alerta]).catch(() => {});
 }
 
@@ -3716,7 +3717,8 @@ function motivoFunil(x, agora = Date.now(), est = estado) { // por que este neg�
   if (Object.entries(est.funil || {}).some(([k, g]) => k !== String(x.deal.id) && x.convIds.includes(g.conversa_id) && agora - g.t < 30 * 864e5)) return 'duplicado'; // outro negócio da mesma conversa já teve retomada: uma pessoa, uma régua
   if (f && f.status !== 'enviado') return f.status === 'pulado' ? 'pulado_antes' : 'envio_incerto'; // caiu no meio de um envio ou deu erro: nunca reenvia sozinho
   if (f && x.ultEntrada > f.t) return 'respondeu'; // saiu da régua: a conversa normal assume
-  if (f && f.n >= 2) return 'teto_2_toques';
+  if (f && f.n >= 3) return 'teto_3_toques'; // 2 textos + 1 imagem de impacto; depois disso, ligação da SDR
+  if (f && f.n >= 2 && !CFG.funilImpacto) return 'teto_2_toques';
   if (f && agora - f.t < 7 * 864e5) return 'aguarda_7_dias';
   if (agora - (x.humanoEm || 0) < D3) return 'humano_recente';
   if (agora - (x.ultimaMsg || 0) < D3) return 'conversa_viva'; // followups ou o closer cuidam
@@ -3797,6 +3799,8 @@ async function retomarFunil(nivelRisco = null) {
   if (!x) { funilEsperaAte = agora + CFG.tickMin * 60_000; return; }
   const lim = podeEnviar(x.conv.id); if (lim) { funilPulos.add(x.deal.id); log({ ev: 'funil_pulado', negocio: x.deal.id, motivo: lim }); return; }
   const msgs = await msgsFunil(x.conv.id);
+  const nPrev = (estado.funil[x.deal.id]?.n || 0) + 1;
+  if (nPrev === 3) return toqueImpacto(x, msgs);
   let texto; try { texto = textoFunil(x, msgs, await contextoLead(x.conv)); } catch (e) { funilPulos.add(x.deal.id); log({ ev: 'erro_geracao', conversa: x.conv.id, erro: String(e).slice(0, 200) }); return; }
   if (!texto) { funilPulos.add(x.deal.id); log({ ev: 'funil_pulado', negocio: x.deal.id, nome: x.nome, motivo: 'texto_fora_da_regra' }); return; }
   const [y] = (await montarFunil(x.deal.id)).todos; // a geração leva minutos: confere tudo de novo na hora do envio
@@ -3816,6 +3820,75 @@ async function retomarFunil(nivelRisco = null) {
   anotar(x.conv, `Retomada do funil (toque ${n} de 2, etapa ${x.etapa}): "${texto}"`, { chave: `funil|${x.deal.id}|${n}`, deal: x.deal.id });
   await planilha({ tipo: 'conversa', nome: x.nome, telefone: x.tel, conversa_id: x.conv.id, acao: 'retomada funil ' + n, linhas: [{ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto }] });
   await gravarNotas();
+}
+
+async function toqueImpacto(x, msgs) { // 3º toque: imagem de impacto + legenda (mesmas travas do envio de texto)
+  let p; try { p = await pecaDeImpacto(x, msgs, await contextoLead(x.conv)); } catch (e) { funilPulos.add(x.deal.id); log({ ev: 'erro_impacto', negocio: x.deal.id, erro: String(e).slice(0, 150) }); return; }
+  if (!p) { funilPulos.add(x.deal.id); log({ ev: 'funil_pulado', negocio: x.deal.id, nome: x.nome, motivo: 'peca_impacto_falhou' }); return; }
+  const [y] = (await montarFunil(x.deal.id)).todos; if (!y || y.motivo || y.conv?.id !== x.conv.id) { log({ ev: 'funil_pulado', negocio: x.deal.id, nome: x.nome, motivo: y?.motivo || 'mudou' }); return; }
+  if (!podeEnviarAgora('proativo') || !janelaFunil(agoraSP())) return;
+  const antes = estado.funil[x.deal.id];
+  const f = estado.funil[x.deal.id] = { ...antes, n: 3, t: Date.now(), conversa_id: x.conv.id, etapa: x.etapa, status: 'enviando', conceito: p.conceito, nome: x.nome }; salvar();
+  try { await enviarMidia(x.conv.id, p.arquivo, p.legenda); } catch (e) { f.status = 'erro'; salvar(); log({ ev: 'erro_impacto_envio', negocio: x.deal.id, erro: String(e).slice(0, 150) }); return; }
+  f.status = 'enviado'; estado.funil_proximo_em = Date.now() + sorteio(CFG.inscGapMin, CFG.inscGapMax) * 60_000; salvar();
+  log({ ev: 'funil_impacto', negocio: x.deal.id, conversa: x.conv.id, nome: x.nome, conceito: p.conceito, legenda: p.legenda });
+  anotar(x.conv, `Retomada do funil (toque 3 de 3: imagem de impacto, "${p.conceito}"): "${p.legenda}"`, { chave: `funil|${x.deal.id}|3`, deal: x.deal.id });
+  await planilha({ tipo: 'conversa', nome: x.nome, telefone: x.tel, conversa_id: x.conv.id, acao: 'retomada funil 3 (imagem de impacto)', linhas: [{ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: `[imagem: ${p.conceito}] ${p.legenda}` }] });
+}
+// ---------- 3º toque: imagem de impacto ("vaca roxa") e, sem resposta, ligação da SDR com aviso no #aquisição ----------
+// Depois dos 2 toques de texto sem resposta (e 7 dias), o lead recebe UMA imagem que chama atenção e faz refletir (metáfora, cena do mercado
+// ou piada leve) com uma legenda curta. Se em FUNIL_LIGACAO_H horas ele ainda não responder, a SDR do lead (quem agendou a reunião no CRM;
+// se foi o Oráculo, a de menor carga) recebe a SUGESTÃO de ligar, com roteiro, e o caso vai para o canal #aquisição.
+const SCHEMA_IMPACTO = JSON.stringify({ type: 'object', additionalProperties: false, properties: {
+  conceito: { type: 'string', description: 'a ideia da peça em 1 frase (ex.: "vaca roxa: no meio de 200 lojas iguais, só a diferente é lembrada")' },
+  pedido_imagem: { type: 'string', description: 'descrição visual para o gerador de imagem: UMA cena simples e surpreendente, com no máximo 5 palavras escritas na imagem, em português' },
+  legenda: { type: 'string', description: 'texto que vai junto da imagem: até 260 caracteres, leve (pode ter humor), que faz a pessoa refletir sobre a situação DELA e termina numa pergunta fácil de responder' },
+}, required: ['conceito', 'pedido_imagem', 'legenda'] });
+async function pecaDeImpacto(x, msgs, ctx) {
+  const usados = Object.values(estado.funil || {}).map(f => f.conceito).filter(Boolean).slice(-12);
+  const conversa = msgs.slice(-12).map(m => `${m.direcao === 'entrada' ? 'LEAD' : 'PLACE2U'}: ${String(m.tipo === 'audio' ? '[áudio] ' + (estado.transcricoes[m.id] || '') : m.conteudo || '[' + m.tipo + ']').slice(0, 300)}`).join('\n');
+  const prompt = `## MODO PEÇA DE IMPACTO (3º e último toque da retomada; o lead não respondeu 2 mensagens)
+Crie UMA peça que faça ${ctx.nome || x.nome} parar o dedo e pensar: uma imagem impactante e uma legenda curta. Referências: "vaca roxa" (no meio de lojas iguais, só a diferente é lembrada), uma cena real do mercado (a vitrine da busca com 200 produtos iguais, o concorrente vendendo enquanto ele espera, o carrinho abandonado), ou uma piada leve de quem vive o dia a dia de marketplace. Precisa chamar atenção E fazer refletir sobre a situação DELE (use o que ele contou: nicho, canal, dor). Nada de cobrança, culpa ou "tô te esperando".
+Proibido: preço, desconto, parcela, porcentagem, Black Friday, link, horário, prometer resultado, inventar número. Não repita estes conceitos já usados: ${usados.join(' | ') || 'nenhum'}.
+Lead: ${ctx.nome || x.nome} · etapa ${x.etapa} · especialista ${primeiroNomeDe(x.deal.responsible) || 'da Place2u'}${ctx.empresa ? ' · empresa ' + ctx.empresa : ''}
+Conversa (mais antiga → mais recente):
+${conversa || '(sem mensagens)'}
+Responda só o JSON.`;
+  const r = await gerarA(prompt, { schema: SCHEMA_IMPACTO });
+  const legenda = semTravessao(String(r.legenda || '').trim()); if (!legenda || FUNIL_PROIBIDO.test(legenda)) return null;
+  const arq = await gerarImagemIA('atencao', `${r.pedido_imagem}\nExceção desta peça: o elemento-surpresa da cena pode ter cor fora da paleta (ex.: a vaca roxa) para se destacar; o resto segue a paleta.`);
+  return arq ? { arquivo: arq, legenda, conceito: String(r.conceito || '').slice(0, 200) } : null;
+}
+async function sdrDoLead(dealId) { // quem agendou a reunião no CRM, se for SDR ou closer em treinamento; senão null (o rodízio decide)
+  if (!dealId) return null;
+  try { const [a] = await GET(`activities?select=user_id,notes&deal_id=eq.${dealId}&type=eq.meeting&order=created_at.asc&limit=1`); if (!a?.user_id || /Agendado por .*via WhatsApp/i.test(a.notes || '')) return null;
+    const u = await FN('list-users', {}), us = Array.isArray(u) ? u : (u.users || u.data || []), nome = us.find(x => x.id === a.user_id)?.name; if (!nome) return null;
+    const p = CFG.time.find(t => normNome(t.nome) === normNome(nome)); return p && ['sdr', 'treinamento'].includes(p.papel) ? nome : null; } catch { return null; }
+}
+async function funilLigacoes() {
+  if (!CFG.funilImpacto || SIMULAR || MODO_MANUAL || !janelaFunil(agoraSP())) return;
+  const alvos = Object.entries(estado.funil || {}).filter(([, f]) => f.n === 3 && f.status === 'enviado' && !f.ligacao && Date.now() - f.t > CFG.funilLigacaoH * 3600_000); if (!alvos.length) return;
+  const cl = await carregarClosers(), ativos = CFG.sdrsLigacao.map(n => cl.todos.find(x => x.active && normNome(x.name) === normNome(n))).filter(Boolean), hoje = diaSP(Date.now());
+  const carga = n => Object.values(estado.ligacoes || {}).filter(l => l.sdr === n && diaSP(l.t) === hoje).length + Object.values(estado.funil).filter(f => f.ligacao?.sdr === n && diaSP(f.ligacao.t) === hoje).length;
+  for (const [dealId, f] of alvos.slice(0, 4)) {
+    const [x] = (await montarFunil(dealId)).todos; f.ligacao = { t: Date.now() };
+    if (!x || x.deal.status !== 'open' || (x.ultEntrada || 0) > f.t) { f.ligacao.motivo = !x || x.deal.status !== 'open' ? 'fechado_ou_perdido' : 'respondeu'; salvar(); continue; }
+    const doCrm = await sdrDoLead(dealId), sdr = doCrm || [...ativos].sort((a, b) => carga(a.name) - carga(b.name))[0]?.name; if (!sdr) { f.ligacao.motivo = 'sem_sdr'; salvar(); log({ ev: 'ligacao_sem_sdr' }); continue; }
+    f.ligacao = { t: Date.now(), sdr, origem: doCrm ? 'quem agendou' : 'rodízio' }; salvar();
+    let dd = null; try { dd = await dadosDoNegocio(dealId); } catch { }
+    const leitura = dd ? [dd.campos['Dor'] || dd.campos['DOR'] || '', dd.campos['Nicho em que atua'] ? 'nicho ' + dd.campos['Nicho em que atua'] : '', dd.campos['Marketplace escolhido'] ? 'canal ' + dd.campos['Marketplace escolhido'] : ''].filter(Boolean).join(' · ') : '';
+    const emp = dd?.deal?.title ? String(dd.deal.title).split('|')[1]?.trim() || '' : '', tel = fmtFone(x.tel);
+    const roteiro = [`Abrir pelo nome e dizer que é da Place2u, do time do ${primeiroNomeDe(x.deal.responsible) || 'especialista'}`, 'Perguntar se ele viu a imagem que mandamos (é o gancho da ligação)', 'Uma pergunta aberta: o que mudou desde a conversa com o especialista?', 'Se fizer sentido, oferecer 15 min com o especialista ou uma ajuda prática (diagnóstico da conta, cadastro junto)', 'Registrar o resultado na atividade do CRM'];
+    const notes = `📞 Sugestão de ligação do Oráculo (retomada sem resposta).\nLead: ${x.nome}${emp ? ' · ' + emp : ''} · ${tel}\nEtapa: ${x.etapa} · Especialista: ${x.deal.responsible || '—'}\nO que aconteceu: 2 mensagens de retomada e 1 imagem de impacto ("${f.conceito || 'peça de atenção'}"), sem resposta.${leitura ? '\nO que sabemos: ' + leitura : ''}\n\nRoteiro:\n${roteiro.map(r => '• ' + r).join('\n')}`;
+    try { const res = await fetch(`${CFG.url}/rest/v1/activities`, { method: 'POST', headers: { ...(await hdr()), Prefer: 'return=representation' }, body: JSON.stringify({ user_id: sessao.user_id, type: 'call', title: `Ligar para ${x.nome} (sugestão do Oráculo)`, date_time: new Date(Date.now() + 30 * 60_000).toISOString(), responsible: sdr, status: 'pending', deal_id: dealId, contact_id: x.deal.contact_id || null, notes }) });
+      if (res.ok) { const [atv] = await res.json(); f.ligacao.atividade = atv?.id; } else log({ ev: 'erro_ligacao_funil', deal: dealId, erro: (await res.text()).slice(0, 150) }); } catch (e) { log({ ev: 'erro_ligacao_funil', deal: dealId, erro: String(e).slice(0, 150) }); }
+    salvar();
+    const foneSdr = foneDoTime(sdr), link = `${CFG.url}/deal/${dealId}`;
+    if (foneSdr) await alertar(`📞 ${primeiroNomeDe(sdr)}, sugestão: liga pro *${x.nome}*${emp ? ' (' + emp + ')' : ''} · ${tel}\nEle não respondeu 2 mensagens nem a imagem que mandamos. Às vezes uma voz destrava o que o WhatsApp não destrava.\nEtapa: ${x.etapa} · Especialista: ${x.deal.responsible || '—'}${leitura ? '\nO que sabemos: ' + leitura : ''}\nGancho: pergunta se ele viu a imagem e o que mudou desde a conversa com o especialista.\nRoteiro na atividade: ${link}`, [foneSdr]).catch(() => {});
+    if (CFG.discordAquisicao) { try { await fetch(CFG.discordAquisicao, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'Oráculo · Place2u', allowed_mentions: { parse: [] }, content: `📞 **Sugestão de ligação** · ${x.nome}${emp ? ' · ' + emp : ''} · ${tel}\nEtapa ${x.etapa} · especialista ${x.deal.responsible || '—'} · SDR sugerida: **${sdr}** (${f.ligacao.origem})\nSem resposta a 2 mensagens e à imagem de impacto. Quem puder, liga e registra o resultado na atividade do CRM.`.slice(0, 1990) }) }); } catch (e) { log({ ev: 'erro_discord', erro: String(e).slice(0, 150) }); } }
+    log({ ev: 'funil_ligacao', deal: dealId, nome: x.nome, sdr, origem: f.ligacao.origem, atividade: f.ligacao.atividade });
+    await planilha({ tipo: 'conversa', nome: x.nome, telefone: x.tel, acao: 'sugestão de ligação · ' + sdr, linhas: [{ quando: new Date().toISOString(), quem: 'Oráculo', texto: `Sugestão de ligação para ${sdr} (${f.ligacao.origem})` }] });
+  }
 }
 
 // ---------- negociação sem conversa no CRM: abre a conversa pelo número principal, com aviso ao responsável ----------
@@ -3900,7 +3973,7 @@ function autotesteFunil() { // node oraculo.mjs --autoteste-funil (offline: sem 
   const t1 = (dias, o = {}) => ({ funil: { d1: { n: 1, t: A - dias * D, conversa_id: 'c1', status: 'enviado', ...o } } });
   ok(m({}, t1(6.9)) === 'aguarda_7_dias' && m({}, t1(7)) === null, '15. toque 2 só 7 dias depois do toque 1');
   ok(m({ ultEntrada: A - D, ultimaMsg: A - 5 * D }, t1(8)) === 'respondeu', '16. lead que respondeu depois do toque sai da régua');
-  ok(m({}, t1(8, { n: 2 })) === 'teto_2_toques' && m({}, t1(19, { n: 2 })) === 'teto_2_toques', '17. nunca mais que 2 toques');
+  ok(m({}, t1(8, { n: 3 })) === 'teto_3_toques' && m({}, t1(19, { n: 3 })) === 'teto_3_toques' && m({}, t1(3, { n: 2 })) === 'aguarda_7_dias', '17. nunca mais que 3 toques (2 textos + imagem de impacto), 7 dias entre eles');
   ok(m({}, t1(30, { status: 'enviando' })) === 'envio_incerto' && m({}, t1(30, { status: 'erro' })) === 'envio_incerto' && m({}, t1(30, { status: 'pulado' })) === 'pulado_antes', '18. caiu no meio do envio, erro ou 4xx: nunca reenvia sozinho');
   const hoje = k => ({ funil: Object.fromEntries(Array.from({ length: k }, (_, i) => ['d' + i, { n: 1, t: A - i * 60_000 }]).concat([['ontem', { n: 1, t: A - D }]])) });
   ok(funilHoje(hoje(6), A) === 6 && funilHoje(hoje(5), A) < CFG.funilMaxDia && funilHoje(hoje(6), A) >= CFG.funilMaxDia && CFG.funilMaxDia === 6 && CFG.funilAtivo === false, '19. teto diário: padrão 6, conta só os envios de hoje; régua desligada por padrão');
@@ -4214,6 +4287,7 @@ async function rodada() {
   try { await reengajar(nivelRisco); } catch (e) { log({ ev: 'erro_reengajar', erro: String(e).slice(0, 150) }); }
   try { await retomarFunil(nivelRisco); } catch (e) { log({ ev: 'erro_funil', erro: String(e).slice(0, 150) }); }
   try { await funilSemConversa(); } catch (e) { log({ ev: 'erro_funil_novas', erro: String(e).slice(0, 150) }); }
+  try { await funilLigacoes(); } catch (e) { log({ ev: 'erro_funil_ligacoes', erro: String(e).slice(0, 150) }); }
   if (!nivelRisco && fs.existsSync(FILA40K) && Date.now() - (estado.ultimo_lote_40k || 0) >= CFG.fila40kIntervaloMin * 60_000) { const antes = Object.keys(estado.disparos).length; await abordagem40k(CFG.fila40kLote); if (Object.keys(estado.disparos).length > antes) { estado.ultimo_lote_40k = Date.now(); salvar(); } }
   await followups();
   await reenviarPendentes();
@@ -4348,6 +4422,7 @@ async function rodada() {
   }
   if (flag('--audio-confirmar-todos')) { if (flag('--previa')) { await audioConfirmarTodos(true, false, 'perguntar', { todos: true }); return; } fs.mkdirSync(path.dirname(PEDIDO_AUDIO_CONF), { recursive: true }); fs.writeFileSync(PEDIDO_AUDIO_CONF, new Date().toISOString()); console.log('✓ pedido gravado: o serviço gera os áudios e envia na próxima rodada, no ritmo anti-queda'); return; }
   if (flag('--funil-novas-previa')) { await funilSemConversa(true); return; }
+  if (flag('--impacto-previa')) { const { todos } = await montarFunil(); const x = todos.find(i => i.conv && (estado.funil[i.deal.id]?.n || 0) >= 1) || todos.find(i => i.conv); if (!x) { console.log('nenhum lead'); return; } const p = await pecaDeImpacto(x, await msgsFunil(x.conv.id), await contextoLead(x.conv)); console.log(x.nome, '·', x.etapa, '\n', JSON.stringify(p, null, 1)); console.log('SDR do lead no CRM:', await sdrDoLead(x.deal.id) || '(rodízio)'); return; }
   if (flag('--abas-previa')) { // só leitura: o que iria para as abas AGENDA · PONTO ZERO e MULTICALENDÁRIO
     const l = await dadosDaAgenda(), pz = abaPontoZero(l), mc = abaMulticalendario(l); const por = {}; for (const r of l.filter(r => Date.parse(r.criada) >= Date.parse(PONTO_ZERO))) por[r.classe] = (por[r.classe] || 0) + 1;
     console.log(`reuniões lidas: ${l.length} · marcadas desde 13/11 por classe: ${JSON.stringify(por)} · linhas ponto zero: ${pz.valores.length} · linhas multicalendário: ${mc.valores.length}`);
