@@ -16,7 +16,8 @@ import * as CICLOS from './ciclos.mjs';
 import * as MEROV from './merovingio.mjs';
 import * as SEM from './semantica.mjs';
 import * as VEND from './vendedor.mjs';
-import * as OFV from './ofertas.mjs'; // ofertas de valor (especialista, ajuda prática, concessão) e buracos da agenda do closer
+import * as OFV from './ofertas.mjs';
+import * as CADENCIA from './cadencia.mjs'; // cadência D0–D12: dia e toque dos retornos e agendamentos // ofertas de valor (especialista, ajuda prática, concessão) e buracos da agenda do closer
 import * as MENTOR from './mentor.mjs'; // mentor de negociação: plano de fechamento para o vendedor (mensagem, áudio, vídeo bolinha, gatilhos) // ritmo do vendedor (ciclo, reuniões por venda, projeção) e resumo do dia no WhatsApp dele // busca por significado (embeddings): framework e case pelo sentido da conversa // Merovíngio: mede o que funciona (escada de evidência) e devolve o fator que faz o Oráculo evoluir // contas do Place Sprints (estoque, margem, ROAS, caixa) com os números que o lead disse
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -84,6 +85,7 @@ const CFG = {
   inscMin: +env.DISPARO_INSCRITOS_MIN || 5, inscMax: +env.DISPARO_INSCRITOS_MAX || 10, inscDias: +env.DISPARO_INSCRITOS_DIAS || 90, inscGapMin: +env.DISPARO_INSCRITOS_GAP_MIN || 25, inscGapMax: +env.DISPARO_INSCRITOS_GAP_MAX || 75, // disparo diário de inscritos
   riscoEntregaMin: +env.RISCO_ENTREGA_MIN || 10, riscoFrio: +env.RISCO_LIMITE_FRIO || 0.5, riscoTotal: +env.RISCO_LIMITE_TOTAL || 0.8, riscoCooldownMin: +env.RISCO_COOLDOWN_MIN || 60, warmupDias: +env.WARMUP_DIAS || 7,
   boasVindas: (env.BOASVINDAS || 'sim') !== 'nao', bvAtrasoMin: +env.BOASVINDAS_ATRASO_MIN || 3, bvHoraIni: +env.BOASVINDAS_HORA_INI || 6, bvHoraFim: +env.BOASVINDAS_HORA_FIM || 23,
+  cadenciaDias: (env.CADENCIA_DIAS || '1,3,5,8,12').split(',').map(Number).filter(n => n > 0).sort((a, b) => a - b), // follow-up de quem já conversou e sumiu: dias contados do 1º contato (D0)
   followupH: +env.FOLLOWUP_H || 20, maxFollowups: +env.MAX_FOLLOWUPS || 2, followupHumanoH: +env.FOLLOWUP_HUMANO_H || 4, followupLote: +env.FOLLOWUP_LOTE || 3, tickMin: +env.VARREDURA_MIN || 15, bvLote: +env.BOASVINDAS_LOTE || 3,
   // agenda: ordem de prioridade ("+" = mesmo nível, ">" = próximo nível), quem atende fora do horário comercial, bloqueio em volta de cada reunião e WhatsApp de cada vendedor
   ordem: lerOrdem(env.CLOSERS_ORDEM || 'Luis Fernando+Amanda Augusto > Ricardo Gomes > Gabriela Rezende'),
@@ -125,7 +127,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--saude', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--saude', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 const salvar = () => { if (MODO_MANUAL) return; fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1)); }; // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
 const LOG = path.join(HERE, 'log');
@@ -1797,6 +1799,35 @@ function registrarUsoOferta(pessoa, u) {
   s.usada = u.usou !== false; s.relato = String(u.relato || '').slice(0, 400) + (u.resultado ? ` [${u.resultado}]` : ''); estado.ofertas_planilha_suja = true; salvar();
   log({ ev: 'uso_oferta', pessoa: pessoa.nome, deal: s.deal, oferta: s.oferta, usada: s.usada, resultado: u.resultado });
 }
+// ---------- Cadência D0–D12: em que dia/toque os leads respondem e agendam (CRM) → relatório + aba da planilha ----------
+async function analisarCadencia(dias = 60) {
+  const desde = Date.now() - dias * 864e5, desdeIso = new Date(desde - 2 * 864e5).toISOString();
+  const internos = new Set([...Object.values(CFG.closerFones || {}), ...Object.values(CFG.timeFones || {}), ...(await GET('whatsapp_numeros?select=telefone').catch(() => [])).map(n => n.telefone)].flatMap(t => variantesTel(normTel(t || ''))));
+  const convs = (await GETTodos(`whatsapp_conversas?select=id,telefone,contact_id,created_at&created_at=gte.${desdeIso}`)).filter(c => c.telefone && !String(c.telefone).includes('@g.us') && !variantesTel(normTel(c.telefone)).some(v => internos.has(v)));
+  const u = await FN('list-users', {}).catch(() => []), usuarios = Object.fromEntries((Array.isArray(u) ? u : (u.users || u.data || [])).map(x => [x.id, x.name]));
+  const porConv = {};
+  for (const lote of chunks(convs.map(c => c.id), 60)) for (const m of await GETTodos(`whatsapp_mensagens?select=conversa_id,direcao,tipo,conteudo,enviado_por,enviada_em,wa_id&conversa_id=in.(${lote.join(',')})&order=enviada_em.asc`))
+    (porConv[m.conversa_id] ||= []).push({ t: Date.parse(m.enviada_em), entrada: m.direcao === 'entrada', tipo: m.tipo || 'texto', texto: String(m.conteudo || '').slice(0, 1200), autor: m.direcao === 'entrada' ? '' : estado.meus_wa?.[m.wa_id] ? 'Oráculo' : usuarios[m.enviado_por] || (m.enviado_por ? 'usuário do CRM' : 'celular (fora do CRM)') });
+  const reun = {}; for (const a of await GETTodos(`activities?select=contact_id,created_at&type=eq.meeting&created_at=gte.${desdeIso}&order=created_at.asc`)) if (a.contact_id) (reun[a.contact_id] ||= []).push(Date.parse(a.created_at));
+  const lista = [];
+  for (const c of convs) { const ms = porConv[c.id]; if (!ms?.length || ms[0].t < desde) continue; // coorte: primeiro contato dentro da janela
+    const r = (reun[c.contact_id] || []).find(t => t >= ms[0].t) || null; lista.push({ msgs: ms, reuniaoEm: r }); }
+  const A = CADENCIA.analisar(lista);
+  return { A, texto: CADENCIA.relatorio(A, { dias }) };
+}
+async function planilhaCadencia(A) {
+  if (!CFG.webhookBF) return; const v = CADENCIA.linhasPlanilha(A), neg = v.map((r, i) => /^(POR |O QUE|HORÁRIO|QUEM)/.test(r[0]) ? i + 1 : 0).filter(Boolean);
+  await postarAba({ nome: 'CADÊNCIA D0–D12', valores: v, fundos: v.map((r, i) => r.map(() => neg.includes(i + 1) ? '#FEEFE7' : i === 0 ? '#E6ECEE' : '#FFFFFF')), larguras: [260, 90, 110, 120, 120], negritoLinhas: [1, ...neg] });
+}
+async function cadenciaRodada() { // todo dia às 7h: atualiza a aba; segunda às 8h: relatório no WhatsApp do David
+  if (MODO_MANUAL || SIMULAR) return; const sp = agoraSP(), hoje = diaSP(Date.now());
+  if (sp.getHours() < 7 || estado.cadencia_dia === hoje) return;
+  estado.cadencia_dia = hoje; salvar();
+  const { A, texto } = await analisarCadencia(60); estado.cadencia_resumo = { t: Date.now(), porDia: A.porDia, porToque: A.porToque }; salvar();
+  await planilhaCadencia(A).catch(e => log({ ev: 'erro_planilha_cadencia', erro: String(e).slice(0, 150) }));
+  if (sp.getDay() === 1) await alertar(texto + `\n\nDetalhe na planilha, aba CADÊNCIA D0–D12.`).catch(() => {});
+  log({ ev: 'cadencia_analisada', leads: A.leads, agendaram: A.agendaram });
+}
 // Aviso no buraco: quando abre um horário livre de 1 h ou mais (seg–sex), o closer recebe as jogadas para usar AGORA. No máximo 2 por dia.
 async function buracosRodada() {
   if (MODO_MANUAL || estado.risco?.nivel === 'total') return;
@@ -2766,14 +2797,23 @@ async function abordagem40k(max) {
 }
 
 // ---------- gatilho: follow-up de quem não respondeu (só conversas que o Oráculo conduz) ----------
+// Formato de cada passo da régua (escolhido pela análise de cadência: oferecer horário é o que mais vira agendamento; áudio e texto curto, o que mais traz resposta).
+const CADENCIA_PASSO = {
+  1: 'PASSO D1: mensagem CURTA (até 160 caracteres) retomando o ponto exato da conversa, terminando numa pergunta fácil de responder.',
+  3: 'PASSO D3: ofereça 2 horários concretos para os 15 minutos com o especialista (escolha entre duas opções). Curto e direto.',
+  5: 'PASSO D5: traga UMA prova do mesmo nicho/canal (case real pelo nome) em 1 a 2 frases e pergunte se faz sentido para o caso dele.',
+  8: 'PASSO D8: entregue algo útil sem pedir nada (uma dica prática ou a conta que ajuda no caso dele) e termine oferecendo 2 horários.',
+  12: 'PASSO D12 (último da régua): mensagem leve de porta aberta: diga que não vai mais insistir por aqui e que, quando ele quiser retomar, é só responder. Sem culpa, sem pressão.',
+};
 async function followups() {
   if (estado.risco.nivel) return;
   const h = agoraSP().getHours(), dow = agoraSP().getDay();
   if (h < 6 || h >= 20 || !janelaEm(agoraSP())) return; // follow-up todos os dias, das 9h às 20h, dentro da janela de envio (domingo liberado pelo David em 15/11)
-  if (Date.now() - (estado.ultimo_followup || 0) < CFG.tickMin * 60_000) return; // varredura a cada N min
+  if (!SIMULAR && Date.now() - (estado.ultimo_followup || 0) < CFG.tickMin * 60_000) return; // varredura a cada N min (a simulação sempre olha)
   const corteHumano = new Date(Date.now() - CFG.followupHumanoH * 3600_000).toISOString();
-  const convs = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem_em,aguardando_resposta_desde&status=eq.aberta&aguardando_resposta_desde=is.null&ultima_mensagem_em=lte.${corteHumano}&ultima_mensagem_em=gte.${new Date(Date.now() - 3 * 864e5).toISOString()}&order=ultima_mensagem_em.desc&limit=100`);
+  const convs = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem_em,aguardando_resposta_desde&status=in.(aberta,aguardando)&aguardando_resposta_desde=is.null&ultima_mensagem_em=lte.${corteHumano}&ultima_mensagem_em=gte.${new Date(Date.now() - 13 * 864e5).toISOString()}&order=ultima_mensagem_em.desc&limit=300`);
   let enviados = 0; estado.ultimo_followup = Date.now(); salvar();
+  const telsRodada = new Set(); // a mesma pessoa em duas conversas (números nossos diferentes) recebe um follow-up só
   for (const conv of convs) {
     try {
       if (enviados >= CFG.followupLote) break;
@@ -2782,7 +2822,7 @@ async function followups() {
       if (optOutado(conv.telefone)) continue; // pediu para parar
       if (estado.pausas?.[conv.id]) continue; // pediu para falar depois: volta no prazo combinado (retomarPausadas)
       const f = estado.followups[conv.id] || { n: 0, t: 0 };
-      if (f.n >= CFG.maxFollowups || Date.now() - f.t < CFG.followupH * 3600_000) continue;
+      if (f.n >= CFG.cadenciaDias.length || Date.now() - f.t < CFG.followupH * 3600_000) continue; // régua D1, D3, D5, D8, D12 (CADENCIA_DIAS)
       const msgs = (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=40`)).reverse();
       const ult = msgs[msgs.length - 1];
       if (!ult || ult.direcao !== 'saida') continue;
@@ -2790,20 +2830,27 @@ async function followups() {
       if (minha && Date.now() - new Date(ult.enviada_em) < CFG.followupH * 3600_000) continue; // do Oráculo: espera FOLLOWUP_H
       if (!minha && Date.now() - new Date(ult.enviada_em) < CFG.followupHumanoH * 3600_000) continue; // do time: espera FOLLOWUP_HUMANO_H
       if (!msgs.some(m => m.direcao === 'entrada' && m.tipo === 'texto' || m.tipo === 'audio')) continue; // lead nunca falou nada
+      const [prim] = await GET(`whatsapp_mensagens?select=enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.asc&limit=1`);
+      const diaD = Math.round((Date.parse(diaSP(Date.now()) + 'T12:00:00Z') - Date.parse(diaSP(Date.parse(prim?.enviada_em || ult.enviada_em)) + 'T12:00:00Z')) / 864e5);
+      const passoCad = CFG.cadenciaDias.findIndex(d => d >= Math.max(diaD, 1) && d <= diaD); // hoje é dia de toque da régua?
+      if (passoCad < 0 || diaD > CFG.cadenciaDias[CFG.cadenciaDias.length - 1] || passoCad < f.n) continue; // depois do D12 a nutrição assume
+      const stepN = Math.max(f.n, passoCad), vsTel = variantesTel(normTel(conv.telefone));
+      if (vsTel.some(v => telsRodada.has(v)) || Object.entries(estado.followups).some(([id, x]) => id !== conv.id && x.tel && vsTel.includes(x.tel) && Date.now() - x.t < CFG.followupH * 3600_000)) continue;
+      vsTel.forEach(v => telsRodada.add(v));
       if (funilDaConversa(conv.id)) continue; // retomada do funil nos últimos 14 dias: a régua manda, com ou sem resposta (sem horário por cima)
       { const en = estado.ensino?.[conv.id]; if (en && !en.pulo && Date.now() - en.t < 3 * 864e5) continue; } // recebeu micro-aula há menos de 3 dias: a aula é o toque do período
       const lim = podeEnviar(conv.id); if (lim) { log({ ev: 'pulo_' + lim, conversa: conv.id }); continue; }
       const horas = Math.round((Date.now() - new Date(ult.enviada_em)) / 3600_000);
       const ctx = await contextoLead(conv);
       const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx;
-      const extra = `MODO FOLLOW-UP (${f.n + 1}º de ${CFG.maxFollowups}): a última mensagem é ${minha ? 'SUA' : 'do time (humano, aparece como PLACE2U)'} e o lead está em silêncio há ${horas}h, sem reunião marcada. Escreva 1 mensagem curta (no máximo 2) retomando o ponto onde a conversa parou — sem repetir o que você já disse, sem cobrar — e ofereça os dois horários acima para ele escolher. ${f.n + 1 >= CFG.maxFollowups ? 'Este é o último follow-up: deixe a porta aberta com leveza ("se não for o momento, sem problema; fico por aqui") e ainda assim dê os horários.' : ''} Use acao "responder". Não preencha agendamento.`;
+      const extra = `${CADENCIA_PASSO[CFG.cadenciaDias[stepN]] || ''}\nMODO FOLLOW-UP (D${diaD} desde o primeiro contato, ${f.n + 1}º toque da régua de ${CFG.cadenciaDias.length}): a última mensagem é ${minha ? 'SUA' : 'do time (humano, aparece como PLACE2U)'} e o lead está em silêncio há ${horas}h, sem reunião marcada. Escreva 1 mensagem curta (no máximo 2) retomando o ponto onde a conversa parou — sem repetir o que você já disse, sem cobrar — e ofereça os dois horários acima para ele escolher. ${f.n + 1 >= CFG.maxFollowups ? 'Este é o último follow-up: deixe a porta aberta com leveza ("se não for o momento, sem problema; fico por aqui") e ainda assim dê os horários.' : ''} Use acao "responder". Não preencha agendamento.`;
       let r; try { r = gerar(montarPrompt(conv, ctxPrompt, msgs, extra)); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e) }); continue; }
-      log({ ev: 'followup', n: f.n + 1, conversa: conv.id, nome: conv.nome_contato, horas, acao: r.acao, mensagens: r.mensagens, simulado: SIMULAR });
+      log({ ev: 'followup', n: f.n + 1, dia: diaD, conversa: conv.id, nome: conv.nome_contato, horas, acao: r.acao, mensagens: r.mensagens, simulado: SIMULAR });
       if (SIMULAR) { console.log(`\n=== FOLLOW-UP ${f.n + 1} ${conv.nome_contato} (${conv.telefone}, ${horas}h em silêncio)\n` + r.mensagens.map(m => '  » ' + m).join('\n')); continue; }
       if (r.acao !== 'responder' || !r.mensagens?.length) continue;
       await enviar(conv, r.mensagens.map(x => x.trim()).filter(Boolean).slice(0, 1), 'proativo'); enviados++; enfileirarAudio(conv, r.mensagens[0], r);
-      estado.followups[conv.id] = { n: f.n + 1, t: Date.now() }; salvar();
-      await planilha({ tipo: 'conversa', nome: conv.nome_contato, telefone: conv.telefone, conversa_id: conv.id, acao: 'follow-up ' + (f.n + 1), case: r.case_usado, linhas: r.mensagens.slice(0, 2).map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
+      estado.followups[conv.id] = { n: stepN + 1, t: Date.now(), dia: diaD, tel: normTel(conv.telefone) }; salvar();
+      await planilha({ tipo: 'conversa', nome: conv.nome_contato, telefone: conv.telefone, conversa_id: conv.id, acao: `follow-up D${diaD} (${stepN + 1}º da régua)`, case: r.case_usado, linhas: r.mensagens.slice(0, 2).map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
       const lf = leadDaFila(conv.telefone); if (lf) await planilha({ tipo: 'toque', toque: f.n + 2, telefone: conv.telefone, id_crm: lf['ID CRM'], nome: lf.Nome, empresa: lf.Empresa, mensagem: r.mensagens.slice(0, 2).join('\n'), quem: CFG.remetente.split(',')[0] });
     } catch (e) { log({ ev: 'erro_followup', conversa: conv.id, erro: String(e) }); }
   }
@@ -4267,6 +4314,7 @@ async function rodada() {
   try { await mentorRodada(); } catch (e) { log({ ev: 'erro_mentor', erro: String(e).slice(0, 150) }); }
   try { await buracosRodada(); } catch (e) { log({ ev: 'erro_buracos', erro: String(e).slice(0, 150) }); }
   try { await planilhaOfertas(); } catch (e) { log({ ev: 'erro_planilha_ofertas', erro: String(e).slice(0, 150) }); }
+  try { await cadenciaRodada(); } catch (e) { log({ ev: 'erro_cadencia', erro: String(e).slice(0, 150) }); }
   try { if (estado.ofertas_medidas_dia !== diaSP(Date.now())) { estado.ofertas_medidas_dia = diaSP(Date.now()); await medirOfertas(); } } catch (e) { log({ ev: 'erro_medir_ofertas', erro: String(e).slice(0, 150) }); }
   try { await discordConfirmacoes(); } catch (e) { log({ ev: 'erro_discord', erro: String(e).slice(0, 150) }); }
   if (fs.existsSync(PEDIDO_AUDIO_CONF) && !audioConfOcupado) { fs.unlinkSync(PEDIDO_AUDIO_CONF); audioConfirmarTodos(false, false, 'perguntar', { todos: true }).catch(e => log({ ev: 'erro_audio_conf_todos', erro: String(e).slice(0, 200) })); } // pedido do David (todos com reunião hoje): roda em segundo plano, dentro do serviço (um só processo envia)
@@ -4320,6 +4368,8 @@ async function rodada() {
     return;
   }
   await token();
+  if (flag('--status-conversas')) { const l = await GETTodos(`whatsapp_conversas?select=status,aguardando_resposta_desde&ultima_mensagem_em=gte.${new Date(Date.now() - 13 * 864e5).toISOString()}`); const c = {}; for (const x of l) { const k = `${x.status} · ${x.aguardando_resposta_desde ? 'aguardando nós' : 'sem pendência'}`; c[k] = (c[k] || 0) + 1; } console.log(c); return; }
+  if (flag('--cadencia')) { const i = process.argv.indexOf('--cadencia'), dias = +process.argv[i + 1] || 60; const { A, texto } = await analisarCadencia(dias); console.log(texto); if (flag('--planilha')) { await planilhaCadencia(A); console.log('\naba CADÊNCIA D0–D12 atualizada'); } return; }
   if (flag('--planilha-ofertas')) { await planilhaOfertas(true); console.log('planilha atualizada:', (estado.ofertas_sugeridas || []).length, 'sugestões'); return; }
   if (flag('--jogadas')) { const nome = process.argv[process.argv.indexOf('--jogadas') + 1], dv = await dadosDoVendedor(nome), jog = await jogadasDoDia(dv, { registrar: flag('--enviar'), origem: 'enviado à mão' }); // jogadas estratégicas sob demanda (--enviar manda ao vendedor)
     const txt = `🧭 ${String(dv.nome).split(' ')[0]}, separei ideias pra fazer teus clientes avançarem:\n\n${jog}\n\nQual dessas tu topa testar hoje? Me conta aqui que a gente monta junto.\n\nAbrir no CRM: ${CFG.url}`;
