@@ -1,0 +1,40 @@
+{
+ "titulo": "Faz tudo sozinho? Como tirar o marketplace das costas",
+ "gancho": "Se só tu abre a loja, quando tu te ocupa ela para. O problema quase nunca é tempo, é falta de rotina que rode sem ti.",
+ "passos": [
+  {
+   "titulo": "Anota tudo o que tu faz na semana",
+   "texto": "Lista o que tu faz no marketplace: cadastro, preço, estoque, Ads (anúncio pago) e atendimento. Do lado de cada um, coloca quantas horas leva. Sem chutar, olha a tua semana real.",
+   "formula": "Horas totais = soma das horas de cada tarefa",
+   "exemplo": "Cadastro 3h + preço 2h + estoque 2h + Ads 2h + atendimento 5h = 14h por semana"
+  },
+  {
+   "titulo": "Separa o que só tu consegue fazer",
+   "texto": "Marca o que depende mesmo de ti, como decidir preço ou cuidar da produção. O resto é tarefa repetida, e tarefa repetida pode virar rotina de outra pessoa.",
+   "formula": "Horas de rotina = horas totais − horas que só tu faz",
+   "exemplo": "14h no total, 4h só tu faz: 14 − 4 = 10h por semana que outra pessoa pode tocar"
+  },
+  {
+   "titulo": "Dá dia fixo e dono pra cada tarefa",
+   "texto": "Tarefa sem dia e sem responsável fica na memória, e memória falha na correria. Define quem faz e em que dia. Assim a conta anda mesmo quando tu não tá olhando.",
+   "formula": "Rotina = tarefa + dia fixo + responsável",
+   "exemplo": "Segunda preço, quarta estoque, sexta Ads: 3 tarefas, 3 dias, 1 responsável"
+  },
+  {
+   "titulo": "Faz a ronda diária antes do cliente",
+   "texto": "Todo dia, na mesma ordem: vendas de ontem, Ads, reputação e estoque do produto que mais vende. É abrir a loja de manhã e ver o problema antes dele virar prejuízo.",
+   "formula": "Ronda = vendas + Ads + reputação + estoque",
+   "exemplo": "4 itens × 5 min cada = 20 min por dia, em vez de apagar incêndio"
+  },
+  {
+   "titulo": "Mede o tempo que volta pra ti",
+   "texto": "Pega as horas de rotina que tu passou pra frente e multiplica pelo mês. Esse é o tempo que volta pra produção e pra pensar o negócio como dono.",
+   "formula": "Horas por mês = horas de rotina por semana × 4",
+   "exemplo": "10h por semana × 4 semanas = 40h por mês de volta pra produção"
+  }
+ ],
+ "fechamento": "Canal sem dono e sem rotina não anda. O gargalo é processo, não agenda.",
+ "pergunta": "Quantas horas por semana tu gasta no marketplace, e qual tarefa mais te prende hoje?",
+ "framework": "fwa-tempo-equipe-terceirizar.md",
+ "gerado_em": "2026-11-17T12:05:42.516Z"
+}

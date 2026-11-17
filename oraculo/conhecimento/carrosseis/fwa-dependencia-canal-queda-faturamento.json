@@ -1,0 +1,40 @@
+{
+ "titulo": "Venda caindo num canal só? Mede o risco e reage",
+ "gancho": "Quando quase tudo vem da loja, do atacado ou do Instagram, basta esse canal tremer pra o caixa cair junto. Faz a conta antes.",
+ "passos": [
+  {
+   "titulo": "Separa tua venda por canal",
+   "texto": "Pega o faturamento do mês e divide por canal: loja, atacado, Instagram, WhatsApp, marketplace. Assim tu vê quanto do teu caixa depende de cada um.",
+   "formula": "Fatia do canal = venda do canal ÷ venda total × 100",
+   "exemplo": "Vendeu 50 mil, 40 mil na loja: 40.000 ÷ 50.000 × 100 = 80% vindo de um canal só"
+  },
+  {
+   "titulo": "Descobre quando a queda começou",
+   "texto": "Compara mês a mês só o canal que caiu. Achou o mês? Anota o que mudou ali: produto, parceiro, regra da plataforma. Não culpa o canal antes de achar a causa.",
+   "formula": "Queda % = (mês anterior − mês atual) ÷ mês anterior × 100",
+   "exemplo": "Loja fazia 40 mil e foi pra 32 mil: (40.000 − 32.000) ÷ 40.000 × 100 = 20% de queda"
+  },
+  {
+   "titulo": "Calcula o tombo no caixa todo",
+   "texto": "A queda do canal pesa no total do tamanho da fatia dele. É a mesa de uma perna só: quanto mais peso numa perna, maior o tombo quando ela treme.",
+   "formula": "Impacto no total = fatia do canal × queda do canal",
+   "exemplo": "80% × 20% = 16%. Num total de 50 mil, são 8 mil a menos por mês"
+  },
+  {
+   "titulo": "Escolhe o teu produto-âncora",
+   "texto": "A segunda frente começa com um produto que já vende e deixa margem. Usa o teu custo real e olha taxa e frete no painel do canal, não chuta.",
+   "formula": "Margem por unidade = preço − custo − taxas − frete",
+   "exemplo": "Vende a 100, custa 45, taxas e frete 25: 100 − 45 − 25 = 30 de margem por unidade"
+  },
+  {
+   "titulo": "Abre a segunda frente num canal só",
+   "texto": "Leva o produto-âncora pra um marketplace e acompanha a fatia dele todo mês. Um canal bem feito protege mais que três abertos de qualquer jeito.",
+   "formula": "Fatia nova = venda do marketplace ÷ venda total × 100",
+   "exemplo": "Marketplace fazendo 10 mil de 50 mil: 10.000 ÷ 50.000 × 100 = 20% da venda fora da loja"
+  }
+ ],
+ "fechamento": "Segunda frente é proteção antes de ser crescimento. Mesa de uma perna só cai.",
+ "pergunta": "Hoje quanto da tua venda vem do teu canal principal? Comenta a tua fatia aqui.",
+ "framework": "fwa-dependencia-canal-queda-faturamento.md",
+ "gerado_em": "2026-11-17T12:16:13.554Z"
+}

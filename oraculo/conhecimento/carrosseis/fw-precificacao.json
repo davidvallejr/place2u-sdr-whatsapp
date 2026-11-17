@@ -1,0 +1,40 @@
+{
+ "titulo": "Precificação: o preço que paga tudo e ainda sobra",
+ "gancho": "Copiou o preço do concorrente, vende bem e no fim do mês não sobra nada? A conta certa começa pelo teu preço mínimo.",
+ "passos": [
+  {
+   "titulo": "Lista os custos em reais",
+   "texto": "Soma tudo o que sai do teu bolso em cada venda: custo do produto, embalagem, frete que tu paga e taxa fixa por item, se o teu canal cobrar.",
+   "formula": "Custos em R$ = produto + embalagem + frete + taxa fixa",
+   "exemplo": "Produto 30 + embalagem 2 + frete 8 = R$ 40 de custo por venda"
+  },
+  {
+   "titulo": "Soma os percentuais sobre o preço",
+   "texto": "Agora o que é cobrado em % do preço: comissão do canal e imposto. Pega o valor real no teu painel, não de cabeça. Depois soma a margem que tu quer ganhar.",
+   "formula": "% total = comissão + imposto + margem desejada",
+   "exemplo": "Exemplo: comissão + imposto dão 25% e tu quer 15% de margem. 25% + 15% = 40%"
+  },
+  {
+   "titulo": "Descobre teu preço mínimo",
+   "texto": "É a mesma conta com margem zero. Abaixo desse valor tu paga pra vender. É o teu piso: anota ele pra cada produto.",
+   "formula": "Preço mínimo = custos em R$ ÷ (1 − comissão − imposto)",
+   "exemplo": "40 ÷ (1 − 0,25) = 40 ÷ 0,75 = R$ 53,33"
+  },
+  {
+   "titulo": "Calcula o preço que dá lucro",
+   "texto": "Coloca a margem desejada na conta. Esse é o preço que paga tudo e ainda deixa o lucro que tu escolheu em cada venda.",
+   "formula": "Preço de venda = custos em R$ ÷ (1 − % total)",
+   "exemplo": "40 ÷ (1 − 0,40) = 40 ÷ 0,60 = R$ 66,67, e sobram R$ 10 de lucro"
+  },
+  {
+   "titulo": "Só então compara com o concorrente",
+   "texto": "Com o piso na mão, olha os 2 ou 3 concorrentes diretos. Se tu tá acima deles, melhora foto, título e oferta antes de baixar preço. E reserva espaço pro Ads e pro cupom.",
+   "formula": null,
+   "exemplo": "Concorrente a R$ 59: acima do teu piso de 53,33 e abaixo do teu alvo de 66,67. Sobra pouco espaço pra cupom"
+  }
+ ],
+ "fechamento": "Preço bom não é o do vizinho: é o que paga tudo e ainda sobra.",
+ "pergunta": "Qual produto teu mais vende e quanto ele custa pra ti, já com embalagem e frete?",
+ "framework": "fw-precificacao.md",
+ "gerado_em": "2026-11-17T12:02:25.243Z"
+}

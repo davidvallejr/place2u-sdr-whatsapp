@@ -1,0 +1,40 @@
+{
+ "titulo": "Teu anúncio não vende? O número mostra o porquê",
+ "gancho": "Tu mexe em tudo no anúncio e nada muda. A métrica já te diz o que está travando, só falta saber ler.",
+ "passos": [
+  {
+   "titulo": "Escuta o teu consumidor primeiro",
+   "texto": "Antes de mexer no anúncio, lê avaliações e perguntas do teu produto e dos concorrentes. Separa o que o cliente pergunta, reclama e deseja. É daí que sai o anúncio certo.",
+   "formula": "Dúvidas + dores + desejos + reclamações = o que o anúncio responde",
+   "exemplo": "Leu 20 avaliações e 8 falam de tamanho: 8 ÷ 20 = 40%. A tabela de medidas vai pra segunda foto."
+  },
+  {
+   "titulo": "Pouca impressão? Arruma o título",
+   "texto": "Se pouca gente vê o teu anúncio, o problema está nas palavras do título. Usa o nome que o cliente digita na busca, não o nome que tu dá pro produto.",
+   "formula": null,
+   "exemplo": "Tu teve 300 impressões e o concorrente 3.000: 3.000 ÷ 300 = 10 vezes menos gente vendo a tua vitrine."
+  },
+  {
+   "titulo": "Muita gente vê e ninguém clica? É a capa",
+   "texto": "Se aparece bastante e quase ninguém clica, a imagem de capa não para o olhar. Produto em destaque, fundo limpo e um diferencial que dá pra ver.",
+   "formula": "Taxa de clique = cliques ÷ impressões × 100",
+   "exemplo": "10.000 impressões e 50 cliques: 50 ÷ 10.000 × 100 = 0,5% de clique."
+  },
+  {
+   "titulo": "Clica e não compra? Revê a oferta",
+   "texto": "Muito clique e pouca venda quer dizer que a oferta não convence: preço, ancoragem de preço e as imagens da segunda em diante. A busca e a capa já fizeram a parte delas.",
+   "formula": "Conversão = vendas ÷ cliques × 100",
+   "exemplo": "800 cliques e 4 vendas: 4 ÷ 800 × 100 = 0,5% de conversão."
+  },
+  {
+   "titulo": "Escolhe como tu vai competir",
+   "texto": "Ou tu é o mais barato e ainda lucra, ou tem um diferencial claro, ou domina um nicho. Quem tenta os três fica no meio e acaba perdendo na briga de preço.",
+   "formula": "Custo, diferenciação ou foco: escolhe um",
+   "exemplo": null
+  }
+ ],
+ "fechamento": "Campanha que não vende sempre deixa pista na métrica. O trabalho é ler essa pista.",
+ "pergunta": "Qual desses te trava hoje: pouca impressão, pouco clique ou pouca venda? Comenta com o teu número.",
+ "framework": "fw-posicionamento-autoridade.md",
+ "gerado_em": "2026-11-17T12:14:34.304Z"
+}

@@ -1,0 +1,40 @@
+{
+ "titulo": "Ads no dia a dia: quando mexer no ROAS e na verba",
+ "gancho": "Teu orçamento de Ads acaba cedo e a venda não vem? O problema pode não ser falta de verba.",
+ "passos": [
+  {
+   "titulo": "Entende o que o ROAS mede",
+   "texto": "ROAS é quanto volta em venda pra cada real que tu põe no anúncio. É o número que diz se o Ads tá virando venda ou só clique.",
+   "formula": "ROAS = venda pelo Ads ÷ gasto em Ads",
+   "exemplo": "Gastou R$ 100 e vendeu R$ 400: 400 ÷ 100 = ROAS 4. Cada R$ 1 virou R$ 4 em venda."
+  },
+  {
+   "titulo": "Pensa no ROAS como uma torneira",
+   "texto": "Meta de ROAS baixa abre a torneira: entrega pra mais gente. Meta alta fecha: só passa quem tá pronto pra comprar. Produto novo começa mais baixo pra aparecer e aprender, e sobe aos poucos.",
+   "formula": null,
+   "exemplo": null
+  },
+  {
+   "titulo": "Acabou a verba sem venda? Sobe o ROAS",
+   "texto": "Se o orçamento some antes do fim do dia e não vende, colocar mais dinheiro só queima mais rápido. Sobe a meta de ROAS pra controlar a entrega. Antes, confere se o anúncio converte.",
+   "formula": null,
+   "exemplo": "Gastou R$ 50 até as 14h e vendeu R$ 0: 0 ÷ 50 = ROAS 0. Mais verba aqui só dobra a perda."
+  },
+  {
+   "titulo": "Tá vendendo e a verba trava? Aumenta",
+   "texto": "Se o produto vende bem e o orçamento acaba cedo, aí sim é hora de mais verba. O anúncio já provou que converte, então o dinheiro tem pra onde trabalhar.",
+   "formula": null,
+   "exemplo": "Gastou R$ 50 e vendeu R$ 300: 300 ÷ 50 = ROAS 6. Tá virando venda, então vale testar mais verba."
+  },
+  {
+   "titulo": "Pausa a campanha, não apaga",
+   "texto": "Campanha que precisa sair do ar se pausa. Apagando, tu joga fora o histórico e o aprendizado dela, e a próxima começa do zero.",
+   "formula": null,
+   "exemplo": null
+  }
+ ],
+ "fechamento": "Ads é a última etapa: preço, anúncio e produto certos vêm antes do dinheiro.",
+ "pergunta": "Na tua campanha que mais gasta: a verba acaba antes do fim do dia? E esse produto tá vendendo?",
+ "framework": "fwc-ads-roas-funil-orcamento.md",
+ "gerado_em": "2026-11-17T12:08:16.840Z"
+}

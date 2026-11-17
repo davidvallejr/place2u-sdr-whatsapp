@@ -1,0 +1,79 @@
+{
+  "version": "2.0",
+  "request_id": "place_ciclo",
+  "audience": "seller",
+  "question": "Qual etapa da operação precisa de atenção?",
+  "takeaway": "Pesquisa, anúncio, tráfego, dados e escala formam uma operação contínua",
+  "visual_type": "cycle",
+  "title": "Método P.L.A.C.E.",
+  "nodes": [
+    {
+      "id": "pesquisa",
+      "label": "Pesquisa",
+      "detail": "Demanda, preço e margem",
+      "kind": "phase"
+    },
+    {
+      "id": "layout",
+      "label": "Layout",
+      "detail": "Anúncio pronto para vender",
+      "kind": "phase"
+    },
+    {
+      "id": "aceleracao",
+      "label": "Aceleração",
+      "detail": "Tráfego com controle",
+      "kind": "phase"
+    },
+    {
+      "id": "coleta",
+      "label": "Coleta",
+      "detail": "Medir, analisar e corrigir",
+      "kind": "phase"
+    },
+    {
+      "id": "escala",
+      "label": "Escala",
+      "detail": "Ampliar o que funciona",
+      "kind": "phase"
+    }
+  ],
+  "edges": [
+    {
+      "from": "pesquisa",
+      "to": "layout",
+      "label": ""
+    },
+    {
+      "from": "layout",
+      "to": "aceleracao",
+      "label": ""
+    },
+    {
+      "from": "aceleracao",
+      "to": "coleta",
+      "label": ""
+    },
+    {
+      "from": "coleta",
+      "to": "escala",
+      "label": ""
+    },
+    {
+      "from": "escala",
+      "to": "pesquisa",
+      "label": ""
+    }
+  ],
+  "data_status": "conceptual",
+  "data": [],
+  "focus_id": "pesquisa",
+  "caption": "A etapa em discussão faz parte de uma operação que aprende a cada volta.",
+  "follow_up": "Qual dessas etapas está menos estruturada hoje?",
+  "output": {
+    "width": 1200,
+    "height": 1500,
+    "format": "png"
+  },
+  "method": "P.L.A.C.E."
+}

@@ -1,0 +1,40 @@
+{
+ "titulo": "Anúncio sem venda: o problema é busca ou vitrine?",
+ "gancho": "Tu mexe no anúncio e nada muda? Antes de mexer de novo, descobre se ninguém acha teu anúncio ou se acha e não compra.",
+ "passos": [
+  {
+   "titulo": "Separa os dois problemas",
+   "texto": "Pouca visita é problema de busca: o cliente não te acha. Visita sem venda é problema de oferta: ele acha e não compra. Se tu conserta o problema errado, só perde tempo.",
+   "formula": "Vendas = visitas × conversão",
+   "exemplo": "1.000 visitas × 1% de conversão = 10 vendas no mês"
+  },
+  {
+   "titulo": "Calcula a conversão do teu campeão",
+   "texto": "Abre o painel e pega as visitas e as vendas do mês do anúncio que mais recebe visita. Conversão é de cada 100 pessoas que entram, quantas compram.",
+   "formula": "Conversão = vendas ÷ visitas × 100",
+   "exemplo": "400 visitas e 8 vendas: 8 ÷ 400 × 100 = 2%"
+  },
+  {
+   "titulo": "Pouca visita? Arruma o título e a ficha",
+   "texto": "O título é a placa na porta. Coloca a palavra que o cliente digita na busca e preenche a ficha técnica inteira: atributo em branco também esconde teu anúncio.",
+   "formula": null,
+   "exemplo": "Cliente busca \"bota country masculina\" e teu título diz só \"calçado de couro\": ele passa reto"
+  },
+  {
+   "titulo": "Visita sem venda? Arruma a vitrine",
+   "texto": "É a loja com fila na porta e vitrine feia. Revisa a 1ª imagem (ela é a tua vitrine), o preço frente aos concorrentes diretos, a ficha e as avaliações.",
+   "formula": null,
+   "exemplo": null
+  },
+  {
+   "titulo": "Mede de novo depois de cada ajuste",
+   "texto": "Muda uma coisa por vez e compara a conversão no ciclo seguinte. Assim tu sabe o que funcionou e para de mexer no escuro.",
+   "formula": "Vendas a mais = visitas × (conversão nova − conversão antiga)",
+   "exemplo": "1.000 visitas, conversão de 1% pra 2%: 1.000 × 1% = 10 vendas a mais"
+  }
+ ],
+ "fechamento": "Antes de mexer no anúncio, descobre se o problema é busca ou vitrine.",
+ "pergunta": "Quantas visitas e quantas vendas teu anúncio campeão teve no mês? Me conta aqui.",
+ "framework": "fwa-anuncio-sem-conversao.md",
+ "gerado_em": "2026-11-17T12:15:25.560Z"
+}

@@ -1,0 +1,40 @@
+{
+ "titulo": "Estrela, vaca ou abacaxi: onde pôr teu dinheiro",
+ "gancho": "Tu tem um monte de anúncio e só uns 3 pagam as contas? O resto pode estar comendo teu estoque e teu caixa.",
+ "passos": [
+  {
+   "titulo": "Puxa as vendas por produto",
+   "texto": "Abre o relatório dos últimos 90 dias e anota quanto cada produto vendeu em reais. Depois calcula quanto cada um pesa no total da loja.",
+   "formula": "Participação = vendas do produto ÷ vendas totais × 100",
+   "exemplo": "Loja vendeu R$ 10.000 e o produto A fez R$ 4.000: 4.000 ÷ 10.000 × 100 = 40%"
+  },
+  {
+   "titulo": "Acha quem carrega a loja",
+   "texto": "Coloca os produtos do que mais vende pro que menos vende e vai somando até chegar perto de 80%. Esses são os que pagam o boleto todo mês.",
+   "formula": "Soma as participações, do maior pro menor, até ~80%",
+   "exemplo": null
+  },
+  {
+   "titulo": "Separa cada produto numa caixa",
+   "texto": "Estrela: vende bem e a procura cresce. Vaca leiteira: vende estável e paga as contas. Interrogação: promete, mas não provou. Abacaxi: ocupa estoque e não rende.",
+   "formula": "Cobertura = estoque ÷ unidades vendidas no período",
+   "exemplo": "Produto D vendeu 2 em 90 dias e tem 30 no estoque: 30 ÷ 2 = 15 vezes o que vendeu. Abacaxi"
+  },
+  {
+   "titulo": "Calcula o dinheiro parado",
+   "texto": "Todo abacaxi tem dinheiro teu preso na prateleira. Faz a conta com o custo que tu pagou, não com o preço de venda.",
+   "formula": "Dinheiro parado = unidades em estoque × custo unitário",
+   "exemplo": "30 unidades × R$ 25 de custo = R$ 750 parados no produto D"
+  },
+  {
+   "titulo": "Decide o que fazer com cada um",
+   "texto": "Investe na estrela, protege a vaca leiteira, dá um prazo pra interrogação provar e libera o caixa do abacaxi. Uma decisão por produto, sem tentar tudo junto.",
+   "formula": null,
+   "exemplo": "Libera os R$ 750 do abacaxi e usa pra não faltar estoque da estrela que mais gira"
+  }
+ ],
+ "fechamento": "Horta boa não é a maior: é a que rega o que dá fruto e arranca o que só ocupa espaço.",
+ "pergunta": "Quantos produtos tu tem ativos hoje, e quantos deles pagam as contas de verdade?",
+ "framework": "fw-estrategia-crescimento.md",
+ "gerado_em": "2026-11-17T12:13:13.685Z"
+}

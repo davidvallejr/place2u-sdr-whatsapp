@@ -1,0 +1,40 @@
+{
+ "titulo": "Lucro por pedido: quanto sobra de verdade",
+ "gancho": "Tu vende bastante e o dinheiro não sobra? Vender mais não é lucrar mais. A conta que mostra isso cabe num pedido só.",
+ "passos": [
+  {
+   "titulo": "Pega o produto que mais vende",
+   "texto": "Começa pelo campeão, porque é ele que puxa teu caixa. Abre um pedido recente dele no painel do canal. Um pedido real, não uma média chutada.",
+   "formula": null,
+   "exemplo": null
+  },
+  {
+   "titulo": "Anota o que entrou",
+   "texto": "Receita é o que o cliente pagou naquele pedido. Isso é faturamento: é o que entra, não o que fica contigo.",
+   "formula": "Receita = valor que o cliente pagou",
+   "exemplo": "Cliente pagou R$ 100 no pedido: receita = R$ 100"
+  },
+  {
+   "titulo": "Lista cada saída do pedido",
+   "texto": "Custo do produto (só tu sabe), comissão do canal, frete que ficou na tua conta e Ads gasto nesse produto. Os valores estão no teu extrato, não chuta.",
+   "formula": "Saídas = custo + comissão + frete + Ads",
+   "exemplo": null
+  },
+  {
+   "titulo": "Faz a conta do lucro",
+   "texto": "Receita menos todas as saídas. Se faltou algum valor, tu não tem margem, tem palpite. Esse \"não sei\" já é a descoberta.",
+   "formula": "Lucro = receita - custo - comissão - frete - Ads",
+   "exemplo": "100 - 50 - 12 - 15 - 10 = R$ 13 de lucro por pedido"
+  },
+  {
+   "titulo": "Decide com o resultado",
+   "texto": "Sobrou bem? Protege o estoque desse produto. Sobrou pouco ou deu negativo? Antes de vender mais, revisa preço, frete ou custo. Vender mais no negativo aperta o caixa.",
+   "formula": "Lucro do mês = lucro por pedido × pedidos",
+   "exemplo": null
+  }
+ ],
+ "fechamento": "Faturamento é o que entra. Lucro é o que sobra. Sem custo por produto, é só palpite.",
+ "pergunta": "Faz a conta no teu produto campeão: quanto sobrou por pedido, ou qual valor tu não sabia?",
+ "framework": "fwb-lucro-por-pedido.md",
+ "gerado_em": "2026-11-17T12:18:45.976Z"
+}

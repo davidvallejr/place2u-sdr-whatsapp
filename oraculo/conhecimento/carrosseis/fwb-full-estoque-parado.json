@@ -1,0 +1,40 @@
+{
+ "titulo": "Estoque parado no Full: ache o caixa travado",
+ "gancho": "Tu vende, mas o caixa vive apertado? Parte do teu dinheiro pode estar parada na prateleira do Full, sem tu perceber.",
+ "passos": [
+  {
+   "titulo": "Lista tudo o que tá no Full",
+   "texto": "Abre a lista de produtos no Full e anota de cada um: quantas unidades tem lá e quando foi a última venda. Leva 5 minutos e já mostra onde tá o problema.",
+   "formula": null,
+   "exemplo": null
+  },
+  {
+   "titulo": "Marca quem passou de 60 dias sem vender",
+   "texto": "Produto com 60 dias ou mais sem vender nenhuma unidade não é estoque de segurança, é dinheiro que saiu do teu bolso e não voltou. Marca esses itens.",
+   "formula": "Parado = 60 dias ou mais sem nenhuma venda",
+   "exemplo": "Capa A vendeu há 10 dias, Capa B há 75 dias: só a Capa B entra na lista de parados."
+  },
+  {
+   "titulo": "Soma o custo do que tá parado",
+   "texto": "Pra cada item marcado, multiplica o custo que tu pagou pela quantidade parada. Soma tudo. Esse total é o teu caixa travado na prateleira.",
+   "formula": "Caixa travado = custo unitário × quantidade parada",
+   "exemplo": "40 un. a R$ 25 = R$ 1.000. 20 un. a R$ 50 = R$ 1.000. Total: R$ 2.000 travados."
+  },
+  {
+   "titulo": "Decide pelo item parado mais caro",
+   "texto": "Margem boa? Testa imagem, título e oferta antes de mexer no preço. Margem baixa? Promoção de giro pra liberar caixa, ou descontinua. Promoção só ajuda se a margem aguentar.",
+   "formula": null,
+   "exemplo": null
+  },
+  {
+   "titulo": "Manda pro Full em dois cenários",
+   "texto": "Antes do próximo envio, faz a conta do ritmo atual (base) e de uma venda menor (conservador). Errar pra mais trava caixa, errar pra menos perde venda.",
+   "formula": "Envio = venda por dia × dias que tu quer cobrir",
+   "exemplo": "Vende 5 por dia, quer 30 dias: 5 × 30 = 150. Se cair pra 3 por dia: 3 × 30 = 90."
+  }
+ ],
+ "fechamento": "É como encher a geladeira de comida que estraga: o que não gira vira prejuízo.",
+ "pergunta": "Fez a conta? Quanto deu teu caixa travado no Full e qual item apareceu primeiro? Conta aqui.",
+ "framework": "fwb-full-estoque-parado.md",
+ "gerado_em": "2026-11-17T12:07:14.092Z"
+}

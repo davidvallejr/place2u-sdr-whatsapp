@@ -1,0 +1,40 @@
+{
+ "titulo": "Cobertura de estoque: o dia certo de pedir de novo",
+ "gancho": "Teu campeão de vendas acaba antes de o pedido chegar? Uma conta de 1 linha mostra quantos dias o estoque aguenta.",
+ "passos": [
+  {
+   "titulo": "Descobre quanto tu vende por dia",
+   "texto": "Pega só o produto que mais vende. Soma o que saiu nos últimos 28 dias e divide por 28. Isso é a tua média diária real, sem achismo.",
+   "formula": "Vendas por dia = vendas dos últimos 28 dias ÷ 28",
+   "exemplo": "Vendeu 280 unidades em 28 dias: 280 ÷ 28 = 10 por dia"
+  },
+  {
+   "titulo": "Calcula a cobertura do estoque",
+   "texto": "Cobertura é quantos dias teu estoque aguenta no ritmo de hoje. É como o tanque do carro: não basta saber que tem meio tanque, tem que saber quantos km ele dá.",
+   "formula": "Cobertura (dias) = estoque de hoje ÷ vendas por dia",
+   "exemplo": "Tem 200 em estoque e vende 10 por dia: 200 ÷ 10 = 20 dias"
+  },
+  {
+   "titulo": "Acha o teu ponto de reposição",
+   "texto": "É o momento em que o pedido tem que sair. Usa o prazo do teu fornecedor e soma uma folga de segurança, pra atraso ou semana de venda mais forte.",
+   "formula": "Ponto de reposição = prazo do fornecedor + folga",
+   "exemplo": "Fornecedor entrega em 12 dias, folga de 3: 12 + 3 = 15 dias"
+  },
+  {
+   "titulo": "Compara e decide",
+   "texto": "Cobertura igual ou menor que o ponto de reposição: pede hoje. Se for maior, a diferença mostra quantos dias ainda tens até o pedido sair. Marca essa data na agenda.",
+   "formula": "Dias até pedir = cobertura − ponto de reposição",
+   "exemplo": "Cobertura de 20 e ponto de 15: 20 − 15 = 5 dias pra fazer o pedido"
+  },
+  {
+   "titulo": "Confere o que já tá a caminho",
+   "texto": "Antes de pedir, olha se já tem pedido feito ou estoque em outro depósito. Soma tudo no estoque e refaz a conta, pra não comprar demais e travar o caixa.",
+   "formula": "Cobertura = (estoque + pedido a caminho) ÷ vendas por dia",
+   "exemplo": "Tem 200 e mais 50 a caminho, vende 10 por dia: 250 ÷ 10 = 25 dias"
+  }
+ ],
+ "fechamento": "Não é sorte o estoque durar: é conta. Quem sabe o dia de pedir não fica sem produto.",
+ "pergunta": "Faz a conta do teu campeão: quantos dias de cobertura deu e qual é o prazo do teu fornecedor?",
+ "framework": "fwb-cobertura-reposicao.md",
+ "gerado_em": "2026-11-17T12:06:02.496Z"
+}

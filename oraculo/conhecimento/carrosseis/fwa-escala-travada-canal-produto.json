@@ -1,0 +1,40 @@
+{
+ "titulo": "Vendas travadas? Escala começa no produto campeão",
+ "gancho": "Vende 3 a 8 por dia e não passa disso? Mais verba sem saber qual produto puxar só aumenta o problema.",
+ "passos": [
+  {
+   "titulo": "Vê quanto cada produto pesa",
+   "texto": "Tira o relatório de vendas por produto do mês. Quase sempre poucos itens carregam a maior parte do faturamento. Esses são os teus candidatos a campeão.",
+   "formula": "Peso do produto = venda dele ÷ venda total × 100",
+   "exemplo": "Vendeu R$ 10.000 no mês e o produto A fez R$ 6.000: 6.000 ÷ 10.000 × 100 = 60%"
+  },
+  {
+   "titulo": "Separa os campeões pelo lucro",
+   "texto": "Vender muito não basta, tem que sobrar. Pega quanto sobra por venda (o custo é teu, usa o número real) e multiplica pelo giro. Campeão é quem mais deixa dinheiro no mês.",
+   "formula": "Lucro do mês = sobra por venda × vendas no mês",
+   "exemplo": "A sobra R$ 20 e vende 90: 20 × 90 = R$ 1.800. B sobra R$ 30 e vende 10: 30 × 10 = R$ 300"
+  },
+  {
+   "titulo": "Arruma a vitrine antes de pôr verba",
+   "texto": "Antes de anúncio pago, melhora foto, título e preço do campeão. Conversão é: de cada 100 visitas, quantas compram. Vitrine melhor vende mais com a mesma gente entrando.",
+   "formula": "Vendas = visitas × conversão",
+   "exemplo": null
+  },
+  {
+   "titulo": "Multiplica o que já funciona",
+   "texto": "Com o campeão rodando, cria kits, combos e variações (cor, tamanho). Quem já compra leva mais no mesmo pedido. Depois replica a fórmula em produtos parecidos.",
+   "formula": "Valor do pedido = preço do kit",
+   "exemplo": "Vende 1 peça por R$ 40. Kit de 2 por R$ 75: 75 ÷ 2 = R$ 37,50 por peça e o pedido sobe de 40 pra 75"
+  },
+  {
+   "titulo": "Só abre canal novo com o primeiro estável",
+   "texto": "Compara, produto por produto, onde tem demanda e onde sobra mais. Olha a comissão e o frete no painel de cada canal, não chuta. Segundo canal entra quando o primeiro anda sozinho.",
+   "formula": "Sobra = preço − custo − comissão − frete − imposto",
+   "exemplo": "Preço R$ 100, custo R$ 40, comissão + frete + imposto R$ 35: 100 − 40 − 35 = R$ 25 por venda"
+  }
+ ],
+ "fechamento": "Escalar é repetir o que já funciona. Antes de abrir outra loja, descobre qual pão sai todo dia.",
+ "pergunta": "Qual produto mais gira na tua loja hoje, e em qual canal tu vende ele? Me conta aqui.",
+ "framework": "fwa-escala-travada-canal-produto.md",
+ "gerado_em": "2026-11-17T12:17:08.644Z"
+}

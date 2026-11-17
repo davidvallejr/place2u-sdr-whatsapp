@@ -1,0 +1,40 @@
+{
+ "titulo": "Ritmo de venda: a conta antes de comprar estoque",
+ "gancho": "Tu acha que o produto parou de vender? Antes de cortar ou dobrar a compra, faz essa conta de 5 minutos.",
+ "passos": [
+  {
+   "titulo": "Calcula o ritmo de venda",
+   "texto": "Ritmo é quantas unidades teu produto vende por dia. Pega o total vendido nos últimos 28 dias e divide por 28. É a média da viagem inteira.",
+   "formula": "Ritmo = unidades dos últimos 28 dias ÷ 28",
+   "exemplo": "Vendeu 280 em 28 dias: 280 ÷ 28 = 10 por dia"
+  },
+  {
+   "titulo": "Calcula o ritmo recente",
+   "texto": "Agora faz a mesma conta só com os últimos 14 dias. É como olhar o velocímetro nos últimos minutos, e não a média da viagem toda.",
+   "formula": "Ritmo recente = unidades dos últimos 14 dias ÷ 14",
+   "exemplo": "Vendeu 168 nos últimos 14 dias: 168 ÷ 14 = 12 por dia"
+  },
+  {
+   "titulo": "Compara e lê a tendência",
+   "texto": "Divide o ritmo recente pelo ritmo de 28 dias. Deu acima de 1, tá acelerando. Deu abaixo de 1, tá desacelerando.",
+   "formula": "Tendência = ritmo de 14 dias ÷ ritmo de 28 dias",
+   "exemplo": "12 ÷ 10 = 1,2: acelerando. Se fosse 8 ÷ 10 = 0,8: desacelerando"
+  },
+  {
+   "titulo": "Confere os dias sem estoque",
+   "texto": "Produto sem estoque não vende, e isso não é o cliente deixando de querer. Carro parado no posto marca zero, mas a estrada não acabou. Tira esses dias da conta.",
+   "formula": "Ritmo real = unidades vendidas ÷ dias com estoque",
+   "exemplo": "Vendeu 80 em 14 dias, mas ficou 4 sem estoque: 80 ÷ 10 = 8 por dia, e não 5,7"
+  },
+  {
+   "titulo": "Decide a compra com o número",
+   "texto": "Com ritmo e tendência na mão, tu decide se repõe agora, espera ou segura a compra. Decisão de estoque no número, não no feeling nem no que o fornecedor oferece.",
+   "formula": null,
+   "exemplo": null
+  }
+ ],
+ "fechamento": "Antes de achar que a demanda caiu, confere o estoque. Às vezes é só prateleira vazia.",
+ "pergunta": "Qual o ritmo do teu produto principal hoje, e ele tá subindo ou caindo? Me conta os números.",
+ "framework": "fwd-ritmo-e-tendencia.md",
+ "gerado_em": "2026-11-17T12:11:09.304Z"
+}

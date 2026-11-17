@@ -1,0 +1,40 @@
+{
+ "titulo": "Preço sem margem: quanto sobra de cada venda",
+ "gancho": "Tu vende todo dia e no fim do mês não sobra nada? O problema pode estar no preço que tu copiou do concorrente.",
+ "passos": [
+  {
+   "titulo": "Separa faturar de lucrar",
+   "texto": "O preço que o cliente paga não é teu. Ele é dividido com comissão, frete, imposto e Ads. O que sobra no fim é o teu lucro de verdade.",
+   "formula": "Lucro por venda = preço − (custo + comissão + frete + imposto + Ads)",
+   "exemplo": null
+  },
+  {
+   "titulo": "Calcula a margem dos 3 que mais vendem",
+   "texto": "Pega os 3 produtos que mais giram e faz a conta de cada um. O custo do produto é teu: usa o número real da tua nota, não um chute.",
+   "formula": "Margem % = lucro por venda ÷ preço × 100",
+   "exemplo": "Sobra R$ 5 numa venda de R$ 100: 5 ÷ 100 × 100 = 5% de margem"
+  },
+  {
+   "titulo": "Descobre teu piso de preço",
+   "texto": "Piso é o preço em que tu não ganha nem perde. Abaixo dele, cada venda tira dinheiro do teu caixa. Olha no painel do canal quanto ele cobra em cada produto.",
+   "formula": "Piso = (custo + frete) ÷ (1 − % de comissão, imposto e Ads)",
+   "exemplo": null
+  },
+  {
+   "titulo": "Olha o concorrente só depois",
+   "texto": "Com o piso na mão, aí sim compara. Muita gente copia o preço do vizinho, que também não sabe quanto ganha, e cresce perdendo dinheiro.",
+   "formula": null,
+   "exemplo": "Concorrente a R$ 89: 89 − 26,70 de taxas (30%) − 65 de custo e frete = −R$ 2,70 por venda"
+  },
+  {
+   "titulo": "Separa o que dá lucro do que sangra",
+   "texto": "Com a margem de cada produto, tu decide: investe em Ads e estoque no que sobra mais, revisa o que sobra pouco e para de empurrar o que dá prejuízo.",
+   "formula": null,
+   "exemplo": "Produto A sobra R$ 12, B sobra R$ 5, C dá −R$ 3: investe em A, revisa B, para de empurrar C"
+  }
+ ],
+ "fechamento": "Faturar não é lucrar. Preço se decide com a tua conta, não com a do vizinho.",
+ "pergunta": "Qual produto tu mais vende e quanto sobra dele depois de comissão, frete e imposto?",
+ "framework": "fwa-preco-sem-margem.md",
+ "gerado_em": "2026-11-17T12:17:37.199Z"
+}

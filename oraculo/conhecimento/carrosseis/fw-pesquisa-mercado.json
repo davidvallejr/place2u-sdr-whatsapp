@@ -1,0 +1,40 @@
+{
+ "titulo": "Pesquisa de mercado: vale vender esse produto?",
+ "gancho": "Antes de comprar estoque e pagar anúncio, confere se tem gente procurando e espaço pra tu entrar.",
+ "passos": [
+  {
+   "titulo": "Descobre como o cliente procura",
+   "texto": "Digita o produto na busca do marketplace e anota as sugestões. É a placa da loja: se o cliente procura um nome e teu título diz outro, ele passa reto.",
+   "formula": "Palavra do título = termo que mais aparece nas sugestões",
+   "exemplo": "10 sugestões anotadas, 7 trazem \"veicular\": 7 de 10 pedem esse termo no teu título"
+  },
+  {
+   "titulo": "Mapeia quem domina a busca",
+   "texto": "Olha os 10 primeiros anúncios: nota, avaliações, reputação e foto. Concorrente com nota baixa ou anúncio fraco mostra onde tem espaço pra tu entrar.",
+   "formula": "Espaço = anúncios fracos ÷ 10 primeiros",
+   "exemplo": "4 dos 10 primeiros têm nota abaixo de 4,5: 4 ÷ 10 = 40% do topo com ponto fraco"
+  },
+  {
+   "titulo": "Define o que tu tem e eles não",
+   "texto": "Fabricação própria, kit, garantia, exclusividade. Sem diferencial, tu entra na briga só por preço, e essa briga quem ganha é quem tem o menor custo.",
+   "formula": "Preço por unidade do kit = preço do kit ÷ unidades",
+   "exemplo": "Concorrente vende 1 por R$ 30. Teu kit de 2 por R$ 55: 55 ÷ 2 = R$ 27,50 cada"
+  },
+  {
+   "titulo": "Acha a faixa de preço do mercado",
+   "texto": "Anota o preço dos 5 que mais vendem. Isso mostra onde o cliente compra. Depois confere se teu custo, com taxa e frete, cabe nessa faixa e ainda sobra lucro.",
+   "formula": "Preço médio = soma dos 5 preços ÷ 5",
+   "exemplo": "R$ 40 + 45 + 50 + 55 + 60 = R$ 250. 250 ÷ 5 = R$ 50 de preço médio"
+  },
+  {
+   "titulo": "Marca quando a procura sobe",
+   "texto": "Todo produto tem época forte. Conta pra trás: prazo do fornecedor mais o tempo do anúncio fazer as primeiras vendas. Chegar em cima da data custa caro.",
+   "formula": "Começar = pico − (prazo do fornecedor + tempo do anúncio)",
+   "exemplo": "Pico em 1º/12. Fornecedor 30 dias + anúncio 30 dias = 60 dias antes: começa em 2/10"
+  }
+ ],
+ "fechamento": "Antes de comprar o fogão, olha o movimento da rua.",
+ "pergunta": "Qual produto tu tá pensando em lançar, e em qual marketplace?",
+ "framework": "fw-pesquisa-mercado.md",
+ "gerado_em": "2026-11-17T12:14:11.722Z"
+}

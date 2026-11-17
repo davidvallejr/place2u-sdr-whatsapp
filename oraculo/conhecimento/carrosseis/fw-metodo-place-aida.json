@@ -1,0 +1,40 @@
+{
+ "titulo": "P.L.A.C.E.: 5 passos pra parar de anunciar no escuro",
+ "gancho": "Tu gasta em Ads, o anúncio some na busca e tu não sabe por que não vende? Falta ordem, não verba.",
+ "passos": [
+  {
+   "titulo": "P de Pesquisa: valida antes de investir",
+   "texto": "Antes de anunciar, vê se o produto tem espaço e se sobra dinheiro em cada venda. Olha a concorrência e a faixa de preço. A comissão e o frete tu confere no teu painel.",
+   "formula": "Sobra por venda = preço − custo − taxas − frete",
+   "exemplo": "Vende a 100, custa 50, taxas e frete dão 30: 100 − 50 − 30 = 20 de sobra por venda"
+  },
+  {
+   "titulo": "L de Layout: arruma a vitrine",
+   "texto": "Título com as palavras que o cliente busca e foto de capa que faz parar de rolar a tela. Muita gente vê e pouca clica? Quase sempre é a capa ou o preço.",
+   "formula": "Taxa de clique = cliques ÷ impressões × 100",
+   "exemplo": "1.000 pessoas viram o anúncio e 20 clicaram: 20 ÷ 1.000 × 100 = 2% de clique"
+  },
+  {
+   "titulo": "A de Aceleração: põe tráfego com controle",
+   "texto": "Só liga o Ads quando o anúncio tá pronto. Senão tu paga pra levar gente até uma vitrine fraca. Acompanha quanto volta pra cada real investido.",
+   "formula": "ROAS = vendas pelo Ads ÷ gasto no Ads",
+   "exemplo": "Gastou 50 no Ads e vendeu 300: 300 ÷ 50 = ROAS 6, cada R$ 1 virou R$ 6 em venda"
+  },
+  {
+   "titulo": "C de Coleta: deixa os números falarem",
+   "texto": "Pouca impressão: mexe no título. Muita impressão e pouco clique: mexe na capa. Muito clique e pouca venda: mexe na oferta, no preço e nas outras fotos.",
+   "formula": "Conversão = vendas ÷ visitas × 100",
+   "exemplo": "300 visitas e 6 vendas: 6 ÷ 300 × 100 = 2% de conversão"
+  },
+  {
+   "titulo": "E de Escala: repete o que funciona",
+   "texto": "Achou o campeão? Põe mais verba nele, cria variação e monta kit pra subir o valor de cada pedido. Depois leva a fórmula pros produtos parecidos.",
+   "formula": "Ticket médio = faturamento ÷ número de pedidos",
+   "exemplo": "Faturou 3.000 em 60 pedidos: 3.000 ÷ 60 = ticket médio de 50"
+  }
+ ],
+ "fechamento": "Primeiro a planta, depois o acabamento, só então a divulgação. Marketplace também é obra.",
+ "pergunta": "Qual dessas 5 etapas tá mais fraca na tua conta hoje? Me conta aqui embaixo.",
+ "framework": "fw-metodo-place-aida.md",
+ "gerado_em": "2026-11-17T12:13:38.394Z"
+}

@@ -1,0 +1,40 @@
+{
+ "titulo": "Crescer 25% sem quebrar: o que conferir primeiro",
+ "gancho": "Tu sobe o Ads, a venda cresce e o campeão acaba antes da reposição chegar. O gargalo vem sempre na mesma ordem.",
+ "passos": [
+  {
+   "titulo": "Confere na ordem certa",
+   "texto": "Antes de crescer, olha nesta ordem: prazo do fornecedor, estoque, caixa e só no fim o Ads. Abrir mais a torneira com a pia entupida só faz transbordar mais rápido.",
+   "formula": null,
+   "exemplo": null
+  },
+  {
+   "titulo": "Calcula tua venda por dia",
+   "texto": "Pega o produto que mais vende e soma as vendas dos últimos 28 dias. Divide por 28. Esse é o teu ritmo real hoje, sem chute.",
+   "formula": "Vendas por dia = vendas dos últimos 28 dias ÷ 28",
+   "exemplo": "Vendeu 280 em 28 dias: 280 ÷ 28 = 10 por dia"
+  },
+  {
+   "titulo": "Vê quanto precisa pedir",
+   "texto": "Escolhe o crescimento (ex.: 25% = 1,25). Multiplica pelo prazo do fornecedor mais a folga que tu usa e tira o estoque de hoje. Deu positivo? É quanto pedir.",
+   "formula": "Pedido = vendas/dia × 1,25 × (prazo + folga) − estoque",
+   "exemplo": "10 × 1,25 = 12,5. Prazo 20 + folga 10 = 30. 12,5 × 30 = 375. 375 − 200 em estoque = 175 pra pedir"
+  },
+  {
+   "titulo": "Testa se cabe no caixa",
+   "texto": "Multiplica o pedido pelo teu custo unitário e compara com o caixa livre. Se não cabe, o gargalo é o caixa, e mais Ads só aperta mais.",
+   "formula": "Compra = unidades a pedir × custo unitário",
+   "exemplo": "175 unidades × R$ 20 = R$ 3.500. Tem esse caixa livre?"
+  },
+  {
+   "titulo": "Só depois liga o Ads",
+   "texto": "Divide o estoque pela venda nova por dia. Se zera antes do fornecedor entregar, o gargalo é o prazo: pede antes ou negocia. Fornecedor e caixa ok? Aí sim sobe o Ads.",
+   "formula": "Dias de estoque = estoque ÷ nova venda por dia",
+   "exemplo": "200 ÷ 12,5 = 16 dias. Fornecedor leva 20: faltam 4 dias de produto"
+  }
+ ],
+ "fechamento": "Escalar é mais ordem do que velocidade: começa pelo prazo do fornecedor.",
+ "pergunta": "Faz a conta com teu campeão: se as vendas subissem 25%, o que travaria primeiro aí?",
+ "framework": "fwd-gargalo-ao-escalar.md",
+ "gerado_em": "2026-11-17T12:10:12.996Z"
+}

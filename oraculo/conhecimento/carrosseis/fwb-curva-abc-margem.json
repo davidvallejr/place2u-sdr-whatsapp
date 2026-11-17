@@ -1,0 +1,34 @@
+{
+ "titulo": "Curva ABC x margem: teu campeão dá lucro?",
+ "gancho": "Vende muito e o caixa não fecha? Talvez o produto que tu mais vende esteja saindo quase no zero a zero.",
+ "passos": [
+  {
+   "titulo": "Ordena teus produtos por receita",
+   "texto": "Lista do que mais fatura pro que menos fatura. Os do topo são curva A, os do meio são B e os do fim são C. Isso mostra quem vende, mas ainda não mostra quem dá lucro.",
+   "formula": "Receita = preço × unidades vendidas no mês",
+   "exemplo": "Vende 100 por mês a R$ 50: 100 × 50 = R$ 5.000 de receita"
+  },
+  {
+   "titulo": "Calcula o lucro de um pedido",
+   "texto": "Pega um pedido do teu campeão e tira tudo o que sai do bolso. A comissão e o frete tu olha no teu extrato. Sem o custo de cada produto anotado, não tem como saber a margem.",
+   "formula": "Lucro por pedido = preço − custo − comissão − frete − Ads",
+   "exemplo": "Preço 50, custo 25, comissão 7, frete 10, Ads 6: 50 − 25 − 7 − 10 − 6 = R$ 2"
+  },
+  {
+   "titulo": "Transforma o lucro em margem",
+   "texto": "A margem mostra quanto sobra de cada real vendido. Se o produto vende muito e a margem é baixa, ele não é estrela: é um abacaxi disfarçado.",
+   "formula": "Margem = lucro por pedido ÷ preço × 100",
+   "exemplo": "R$ 2 ÷ R$ 50 × 100 = 4% de margem"
+  },
+  {
+   "titulo": "Decide pelo quadrante do produto",
+   "texto": "Vende muito e sobra bem: escala. Vende muito e sobra pouco: ajusta preço, frete e Ads antes de repor. Vende pouco e sobra bem: testa foto e título. Vende pouco e sobra pouco: liquida.",
+   "formula": null,
+   "exemplo": null
+  }
+ ],
+ "fechamento": "Vender muito e lucrar bem são duas notas diferentes. Confere as duas.",
+ "pergunta": "Faz a conta no teu produto que mais vende: quanto sobra por pedido, em reais?",
+ "framework": "fwb-curva-abc-margem.md",
+ "gerado_em": "2026-11-17T12:17:59.224Z"
+}

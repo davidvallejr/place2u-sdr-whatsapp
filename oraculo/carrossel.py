@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Carrossel educativo estilo Instagram (feito por código: texto exato). Paleta Place2u: laranja, branco, azul petróleo, cinza escuro.
-Uso: carrossel.py roteiro.json pasta_saida  → grava 01.png, 02.png ... e imprime os caminhos
+"""Carrossel educativo estilo Instagram (feito por código: texto exato). Paleta do Manual de Imagens v2.0: petróleo #123B46, laranja #F56A22 (só no destaque), grafite #202629, branco.
+Uso: carrossel.py roteiro.json pasta_saida [visao_geral.png]  → grava 01.png, 02.png ... e imprime os caminhos
+visao_geral.png (opcional, do renderizador oficial) entra como 2º slide: o mapa inteiro antes do passo a passo.
 roteiro.json: {"titulo": "...", "gancho": "...", "passos": [{"titulo": "...", "texto": "...", "formula": "..."|null}], "fechamento": "...", "pergunta": "..."}"""
 import sys, json, os
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 1080, 1350
-LARANJA, PETROLEO, CINZA, BRANCO, CREME, CLARO = '#FF6A1A', '#0E3B43', '#2E3338', '#FFFFFF', '#FFF1E8', '#E6ECEE'
+LARANJA, PETROLEO, CINZA, BRANCO, CREME, CLARO = '#F56A22', '#123B46', '#202629', '#FFFFFF', '#FEEFE7', '#EEF2F3'
 FONTES = '/usr/share/fonts/opentype/inter/Inter-{}.otf'
 def f(peso, tam):
     for p in [FONTES.format(peso), '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf' if peso in ('Bold', 'ExtraBold', 'Black') else '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf']:
@@ -71,22 +72,24 @@ def passo(p, k, i, n):
     if p.get('exemplo'):
         y += 44; fo4, ls4 = cabe(d, p['exemplo'], 'Medium', 38, W - 240, 4, 28); h = 100 + len(ls4) * int(fo4.size * 1.35)
         if y + h < H - 130:
-            d.rounded_rectangle([80, y, W - 80, y + h], radius=24, fill=CLARO); d.text((120, y + 28), 'EXEMPLO', font=f('Bold', 28), fill=LARANJA); yy = y + 74
+            d.rounded_rectangle([80, y, W - 80, y + h], radius=24, fill=CLARO); d.text((120, y + 28), 'EXEMPLO', font=f('Bold', 28), fill=LARANJA); tag = 'Números ilustrativos'; ft = f('Medium', 24); d.text((W - 120 - d.textlength(tag, font=ft), y + 31), tag, font=ft, fill='#6B7A80'); yy = y + 74
             for l in ls4: d.text((120, yy), l, font=fo4, fill=CINZA); yy += int(fo4.size * 1.35)
     rodape(d, i, n); return img
 
 def final(r, n):
-    img = Image.new('RGB', (W, H), LARANJA); d = ImageDraw.Draw(img)
-    d.text((80, 140), 'RESUMINDO', font=f('Bold', 34), fill=PETROLEO)
+    img = Image.new('RGB', (W, H), PETROLEO); d = ImageDraw.Draw(img)
+    d.rectangle([0, 0, W, 18], fill=LARANJA)
+    d.text((80, 140), 'RESUMINDO', font=f('Bold', 34), fill=LARANJA)
     fo, ls = cabe(d, r.get('fechamento', ''), 'Black', 76, W - 160, 6, 44); y = 220
     for l in ls: d.text((80, y), l, font=fo, fill=BRANCO); y += int(fo.size * 1.14)
     y += 60; fo2, ls2 = cabe(d, r.get('pergunta', ''), 'Bold', 46, W - 260, 4, 30); d.rounded_rectangle([80, y, W - 80, y + 90 + len(ls2) * int(fo2.size * 1.3)], radius=30, fill=BRANCO); yy = y + 45
     for l in ls2: d.text((130, yy), l, font=fo2, fill=PETROLEO); yy += int(fo2.size * 1.3)
-    d.text((80, H - 200), 'Me responde que eu faço com os teus números.', font=f('Medium', 36), fill=PETROLEO)
+    d.text((80, H - 200), 'Me responde que eu faço com os teus números.', font=f('Medium', 36), fill='#CFE0E3')
     rodape(d, n - 1, n, claro=False); return img
 
 if __name__ == '__main__':
     r = json.load(open(sys.argv[1], encoding='utf-8')); out = sys.argv[2]; os.makedirs(out, exist_ok=True)
-    passos = r['passos'][:5]; n = len(passos) + 2
-    slides = [capa(r, n)] + [passo(p, k + 1, k + 1, n) for k, p in enumerate(passos)] + [final(r, n)]
+    passos = r['passos'][:5]; vg = sys.argv[3] if len(sys.argv) > 3 and os.path.isfile(sys.argv[3]) else None; x = 1 if vg else 0; n = len(passos) + 2 + x
+    mapa = [Image.open(vg).convert('RGB').resize((W, H), Image.LANCZOS)] if vg else []
+    slides = [capa(r, n)] + mapa + [passo(p, k + 1, k + 1 + x, n) for k, p in enumerate(passos)] + [final(r, n)]
     for k, s in enumerate(slides): caminho = os.path.join(out, f'{k + 1:02d}.png'); s.save(caminho, optimize=True); print(caminho)

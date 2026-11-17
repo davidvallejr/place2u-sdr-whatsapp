@@ -1,0 +1,40 @@
+{
+ "titulo": "Reinvestimento: estoque ou Ads, onde o dinheiro rende",
+ "gancho": "Tu vende bem e quer colocar mais dinheiro, mas não sabe se vai pra estoque ou pra Ads. Faz a conta antes de apostar o caixa.",
+ "passos": [
+  {
+   "titulo": "Calcula o caixa do mês",
+   "texto": "Reinveste o que sobrou, não o faturamento. Pega receita líquida, Ads e compras do mesmo mês. Esse resultado é o teto: nunca coloca de volta mais do que isso.",
+   "formula": "Caixa = receita líquida − Ads − compras",
+   "exemplo": "Receita líquida 20.000, Ads 3.000, compras 9.000: 20.000 − 3.000 − 9.000 = R$ 8.000 de caixa"
+  },
+  {
+   "titulo": "Faz a conta do estoque",
+   "texto": "Pega o lucro de cada unidade, já tirando taxa, frete e imposto, e multiplica pelas unidades que tu compraria. Compara com o quanto tu gastaria comprando esse lote.",
+   "formula": "Retorno do estoque = lucro por unidade × unidades compradas",
+   "exemplo": "Lucro de R$ 15 por peça, compra de 200 peças: 15 × 200 = R$ 3.000 de lucro"
+  },
+  {
+   "titulo": "Faz a conta do Ads no cenário pior",
+   "texto": "Usa um ROAS menor que o de hoje, porque o retorno costuma cair quando a verba sobe. ROAS é quanto volta de venda pra cada R$ 1 no anúncio. Margem é o que sobra de cada venda.",
+   "formula": "Retorno do Ads = verba × ROAS × margem − verba",
+   "exemplo": "Verba 2.000, ROAS 3, margem 25%: 2.000 × 3 × 0,25 = 1.500; 1.500 − 2.000 = −R$ 500"
+  },
+  {
+   "titulo": "Descarta o que só fecha no otimismo",
+   "texto": "Opção que dá prejuízo no cenário pior é aposta, não investimento. No Ads, confere: ele só paga a conta quando o ROAS passa de 1 dividido pela tua margem.",
+   "formula": "ROAS de equilíbrio = 1 ÷ margem",
+   "exemplo": "Margem 25%: 1 ÷ 0,25 = 4. ROAS 3 fica abaixo de 4, então essa verba de Ads sai da lista"
+  },
+  {
+   "titulo": "Define quanto pode voltar",
+   "texto": "O teto é o menor valor entre o caixa do mês e o total das opções que ainda dão retorno positivo. Começa pela que rende mais e não passa do que sobrou.",
+   "formula": "Teto = menor entre caixa do mês e soma das opções positivas",
+   "exemplo": "Caixa 8.000, só o estoque ficou positivo e pede 6.000: o teto é R$ 6.000"
+  }
+ ],
+ "fechamento": "Antes de vender mais, descobre quanto o negócio sobra de verdade. São uns 5 minutos.",
+ "pergunta": "Quanto sobrou de caixa no teu último mês, depois de tirar o Ads e as compras?",
+ "framework": "fwd-reinvestimento.md",
+ "gerado_em": "2026-11-17T12:19:32.831Z"
+}

@@ -1,0 +1,60 @@
+{
+  "version": "2.0",
+  "request_id": "matriz_margem_giro",
+  "audience": "seller",
+  "question": "Qual produto merece mais capital?",
+  "takeaway": "Cruzar margem de contribuição e giro para orientar a análise do portfólio",
+  "visual_type": "matrix_2x2",
+  "title": "Qual produto merece\nmais capital?",
+  "nodes": [
+    {
+      "id": "q1",
+      "label": "Destravar demanda",
+      "detail": "Margem alta e giro baixo",
+      "quadrant": "top_left"
+    },
+    {
+      "id": "q2",
+      "label": "Avaliar escala",
+      "detail": "Margem alta e giro alto",
+      "quadrant": "top_right"
+    },
+    {
+      "id": "q3",
+      "label": "Revisar o produto",
+      "detail": "Margem baixa e giro baixo",
+      "quadrant": "bottom_left"
+    },
+    {
+      "id": "q4",
+      "label": "Rever contribuição",
+      "detail": "Margem baixa e giro alto",
+      "quadrant": "bottom_right"
+    }
+  ],
+  "edges": [],
+  "data_status": "conceptual",
+  "data": [],
+  "focus_id": "q2",
+  "caption": "A matriz organiza critérios; ela não classifica teus produtos sem dados.",
+  "follow_up": "Tu acompanha margem de contribuição e giro por produto?",
+  "output": {
+    "width": 1200,
+    "height": 1500,
+    "format": "png"
+  },
+  "axes": {
+    "x": {
+      "label": "Giro de estoque",
+      "low": "Baixo",
+      "high": "Alto",
+      "direction": "low_to_high"
+    },
+    "y": {
+      "label": "Margem de contribuição",
+      "low": "Baixa",
+      "high": "Alta",
+      "direction": "low_to_high"
+    }
+  }
+}

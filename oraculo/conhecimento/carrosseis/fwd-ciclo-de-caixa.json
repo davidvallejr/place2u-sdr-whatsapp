@@ -1,0 +1,40 @@
+{
+ "titulo": "Ciclo de caixa: quem financia a tua operação",
+ "gancho": "Tu fatura bem e mesmo assim falta dinheiro pra repor? Talvez o problema não seja a margem, e sim o tempo que o dinheiro fica parado.",
+ "passos": [
+  {
+   "titulo": "Entende o que é ciclo de caixa",
+   "texto": "É o tempo entre o dinheiro sair da tua mão pro fornecedor e voltar pro teu caixa. Não é lucro, é tempo. É como pagar o almoço do mês inteiro antes de receber o salário.",
+   "formula": null,
+   "exemplo": null
+  },
+  {
+   "titulo": "Calcula os dias de estoque",
+   "texto": "Pega um produto só. Divide o estoque de hoje pela média de vendas por dia dos últimos 28 dias. Isso mostra quantos dias o produto fica parado na prateleira.",
+   "formula": "Dias de estoque = estoque ÷ vendas por dia",
+   "exemplo": "Tem 300 unidades e vende 10 por dia: 300 ÷ 10 = 30 dias de estoque"
+  },
+  {
+   "titulo": "Monta a conta do ciclo",
+   "texto": "Soma os dias de estoque com os dias que o marketplace leva pra liberar o dinheiro da venda. Depois tira os dias de prazo que o fornecedor te dá pra pagar. Usa os teus números do painel.",
+   "formula": "Ciclo = dias de estoque + dias pra receber − dias pra pagar",
+   "exemplo": "Números de exemplo: 30 de estoque + 15 pra receber − 30 de prazo do fornecedor = 15 dias"
+  },
+  {
+   "titulo": "Lê o resultado",
+   "texto": "Deu positivo? Teu dinheiro tá financiando a operação esse tempo todo. Deu negativo? O fornecedor é que tá bancando tu. Quanto maior o número positivo, mais caixa tu precisa ter guardado.",
+   "formula": null,
+   "exemplo": "Deu 15: teu dinheiro fica 15 dias preso. Deu −5: o fornecedor banca 5 dias por ti"
+  },
+  {
+   "titulo": "Decide onde mexer primeiro",
+   "texto": "Reduz estoque nos produtos que vendem pouco (os C da curva), nunca nos que mais vendem (os A), senão falta produto. E lembra: margem alta com giro baixo prende dinheiro.",
+   "formula": null,
+   "exemplo": "Produto C com 90 dias de estoque: baixar pra 45 dias solta metade do dinheiro preso nele"
+  }
+ ],
+ "fechamento": "Não é só quanto sobra. É quanto tempo o teu dinheiro fica preso.",
+ "pergunta": "Faz a conta com o teu produto que mais vende: deu quantos dias, positivo ou negativo?",
+ "framework": "fwd-ciclo-de-caixa.md",
+ "gerado_em": "2026-11-17T12:09:01.557Z"
+}

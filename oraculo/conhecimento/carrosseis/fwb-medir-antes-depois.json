@@ -1,0 +1,40 @@
+{
+ "titulo": "Mudou o anúncio? Descobre se foi isso que vendeu",
+ "gancho": "Vendeu mais depois de trocar a foto? Pode ter sido o mercado. Aprende a separar o que funcionou do que foi sorte.",
+ "passos": [
+  {
+   "titulo": "Espera pelo menos duas semanas",
+   "texto": "Não tira conclusão olhando só o dia seguinte. Feriado, promoção e o mercado inteiro mexem nas vendas. Dá tempo pra mudança aparecer de verdade.",
+   "formula": null,
+   "exemplo": "Ontem vendeu 5, hoje vendeu 9: isso é um dia só, ainda não prova nada."
+  },
+  {
+   "titulo": "Escolhe 2 anúncios parecidos sem mudança",
+   "texto": "Mesma categoria, mesma faixa de preço, e que tu não mexeu. Eles mostram o que o mercado fez sozinho no mesmo período. É o teu termômetro.",
+   "formula": null,
+   "exemplo": null
+  },
+  {
+   "titulo": "Calcula as vendas por dia, antes e depois",
+   "texto": "Faz a conta pros três anúncios, usando a mesma quantidade de dias pra todos. Janela igual é o que deixa a comparação justa.",
+   "formula": "Vendas por dia = vendas do período ÷ dias do período",
+   "exemplo": "Antes: 140 vendas em 14 dias = 10 por dia. Depois: 196 em 14 dias = 14 por dia."
+  },
+  {
+   "titulo": "Compara quanto cada um subiu",
+   "texto": "Divide o depois pelo antes em cada anúncio. Se o que tu mudou subiu igual aos parados, a mudança não pesou: foi o mercado.",
+   "formula": "Subida = vendas por dia depois ÷ vendas por dia antes",
+   "exemplo": "Mudado: 10 → 14 = 1,4x. Parados: 5 → 7 = 1,4x. Subiram igual: a mudança não fez diferença."
+  },
+  {
+   "titulo": "Decide e muda uma coisa por vez",
+   "texto": "Se só o mudado subiu, tem sinal: mantém e testa a próxima. Se mexeu no preço junto com foto ou título, não dá pra separar. Refaz mudando uma coisa só.",
+   "formula": null,
+   "exemplo": "Mudado: 10 → 14 = 1,4x. Parados: 5 → 5 = 1x. Só o mudado subiu: aí tem sinal."
+  }
+ ],
+ "fechamento": "Vender mais depois de mudar não prova que a mudança funcionou. A comparação prova.",
+ "pergunta": "Qual foi a última mudança que tu fez num anúncio, e quanto ele vendia por dia antes e depois?",
+ "framework": "fwb-medir-antes-depois.md",
+ "gerado_em": "2026-11-17T12:07:57.518Z"
+}

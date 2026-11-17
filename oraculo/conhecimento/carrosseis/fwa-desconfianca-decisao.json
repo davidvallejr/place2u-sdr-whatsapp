@@ -1,0 +1,40 @@
+{
+ "titulo": "Contratar assessoria sem se queimar de novo",
+ "gancho": "Já pagou agência e não viu retorno? Quase sempre faltou meta e prestação de contas. Vê como cobrar número antes de pagar.",
+ "passos": [
+  {
+   "titulo": "Compara o prometido com o entregue",
+   "texto": "Pega o que a última agência ou mentoria prometeu e põe do lado do que chegou de verdade: relatório, meta, número. Sem culpar ninguém, só pra ver onde faltou prova.",
+   "formula": "Prometido − entregue = o que faltou",
+   "exemplo": "Prometeram 4 relatórios e chegou 1: 4 − 1 = 3 relatórios que faltaram"
+  },
+  {
+   "titulo": "Calcula a meta mínima que paga o serviço",
+   "texto": "Antes de contratar, descobre quanto tu precisa vender a mais por mês pro serviço se pagar. Margem é o que sobra depois de custo, taxa, frete e imposto. Usa a tua.",
+   "formula": "Venda extra mínima = custo mensal ÷ margem",
+   "exemplo": "Serviço de 2.000 por mês e margem de 20%: 2.000 ÷ 0,20 = 10.000 a mais em venda por mês"
+  },
+  {
+   "titulo": "Combina um número pra cada etapa",
+   "texto": "Venda é visita vezes conversão (de cada 100 que veem, quantos compram). Combina um número pra cada etapa, assim tu sabe onde travou se a venda não vier.",
+   "formula": "Vendas = visitas × conversão",
+   "exemplo": "3.000 visitas com 2% de conversão: 3.000 × 0,02 = 60 vendas"
+  },
+  {
+   "titulo": "Cobra prestação de contas todo mês",
+   "texto": "Todo mês, quem cuida da conta mostra a meta e o que foi feito. Piora também tem que aparecer. Sem número na mesa, é obra sem planta: ninguém sabe se a casa tá certa.",
+   "formula": "% da meta = realizado ÷ meta × 100",
+   "exemplo": "Meta de 60 vendas e fez 45: 45 ÷ 60 × 100 = 75% da meta"
+  },
+  {
+   "titulo": "Mostra a mesma prova pra quem decide junto",
+   "texto": "Se tu decide com sócio ou esposa, a outra pessoa precisa ver o mesmo número que tu viu. Uma conversa só, com a meta e a conta aberta, tira a decisão do achismo.",
+   "formula": null,
+   "exemplo": null
+  }
+ ],
+ "fechamento": "Sem meta cravada antes, ninguém consegue cobrar depois.",
+ "pergunta": "Qual meta mínima pagaria um serviço na tua conta hoje? Me conta tua margem que eu faço a conta contigo.",
+ "framework": "fwa-desconfianca-decisao.md",
+ "gerado_em": "2026-11-17T12:16:41.260Z"
+}

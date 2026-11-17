@@ -1,0 +1,40 @@
+{
+ "titulo": "Começar do zero no marketplace: o 1º produto certo",
+ "gancho": "Abrir a conta e subir tudo de uma vez é o jeito mais rápido de perder tempo e ser limitado. Antes de investir, valida.",
+ "passos": [
+  {
+   "titulo": "Escolhe o teu produto-âncora",
+   "texto": "Não começa pelo catálogo inteiro. Pega o produto que mais gira hoje na loja física, no Instagram ou no WhatsApp. É ele que vai abrir caminho no marketplace.",
+   "formula": null,
+   "exemplo": "Vende 60 camisetas e 10 bonés por mês: a camiseta é a âncora, porque 60 é 6 vezes 10."
+  },
+  {
+   "titulo": "Pesquisa a demanda e a concorrência",
+   "texto": "Busca no canal o nome que o teu cliente usa pro produto. Olha quantos vendem, quem aparece primeiro e por quanto. É como olhar o fluxo do shopping antes de alugar o ponto.",
+   "formula": "Preço de entrada = média do preço dos 3 primeiros",
+   "exemplo": "Os 3 primeiros cobram R$ 50, R$ 55 e R$ 60: (50 + 55 + 60) ÷ 3 = R$ 55."
+  },
+  {
+   "titulo": "Faz a conta do que sobra",
+   "texto": "Faturamento não é lucro. Tira do preço o teu custo, a comissão, o frete que tu banca e o imposto. A comissão e o frete tu confere no painel do canal, não chuta.",
+   "formula": "Sobra = preço − custo − comissão e frete − imposto",
+   "exemplo": "Vende a R$ 55, custo R$ 20, comissão e frete R$ 15, imposto R$ 5: 55 − 20 − 15 − 5 = R$ 15 por venda."
+  },
+  {
+   "titulo": "Decide: vai, ajusta ou não vai",
+   "texto": "Com a sobra na mão, vê quanto ela pesa no preço. Se fica apertada, ajusta (kit, outro canal, outro preço) antes de anunciar. Se não fecha de jeito nenhum, esse não é o produto.",
+   "formula": "Margem = sobra ÷ preço",
+   "exemplo": "Sobra R$ 15 numa venda de R$ 55: 15 ÷ 55 = 0,27, ou seja, uns 27% de margem."
+  },
+  {
+   "titulo": "Sobe poucos SKUs piloto",
+   "texto": "Começa com a âncora e poucas variações, com anúncio bem feito: título com a palavra que o cliente busca e fotos que vendem. Validou, aí replica pro resto do catálogo.",
+   "formula": null,
+   "exemplo": "Tem 40 produtos: começa com 3, acompanha por 30 dias e só depois sobe os outros 37."
+  }
+ ],
+ "fechamento": "No marketplace não ganha quem sobe mais anúncio. Ganha quem valida antes de investir.",
+ "pergunta": "Qual produto mais gira hoje na tua loja ou no teu Instagram? Conta aqui que a gente te ajuda a validar.",
+ "framework": "fwa-comecar-do-zero.md",
+ "gerado_em": "2026-11-17T12:15:48.498Z"
+}

@@ -1,0 +1,291 @@
+{
+  "version": "2.0",
+  "brand": {
+    "name": "Place2u",
+    "palette_proposal": {
+      "petrol": "#123B46",
+      "orange": "#F56A22",
+      "charcoal": "#202629",
+      "white": "#FFFFFF"
+    },
+    "official_hex_codes_verified": false,
+    "avoid": [
+      "roxo",
+      "amarelo"
+    ],
+    "watermark": "Sem marca d’água diagonal"
+  },
+  "policy": {
+    "one_decision_per_piece": true,
+    "max_initial_nodes": 5,
+    "split_dense_content": true,
+    "frequency_and_send_authorization": "Definidas pelo sistema existente",
+    "max_corrections_recommended": 2,
+    "require_final_visual_review": true
+  },
+  "cards": [
+    {
+      "id": "place",
+      "name": "P.L.A.C.E.",
+      "visual_type": "cycle",
+      "question_type": "Localizar etapa da operação",
+      "required_context": "Etapa e maturidade confirmadas",
+      "avoid_error": "Preservar as cinco fases e o aprendizado"
+    },
+    {
+      "id": "bcg",
+      "name": "BCG",
+      "visual_type": "matrix_2x2",
+      "question_type": "Priorizar portfólio por mercado",
+      "required_context": "Participação relativa e crescimento",
+      "avoid_error": "Não trocar por margem e giro"
+    },
+    {
+      "id": "ansoff",
+      "name": "Ansoff",
+      "visual_type": "matrix_2x2",
+      "question_type": "Comparar caminhos de crescimento",
+      "required_context": "Produtos e mercados atuais ou novos",
+      "avoid_error": "Definir o que é novo para a empresa"
+    },
+    {
+      "id": "swot",
+      "name": "SWOT ou FOFA",
+      "visual_type": "matrix_2x2",
+      "question_type": "Organizar fatores do diagnóstico",
+      "required_context": "Fatores internos e externos",
+      "avoid_error": "Separar oportunidades de forças"
+    },
+    {
+      "id": "canvas",
+      "name": "Canvas",
+      "visual_type": "canvas",
+      "question_type": "Entender modelo do negócio",
+      "required_context": "Nove blocos ou recorte explícito",
+      "avoid_error": "Não comprimir nove blocos densos em um card"
+    },
+    {
+      "id": "porter",
+      "name": "Cinco forças",
+      "visual_type": "system_map",
+      "question_type": "Entender pressão competitiva",
+      "required_context": "Setor e agentes relevantes",
+      "avoid_error": "Cinco concorrentes não são as cinco forças"
+    },
+    {
+      "id": "impacto_esforco",
+      "name": "Impacto e esforço",
+      "visual_type": "matrix_2x2",
+      "question_type": "Priorizar ações",
+      "required_context": "Escalas comuns de impacto e esforço",
+      "avoid_error": "Sem nota inventada"
+    },
+    {
+      "id": "gut",
+      "name": "GUT",
+      "visual_type": "comparison",
+      "question_type": "Priorizar problemas",
+      "required_context": "Gravidade, urgência e tendência",
+      "avoid_error": "Definir escala e método de pontuação"
+    },
+    {
+      "id": "margem_giro",
+      "name": "Margem e giro",
+      "visual_type": "matrix_2x2",
+      "question_type": "Discutir capital por SKU",
+      "required_context": "Contribuição, giro e período",
+      "avoid_error": "Sem classificação real sem dados"
+    },
+    {
+      "id": "5w2h",
+      "name": "5W2H",
+      "visual_type": "steps",
+      "question_type": "Planejar execução",
+      "required_context": "O quê, por quê, onde, quando, quem, como e quanto",
+      "avoid_error": "Dividir caso a leitura fique densa"
+    },
+    {
+      "id": "pdca",
+      "name": "PDCA",
+      "visual_type": "cycle",
+      "question_type": "Organizar teste e melhoria",
+      "required_context": "Mudança, execução, verificação e ação",
+      "avoid_error": "Não trocar verificação por planejamento"
+    },
+    {
+      "id": "funil",
+      "name": "Funil de marketplace",
+      "visual_type": "funnel",
+      "question_type": "Localizar perdas da conversão",
+      "required_context": "Definições, contagens e janela",
+      "avoid_error": "Não desenhar larguras fictícias como dado real"
+    },
+    {
+      "id": "abc",
+      "name": "Curva ABC",
+      "visual_type": "abc_chart",
+      "question_type": "Identificar concentração",
+      "required_context": "Base por SKU e critério",
+      "avoid_error": "Não impor percentuais 80 e 20"
+    },
+    {
+      "id": "pareto",
+      "name": "Pareto",
+      "visual_type": "pareto_chart",
+      "question_type": "Priorizar causas ou resultados",
+      "required_context": "Categorias e magnitudes observadas",
+      "avoid_error": "Concentração depende dos dados"
+    },
+    {
+      "id": "financeiro",
+      "name": "Ciclo financeiro",
+      "visual_type": "timeline",
+      "question_type": "Explicar prazo entre pagar e receber",
+      "required_context": "Prazos de estoque, recebimento e pagamento",
+      "avoid_error": "Pedido não é recebimento"
+    },
+    {
+      "id": "reposicao",
+      "name": "Reposição",
+      "visual_type": "decision_tree",
+      "question_type": "Explicar quando repor",
+      "required_context": "Demanda, prazo e segurança",
+      "avoid_error": "Não recomendar lote sem dados"
+    },
+    {
+      "id": "pedido_caixa",
+      "name": "Pedido a recebimento",
+      "visual_type": "steps",
+      "question_type": "Mostrar onde o dinheiro está",
+      "required_context": "Etapas e prazos reais",
+      "avoid_error": "Venda não garante caixa livre"
+    },
+    {
+      "id": "sipoc",
+      "name": "SIPOC",
+      "visual_type": "system_map",
+      "question_type": "Delimitar o processo",
+      "required_context": "Fornecedor, entrada, processo, saída e cliente",
+      "avoid_error": "Não confundir categoria com etapa"
+    },
+    {
+      "id": "raias",
+      "name": "Fluxo por raias",
+      "visual_type": "swimlane",
+      "question_type": "Mostrar responsabilidades",
+      "required_context": "Atores e entregas",
+      "avoid_error": "Cada transferência precisa de destino"
+    },
+    {
+      "id": "vsm",
+      "name": "Fluxo de valor",
+      "visual_type": "timeline",
+      "question_type": "Localizar atividade e espera",
+      "required_context": "Etapas, tempos e filas",
+      "avoid_error": "Não inventar tempos"
+    },
+    {
+      "id": "causas",
+      "name": "Ishikawa e cinco porquês",
+      "visual_type": "cause_tree",
+      "question_type": "Investigar origem do problema",
+      "required_context": "Evidências e hipóteses",
+      "avoid_error": "Hipótese não é causa provada"
+    },
+    {
+      "id": "kanban",
+      "name": "Kanban",
+      "visual_type": "kanban",
+      "question_type": "Mostrar andamento do trabalho",
+      "required_context": "Estados, itens e limites definidos",
+      "avoid_error": "Não inventar andamento"
+    },
+    {
+      "id": "restricao",
+      "name": "Gargalo",
+      "visual_type": "industrial_flow",
+      "question_type": "Entender limite da operação",
+      "required_context": "Etapas e capacidade observada",
+      "avoid_error": "Confirmar gargalo antes de ampliar recursos"
+    },
+    {
+      "id": "vida_produto",
+      "name": "Ciclo de vida do produto",
+      "visual_type": "timeline",
+      "question_type": "Discutir evolução do portfólio",
+      "required_context": "Demanda e resultados no tempo",
+      "avoid_error": "Idade do SKU não prova a fase"
+    },
+    {
+      "id": "flywheel",
+      "name": "Flywheel",
+      "visual_type": "flywheel",
+      "question_type": "Explicar reforços da operação",
+      "required_context": "Relações entre experiência e crescimento",
+      "avoid_error": "Sem crescimento automático"
+    },
+    {
+      "id": "produto",
+      "name": "Componentes e embalagem",
+      "visual_type": "exploded_view",
+      "question_type": "Explicar composição e proteção",
+      "required_context": "Componentes e medidas verificadas",
+      "avoid_error": "Esquemático sem escala quando faltarem especificações"
+    },
+    {
+      "id": "qualidade",
+      "name": "Fluxo de qualidade",
+      "visual_type": "industrial_flow",
+      "question_type": "Explicar liberação e retrabalho",
+      "required_context": "Condições e destinos do processo",
+      "avoid_error": "Saídas Sim e Não devem apontar corretamente"
+    },
+    {
+      "id": "canais",
+      "name": "Comparação de canais",
+      "visual_type": "comparison",
+      "question_type": "Organizar decisão comercial",
+      "required_context": "Critérios iguais e fatos confirmados",
+      "avoid_error": "Sem vencedor universal"
+    },
+    {
+      "id": "margem",
+      "name": "Decomposição da contribuição",
+      "visual_type": "cost_bridge",
+      "question_type": "Mostrar o que sobra por venda",
+      "required_context": "Preço, custos, bases e janela",
+      "avoid_error": "Contribuição não é lucro líquido"
+    }
+  ],
+  "reference_renderer": {
+    "implemented": [
+      "cycle",
+      "matrix_2x2",
+      "industrial_flow"
+    ],
+    "scope": "Layouts conceituais de exemplo; industrial_flow usa o grafo de qualidade fornecido"
+  },
+  "image_api_prompt_compiler": {
+    "supported_types": [
+      "cycle",
+      "matrix_2x2",
+      "industrial_flow",
+      "steps",
+      "decision_tree",
+      "funnel",
+      "timeline",
+      "swimlane",
+      "cost_bridge",
+      "comparison",
+      "cause_tree",
+      "exploded_view",
+      "canvas",
+      "abc_chart",
+      "pareto_chart",
+      "flywheel",
+      "kanban",
+      "system_map"
+    ],
+    "requires_integration_review": true
+  }
+}

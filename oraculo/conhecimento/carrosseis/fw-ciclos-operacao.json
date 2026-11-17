@@ -1,0 +1,40 @@
+{
+ "titulo": "Vende mais e o caixa aperta? Faz essa conta",
+ "gancho": "Tu vende mais todo mês e o dinheiro some. Às vezes falta produto na melhor fase. Às vezes sobra estoque parado. 4 contas mostram onde trava.",
+ "passos": [
+  {
+   "titulo": "Calcula quantos dias tu banca a operação",
+   "texto": "Soma o prazo que o marketplace leva pra te pagar com os dias que o produto fica parado no estoque. Tira o prazo que o fornecedor te dá. O resultado é quanto tempo o dinheiro sai do teu bolso.",
+   "formula": "Ciclo = prazo de recebimento + prazo de estoque − prazo do fornecedor",
+   "exemplo": "Recebe em 30 dias, estoque gira em 45, fornecedor cobra em 30: 30 + 45 − 30 = 45 dias"
+  },
+  {
+   "titulo": "Vê quanto dinheiro fica preso",
+   "texto": "É como encher a geladeira pro churrasco antes do dinheiro entrar. Quanto mais tu vende, mais tu compra antes de receber. Por isso vender mais pode apertar o caixa.",
+   "formula": "Dinheiro preso = custo do que vende por dia × dias do ciclo",
+   "exemplo": "Vende R$ 300 de custo por dia e o ciclo é 45 dias: 300 × 45 = R$ 13.500 fora do caixa"
+  },
+  {
+   "titulo": "Mede a cobertura de cada produto",
+   "texto": "Cobertura é quantos dias teu estoque aguenta no ritmo de venda de hoje. Faz isso primeiro nos produtos que mais vendem. Eles não podem faltar.",
+   "formula": "Cobertura = estoque ÷ venda por dia",
+   "exemplo": "Tem 200 unidades e vende 10 por dia: 200 ÷ 10 = 20 dias"
+  },
+  {
+   "titulo": "Define o ponto de reposição",
+   "texto": "É a quantidade em que tu já tem que fazer o pedido, pra não ficar sem produto e o anúncio não perder posição. Quando o estoque chegar nesse número, pede.",
+   "formula": "Ponto de reposição = venda por dia × (prazo do fornecedor + folga)",
+   "exemplo": "Vende 10 por dia, fornecedor leva 15 dias, folga de 5: 10 × (15 + 5) = 200 unidades"
+  },
+  {
+   "titulo": "Compara e decide o que fazer",
+   "texto": "Cobertura menor que o prazo do fornecedor somado à folga quer dizer risco de faltar produto, então pede agora. Cobertura muito alta quer dizer caixa parado na prateleira. Segura a compra.",
+   "formula": "Cobertura < prazo do fornecedor + folga → repõe agora",
+   "exemplo": "Cobertura de 20 dias, fornecedor 15 e folga 5: 15 + 5 = 20, então já é hora de pedir"
+  }
+ ],
+ "fechamento": "Vender mais não basta. Tu precisa saber quantos dias o teu dinheiro fica preso.",
+ "pergunta": "Quantos dias teu fornecedor leva pra entregar e em quantos o marketplace te paga? Conta aqui.",
+ "framework": "fw-ciclos-operacao.md",
+ "gerado_em": "2026-11-17T12:12:51.322Z"
+}

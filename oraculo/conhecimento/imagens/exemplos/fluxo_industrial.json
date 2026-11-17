@@ -1,0 +1,78 @@
+{
+  "version": "2.0",
+  "request_id": "fluxo_industrial",
+  "audience": "industria",
+  "question": "O que acontece quando um lote não é aprovado?",
+  "takeaway": "O fluxo tem uma condição de liberação e um retorno para reavaliar o lote corrigido",
+  "visual_type": "industrial_flow",
+  "title": "Da produção ao\nlote liberado",
+  "nodes": [
+    {
+      "id": "produzir",
+      "label": "Produção",
+      "detail": "Lote identificado",
+      "kind": "action"
+    },
+    {
+      "id": "qualidade",
+      "label": "Qualidade\naprovada?",
+      "detail": "",
+      "kind": "decision"
+    },
+    {
+      "id": "corrigir",
+      "label": "Corrigir lote",
+      "detail": "Tratar a não conformidade",
+      "kind": "action"
+    },
+    {
+      "id": "liberar",
+      "label": "Liberar lote",
+      "detail": "Autorizar disponibilidade",
+      "kind": "action"
+    },
+    {
+      "id": "estoque",
+      "label": "Estoque disponível",
+      "detail": "Seguir para a venda",
+      "kind": "outcome"
+    }
+  ],
+  "edges": [
+    {
+      "from": "produzir",
+      "to": "qualidade",
+      "label": ""
+    },
+    {
+      "from": "qualidade",
+      "to": "corrigir",
+      "label": "Não"
+    },
+    {
+      "from": "qualidade",
+      "to": "liberar",
+      "label": "Sim"
+    },
+    {
+      "from": "corrigir",
+      "to": "qualidade",
+      "label": "Reavaliar"
+    },
+    {
+      "from": "liberar",
+      "to": "estoque",
+      "label": ""
+    }
+  ],
+  "data_status": "conceptual",
+  "data": [],
+  "focus_id": "qualidade",
+  "caption": "Esse é um modelo didático: a sequência real da tua operação prevalece.",
+  "follow_up": "Quem libera o lote na tua operação e onde fica registrado?",
+  "output": {
+    "width": 1200,
+    "height": 1500,
+    "format": "png"
+  }
+}

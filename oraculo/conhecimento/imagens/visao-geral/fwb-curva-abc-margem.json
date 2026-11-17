@@ -1,0 +1,60 @@
+{
+ "version": "2.0",
+ "request_id": "curva_abc_margem",
+ "audience": "seller",
+ "question": "Qual produto merece estoque e Ads?",
+ "takeaway": "Cruzar quanto o produto vende (curva ABC) com a margem dele",
+ "visual_type": "matrix_2x2",
+ "title": "Quanto vende × quanto\nsobra",
+ "nodes": [
+  {
+   "id": "q1",
+   "label": "Testar oferta",
+   "detail": "Margem alta e vende pouco",
+   "quadrant": "top_left"
+  },
+  {
+   "id": "q2",
+   "label": "Proteger e escalar",
+   "detail": "Margem alta e vende muito",
+   "quadrant": "top_right"
+  },
+  {
+   "id": "q3",
+   "label": "Girar ou sair",
+   "detail": "Margem baixa e vende pouco",
+   "quadrant": "bottom_left"
+  },
+  {
+   "id": "q4",
+   "label": "Rever preço e custo",
+   "detail": "Vende muito, sobra pouco",
+   "quadrant": "bottom_right"
+  }
+ ],
+ "edges": [],
+ "data_status": "conceptual",
+ "data": [],
+ "focus_id": "q2",
+ "caption": "A matriz organiza critérios; ela não classifica teus produtos sem dados.",
+ "follow_up": "Tu sabe a margem do teu produto que mais vende?",
+ "output": {
+  "width": 1200,
+  "height": 1500,
+  "format": "png"
+ },
+ "axes": {
+  "x": {
+   "label": "Curva ABC (quanto vende)",
+   "low": "C",
+   "high": "A/B",
+   "direction": "low_to_high"
+  },
+  "y": {
+   "label": "Margem de contribuição",
+   "low": "Baixa",
+   "high": "Alta",
+   "direction": "low_to_high"
+  }
+ }
+}

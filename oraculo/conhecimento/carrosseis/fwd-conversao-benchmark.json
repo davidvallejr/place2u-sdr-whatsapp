@@ -1,0 +1,34 @@
+{
+ "titulo": "Conversão: compara com o teu melhor anúncio",
+ "gancho": "Tem visita e não vende? Para de comparar com número da internet. O padrão certo tá dentro da tua própria conta.",
+ "passos": [
+  {
+   "titulo": "Calcula o teu benchmark",
+   "texto": "Pega os 3 anúncios que mais faturaram nos últimos 28 dias. Soma as vendas, soma as visitas e divide. Esse é o padrão da tua conta, não um número da internet.",
+   "formula": "Benchmark = vendas dos 3 melhores ÷ visitas dos 3 melhores",
+   "exemplo": "Vendas: 30 + 20 + 10 = 60. Visitas: 1.000 + 600 + 400 = 2.000. 60 ÷ 2.000 = 3%"
+  },
+  {
+   "titulo": "Mede o anúncio que tem visita e não vende",
+   "texto": "Escolhe um anúncio com bastante visita e faz a mesma conta. Só julga com umas 150 visitas e pelo menos 3 vendas: abaixo disso é ruído, não dá pra concluir nada.",
+   "formula": "Conversão = vendas ÷ visitas",
+   "exemplo": "300 visitas e 3 vendas: 3 ÷ 300 = 1%"
+  },
+  {
+   "titulo": "Compara com o teu padrão",
+   "texto": "Regra prática: ficou uns 25% abaixo do benchmark, tem gap. Aí olha os suspeitos de sempre: preço acima de quem ganha a venda, frete que não é grátis e poucas fotos.",
+   "formula": "Alerta se conversão < benchmark × 0,75",
+   "exemplo": "3% × 0,75 = 2,25%. O anúncio tá em 1%, bem abaixo disso: tem gap."
+  },
+  {
+   "titulo": "Confere se a rua toda esvaziou",
+   "texto": "Antes de mexer, calcula a conversão dos outros anúncios agora e nos 28 dias anteriores. Se todos caíram juntos, o motivo é de fora: época, concorrência ou estoque.",
+   "formula": "Outros anúncios: conversão dos últimos 28 dias × dos 28 dias anteriores",
+   "exemplo": "Os outros ficaram em 3% e 3%, e só ele caiu de 2% pra 1%: aí sim o problema é o anúncio."
+  }
+ ],
+ "fechamento": "O número que importa é o da tua conta, não o do mercado.",
+ "pergunta": "Qual deu a conversão dos teus 3 melhores anúncios? Faz a conta e me conta aqui.",
+ "framework": "fwd-conversao-benchmark.md",
+ "gerado_em": "2026-11-17T12:19:10.741Z"
+}

@@ -1,0 +1,40 @@
+{
+ "titulo": "Ads que não vende: ache o degrau que trava",
+ "gancho": "Tu gasta em Ads e a venda não vem? O problema pode não ser o Ads. Descobre em qual degrau do funil tua venda trava.",
+ "passos": [
+  {
+   "titulo": "Enxerga o Ads como um funil",
+   "texto": "Ads tem quatro degraus: impressão, clique, visita e venda. Cada um tem um culpado diferente. Pensa num shopping: o Ads traz gente, mas quem convence é a vitrine da tua loja.",
+   "formula": "Impressão → clique → visita → venda",
+   "exemplo": null
+  },
+  {
+   "titulo": "Confere se tem gente vendo",
+   "texto": "Pouca impressão quase sempre vem da placa da porta: título com palavra-chave fraca. Também pode ser lance baixo ou orçamento curto. Ajusta isso antes de mexer no resto.",
+   "formula": null,
+   "exemplo": null
+  },
+  {
+   "titulo": "Mede quem vê e clica",
+   "texto": "Muita gente vê e pouca gente clica? A primeira suspeita é a imagem de capa. Depois olha o título e o teu preço do lado do concorrente.",
+   "formula": "CTR = cliques ÷ impressões",
+   "exemplo": "5.000 pessoas viram e 50 clicaram: 50 ÷ 5.000 = 1% de CTR"
+  },
+  {
+   "titulo": "Mede quem clica e compra",
+   "texto": "Muito clique e pouca venda é problema de oferta: preço, ancoragem e as imagens da segunda em diante. Confere também as avaliações, o frete e o estoque.",
+   "formula": "Conversão = pedidos ÷ visitas",
+   "exemplo": "400 visitas e 4 pedidos: 4 ÷ 400 = 1% de conversão"
+  },
+  {
+   "titulo": "Vê se o Ads dá lucro",
+   "texto": "Se o ACOS passa da tua margem antes do Ads, cada venda dá prejuízo. Faz um ajuste de cada vez e espera o dado, senão tu não descobre o que funcionou.",
+   "formula": "ACOS = gasto de Ads ÷ receita de Ads",
+   "exemplo": "Gastou 100 e vendeu 1.000: 100 ÷ 1.000 = 10% de ACOS (ROAS 10)"
+  }
+ ],
+ "fechamento": "O Ads traz gente pra tua loja. Quem vende é a vitrine.",
+ "pergunta": "No teu Ads, onde trava: pouca gente vendo, gente vendo e não clicando, ou clicando e não comprando?",
+ "framework": "fw-ads-diagnostico.md",
+ "gerado_em": "2026-11-17T12:12:28.346Z"
+}

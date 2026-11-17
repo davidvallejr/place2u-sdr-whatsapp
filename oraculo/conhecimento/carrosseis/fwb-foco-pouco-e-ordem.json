@@ -1,0 +1,40 @@
+{
+ "titulo": "Foco: 5 produtos em ordem antes de mexer em tudo",
+ "gancho": "Tá mexendo em tudo e nada anda? Esforço tu já tem. O que falta é ordem: começa pelo que mais fatura.",
+ "passos": [
+  {
+   "titulo": "Puxa os últimos 28 dias de vendas",
+   "texto": "Abre teu relatório e calcula quanto cada produto faturou no período. Depois ordena do maior pro menor. A prioridade sai do impacto em reais, não do que parece mais fácil.",
+   "formula": "Receita do produto = unidades vendidas × preço",
+   "exemplo": "Vendeu 40 unidades a R$ 50: 40 × 50 = R$ 2.000 em 28 dias"
+  },
+  {
+   "titulo": "Separa os 5 que mais faturam",
+   "texto": "Poucos produtos costumam puxar a maior parte da receita (regra 80/20). Vê quanto cada um pesa no total: são esses 5 que merecem tua atenção primeiro.",
+   "formula": "Peso = receita do produto ÷ receita total × 100",
+   "exemplo": "R$ 2.000 de R$ 10.000 no total: 2.000 ÷ 10.000 × 100 = 20% da loja"
+  },
+  {
+   "titulo": "Anota custo, prazo e estoque de cada um",
+   "texto": "Do lado de cada produto do topo, escreve: custo por unidade, prazo do fornecedor e estoque físico. O que tu não souber, deixa em branco. Não põe zero e não chuta.",
+   "formula": "Sobra antes de taxas = preço − custo do produto",
+   "exemplo": "Vende a R$ 50 e custa R$ 30: 50 − 30 = R$ 20 por unidade, antes de taxa e frete"
+  },
+  {
+   "titulo": "Conta os brancos e resolve eles primeiro",
+   "texto": "Cada espaço em branco é uma pergunta, não um número. Sem custo não existe margem. Resolve esses dados nos 5 do topo antes de mexer em qualquer outro anúncio.",
+   "formula": "Campos = 5 produtos × 3 dados",
+   "exemplo": "5 × 3 = 15 campos. Ficaram 4 em branco: 15 − 4 = 11 preenchidos, 4 perguntas pra resolver"
+  },
+  {
+   "titulo": "Só depois mexe no resto, por impacto",
+   "texto": "Com os dados na mão, segue a lista de cima pra baixo. É como arrumar a casa pra uma visita: primeiro a sala que ela vai ver, não o fundo do armário.",
+   "formula": null,
+   "exemplo": "Produto A fatura R$ 2.000 e o B, R$ 300: o ajuste começa pelo A"
+  }
+ ],
+ "fechamento": "Poucas ações na ordem certa. E dado que falta não vira zero nem chute: vira pergunta.",
+ "pergunta": "Faz o exercício e me conta: dos teus 5 produtos do topo, quantos campos ficaram em branco?",
+ "framework": "fwb-foco-pouco-e-ordem.md",
+ "gerado_em": "2026-11-17T12:18:25.058Z"
+}

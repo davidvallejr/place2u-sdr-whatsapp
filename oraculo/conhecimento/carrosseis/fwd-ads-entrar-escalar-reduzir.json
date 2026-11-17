@@ -1,0 +1,40 @@
+{
+ "titulo": "Ads: quando entrar, escalar ou reduzir",
+ "gancho": "Tu põe dinheiro em Ads e não sabe se tá ganhando ou perdendo? A conta é simples e cabe em 5 passos.",
+ "passos": [
+  {
+   "titulo": "Arruma o anúncio antes da verba",
+   "texto": "Ads não cria venda do nada, ele amplifica o que o anúncio já faz. Só impulsiona produto que já vende, tem estoque e dá margem positiva. Senão tu só paga pra perder mais rápido.",
+   "formula": null,
+   "exemplo": null
+  },
+  {
+   "titulo": "Calcula teu ROAS de equilíbrio",
+   "texto": "ROAS é quanto volta em venda pra cada R$ 1 no Ads. Pega a margem do produto (já tirando custo, tarifa, frete e imposto) e divide 1 por ela. Abaixo desse número, cada venda perde dinheiro.",
+   "formula": "ROAS de equilíbrio = 1 ÷ margem",
+   "exemplo": "Margem de 25%: 1 ÷ 0,25 = 4. Tu precisa vender pelo menos R$ 4 pra cada R$ 1 de Ads."
+  },
+  {
+   "titulo": "Mede o ROAS real do anúncio",
+   "texto": "Olha no painel quanto tu investiu e quanto vendeu com esse anúncio no Ads. Faz a conta e compara com o equilíbrio e com o ROAS médio da tua conta.",
+   "formula": "ROAS = venda pelo Ads ÷ valor investido",
+   "exemplo": "Investiu R$ 50 e vendeu R$ 300: 300 ÷ 50 = 6. Acima do equilíbrio de 4."
+  },
+  {
+   "titulo": "Escala aos poucos o que tá bom",
+   "texto": "Ficou acima do equilíbrio e bem acima da média da conta? Sobe a verba em passos pequenos e confere em 7 e 14 dias antes de subir de novo. Um ajuste por vez.",
+   "formula": null,
+   "exemplo": "Equilíbrio 4, média 5, anúncio em 8: sobe de R$ 20 pra R$ 30 por dia e confere em 7 e 14 dias."
+  },
+  {
+   "titulo": "Reduz o que tá perdendo",
+   "texto": "ROAS abaixo do equilíbrio, ou muito clique e quase nenhuma venda? Reduz a verba e olha o anúncio: foto, título, preço. O problema tá na vitrine, não no Ads.",
+   "formula": null,
+   "exemplo": "Equilíbrio 4, anúncio em 2: R$ 100 de Ads viram R$ 200 de venda, metade dos R$ 400 que pagariam a conta."
+  }
+ ],
+ "fechamento": "Ads é água: planta saudável cresce, raiz podre só apodrece mais rápido.",
+ "pergunta": "Qual a margem e o ROAS do teu anúncio com Ads hoje? Conta aqui que tu descobre se escala ou reduz.",
+ "framework": "fwd-ads-entrar-escalar-reduzir.md",
+ "gerado_em": "2026-11-17T12:08:39.449Z"
+}

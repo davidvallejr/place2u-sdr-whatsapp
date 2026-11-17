@@ -8,9 +8,9 @@ out, nome, dia, hora, closer = sys.argv[1:6]
 pauta = sys.argv[6] if len(sys.argv) > 6 else ''
 ganho = sys.argv[7] if len(sys.argv) > 7 else ''
 W, H = 1080, 1350
-img = Image.new('RGB', (W, H), '#1A1613'); d = ImageDraw.Draw(img)
+img = Image.new('RGB', (W, H), '#123B46'); d = ImageDraw.Draw(img)
 def font(sz, bold=False):
-    caminhos = (['/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'] if bold else []) + ['/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/System/Library/Fonts/Supplemental/Arial.ttf']
+    caminhos = (['/usr/share/fonts/opentype/inter/Inter-Bold.otf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'] if bold else []) + ['/usr/share/fonts/opentype/inter/Inter-Regular.otf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/System/Library/Fonts/Supplemental/Arial.ttf']
     for p in caminhos:
         try: return ImageFont.truetype(p, sz)
         except Exception: pass
@@ -23,31 +23,31 @@ def wrap(t, f, maxw):
         if d.textlength((cur + ' ' + w).strip(), font=f) <= maxw: cur = (cur + ' ' + w).strip()
         else: linhas.append(cur); cur = w
     return linhas + ([cur] if cur else [])
-d.rectangle([0, 0, W, 16], fill='#FF6A00')
-centro('SUA CONVERSA COM O ESPECIALISTA', 110, font(38, True), '#FF6A00')
-centro(f'{nome}, está confirmada?' if nome else 'Está confirmada?', 175, font(46), '#F6F2EA')
-d.line([W / 2 - 60, 250, W / 2 + 60, 250], fill='#3A332C', width=3)
-centro(dia, 300, font(72, True), '#F6F2EA')
-centro(hora, 395, font(160, True), '#FF6A00')
-centro(f'com {closer}, especialista Place2u', 590, font(42), '#F6F2EA')
+d.rectangle([0, 0, W, 16], fill='#F56A22')
+centro('SUA CONVERSA COM O ESPECIALISTA', 110, font(38, True), '#F56A22')
+centro(f'{nome}, está confirmada?' if nome else 'Está confirmada?', 175, font(46), '#FFFFFF')
+d.line([W / 2 - 60, 250, W / 2 + 60, 250], fill='#2E5560', width=3)
+centro(dia, 300, font(72, True), '#FFFFFF')
+centro(hora, 395, font(160, True), '#F56A22')
+centro(f'com {closer}, especialista Place2u', 590, font(42), '#FFFFFF')
 y0 = 690; blocos = []  # (texto, fonte, cor, espaço depois)
 if pauta:
-    blocos.append(('NA PAUTA', font(30, True), '#FF6A00', 52))
-    blocos += [(l, font(42, True), '#F6F2EA', 54) for l in wrap(pauta, font(42, True), W - 220)[:3]]
+    blocos.append(('NA PAUTA', font(30, True), '#F56A22', 52))
+    blocos += [(l, font(42, True), '#FFFFFF', 54) for l in wrap(pauta, font(42, True), W - 220)[:3]]
     blocos.append(('', font(10), '#000', 24))
 if ganho:
-    blocos.append(('VOCÊ SAI COM', font(30, True), '#FF6A00', 52))
-    blocos += [(l, font(38), '#F6F2EA', 50) for l in wrap(ganho, font(38), W - 220)[:3]]
+    blocos.append(('VOCÊ SAI COM', font(30, True), '#F56A22', 52))
+    blocos += [(l, font(38), '#FFFFFF', 50) for l in wrap(ganho, font(38), W - 220)[:3]]
 if not pauta and not ganho:
-    blocos.append(('PRA APROVEITAR OS 15 MINUTOS', font(30, True), '#FF6A00', 60))
-    blocos += [(l, font(40), '#F6F2EA', 62) for l in ['• acesso à sua conta (ou o link da loja)', '• o produto que mais vende', '• a sua maior dúvida hoje']]
+    blocos.append(('PRA APROVEITAR OS 15 MINUTOS', font(30, True), '#F56A22', 60))
+    blocos += [(l, font(40), '#FFFFFF', 62) for l in ['• acesso à sua conta (ou o link da loja)', '• o produto que mais vende', '• a sua maior dúvida hoje']]
 altura = 40 + sum(b[3] for b in blocos) + 30
-d.rounded_rectangle([70, y0, W - 70, y0 + altura], radius=28, outline='#3A332C', width=3)
+d.rounded_rectangle([70, y0, W - 70, y0 + altura], radius=28, outline='#2E5560', width=3)
 y = y0 + 40
 for txt, f, cor, esp in blocos:
     if txt: d.text((110, y), txt, font=f, fill=cor)
     y += esp
-centro('Responde OK pra confirmar ou pede outro horário', H - 120, font(32), '#B8AFA0')
-centro('Place2u', H - 70, font(30, True), '#FF6A00')
+centro('Responde OK pra confirmar ou pede outro horário', H - 120, font(32), '#CFE0E3')
+centro('Place2u', H - 70, font(30, True), '#F56A22')
 img.save(out, optimize=True)
 print(out)

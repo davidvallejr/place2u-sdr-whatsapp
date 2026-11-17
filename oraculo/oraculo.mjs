@@ -123,7 +123,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--saude', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--saude', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 const salvar = () => { if (MODO_MANUAL) return; fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1)); }; // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
 const LOG = path.join(HERE, 'log');
@@ -594,7 +594,8 @@ async function enviarCard(conv, r) {
 // ---------- imagem gerada pela IA (ChatGPT / OpenAI) com marca d'água Place2u ----------
 const IMAGENS_IA = path.join(HERE, 'imagens-ia'); fs.mkdirSync(IMAGENS_IA, { recursive: true });
 estado.imagens_ia ||= { dia: '', n: 0, conversas: {} };
-const ESTILO_IMAGEM = { framework: 'Diagrama didático limpo em português do Brasil, estilo consultoria: fundo escuro (#1A1613), formas e setas em laranja (#FF6A00), letras claras, grandes e legíveis. No máximo 5 blocos, cada um com rótulo de 1 a 3 palavras, escritos EXATAMENTE como no pedido, com acentos corretos. Um bloco destacado quando o pedido indicar. Sem números, sem percentuais, sem logotipos, sem pessoas, sem texto pequeno.', lembrete: 'Card visual de lembrete em português: fundo escuro (#1A1613), detalhes em laranja (#FF6A00), letras claras e grandes, no máximo 3 linhas de texto curto e legível, layout limpo de peça de comunicação. Use SOMENTE as informações dadas no pedido; não invente números, datas, nomes nem logos de terceiros.', atencao: 'Imagem de impacto visual, ilustração limpa e profissional (metáfora simples), com no máximo 5 palavras de texto em português, em tons escuros com detalhes em laranja (#FF6A00). Sem números, sem prometer resultado, sem logos de terceiros.', anuncio: 'Imagem de anúncio de marketplace brasileiro de altíssima conversão: produto em destaque, iluminação de estúdio, fundo limpo, composição profissional, 1 a 3 palavras de texto no máximo, em português. Sem logos de terceiros, sem preços, sem números de resultado.', fluxo: 'Diagrama de fluxo desenhado à mão, limpo e legível, em português, com no máximo 5 etapas ligadas por setas, textos curtos. Fundo escuro (#1A1613), detalhes em laranja (#FF6A00), letras claras. Sem logos de terceiros.' };
+const ESTILO_BASE = 'Direção Place2u (Prompt Mestre de Imagens v2.0): peça educativa estilo post do Instagram, em português do Brasil, fundo branco ou azul petróleo (#123B46), texto em grafite (#202629) ou branco, UM único destaque em laranja (#F56A22) no ponto principal; tipografia sem serifa, grande e legível, muito espaço em branco, 3 a 5 elementos no máximo; uma decisão por peça. Proibido: roxo, amarelo, gradiente chamativo, 3D, ícones genéricos, marca d\'água, logotipos de terceiros, texto pequeno, texto ilegível ou com erro de acento.';
+const ESTILO_IMAGEM = { framework: `${ESTILO_BASE} Formato: diagrama didático escolhido pela relação entre as ideias (sequência = fluxo, repetição = ciclo, dois critérios = matriz 2x2, comparação = antes/depois). Cada bloco com rótulo de 1 a 3 palavras, escrito EXATAMENTE como no pedido. Sem números nem percentuais.`, lembrete: `${ESTILO_BASE} Card de lembrete com no máximo 3 linhas de texto curto. Use SOMENTE as informações dadas no pedido; não invente números, datas, nomes nem logos.`, atencao: `${ESTILO_BASE} Ilustração limpa e profissional (metáfora simples) com no máximo 5 palavras de texto. Sem números, sem prometer resultado.`, anuncio: 'Imagem de anúncio de marketplace brasileiro de altíssima conversão: produto em destaque, iluminação de estúdio, fundo limpo, composição profissional, 1 a 3 palavras de texto no máximo, em português. Sem logos de terceiros, sem preços, sem números de resultado, sem marca d\'água.', fluxo: `${ESTILO_BASE} Diagrama de fluxo limpo com no máximo 5 etapas ligadas por setas, textos curtos; destaque laranja só na etapa principal.` };
 async function gerarImagemIA(tipo, pedido) { // devolve o caminho do PNG já com marca d'água, ou null
   if (!CFG.openaiKey) { log({ ev: 'imagem_ia_sem_chave' }); return null; }
   const hoje = diaSP(Date.now()); if (estado.imagens_ia.dia !== hoje) estado.imagens_ia = { ...estado.imagens_ia, dia: hoje, n: 0 };
@@ -682,9 +683,23 @@ async function imagensCarrossel(fw, forcar = false) { // PNGs do carrossel (gera
   if (!forcar && fs.existsSync(dir)) { const l = fs.readdirSync(dir).filter(f => /^\d+\.png$/.test(f)).sort(); if (l.length >= 4) return l.map(f => path.join(dir, f)); }
   const rot = await roteiroCarrossel(fw, forcar); if (!rot) return [];
   fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
-  const tmp = path.join(dir, 'roteiro.json'); fs.writeFileSync(tmp, JSON.stringify(rot));
-  const r = await spawnA(PY, ['-I', path.join(HERE, 'carrossel.py'), tmp, dir], { timeout: 120_000 }); if (r.status !== 0) { log({ ev: 'erro_carrossel', fw, erro: (r.stderr || '').slice(-200) }); return []; }
+  return desenharCarrossel(fw, rot, dir);
+}
+const VISAO_DIR = path.join(HERE, 'conhecimento', 'imagens', 'visao-geral');
+async function desenharCarrossel(fw, rot, dir) { // texto exato por código; mapa do renderizador oficial (pacote de imagens v2.0) como 2º slide quando houver
+  const tmp = path.join(dir, 'roteiro.json'); fs.writeFileSync(tmp, JSON.stringify(rot)); const args = ['-I', path.join(HERE, 'carrossel.py'), tmp, dir];
+  const spec = path.join(VISAO_DIR, fw.replace(/\.md$/, '.json'));
+  if (fs.existsSync(spec)) { const vdir = path.join(dir, 'visao'); fs.mkdirSync(vdir, { recursive: true });
+    const v = await spawnA(PY, ['-I', path.join(HERE, 'conhecimento', 'imagens', 'renderizador_referencia.py'), spec, vdir], { timeout: 60_000 });
+    const png = fs.readdirSync(vdir).find(f => f.endsWith('.png')); if (v.status === 0 && png) args.push(path.join(vdir, png)); else log({ ev: 'erro_visao_geral', fw, erro: (v.stderr || '').slice(-200) }); }
+  const r = await spawnA(PY, args, { timeout: 120_000 }); if (r.status !== 0) { log({ ev: 'erro_carrossel', fw, erro: (r.stderr || '').slice(-200) }); return []; }
   return fs.readdirSync(dir).filter(f => /^\d+\.png$/.test(f)).sort().map(f => path.join(dir, f));
+}
+async function redesenharCarrosseis() { // só refaz as imagens a partir dos roteiros já aprovados (sem chamar o modelo)
+  let ok = 0; for (const f of fs.readdirSync(CARR_DIR).filter(f => f.endsWith('.json'))) { const fw = f.replace(/\.json$/, '.md'), dir = path.join(CARR_IMG, f.replace(/\.json$/, ''));
+    fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true });
+    const l = await desenharCarrossel(fw, JSON.parse(fs.readFileSync(path.join(CARR_DIR, f), 'utf8')), dir); if (l.length) ok++; console.log((l.length ? 'ok ' : 'ERRO ') + fw + ' · ' + l.length + ' slides'); }
+  return ok;
 }
 const temCarrossel = fw => !!fw && fs.existsSync(path.join(CARR_DIR, fw.replace(/\.md$/, '.json')));
 function podeCarrossel(convId, fw) { const l = (estado.fw_img_lead ||= {})[convId] || []; return !l.some(x => x.fw === fw) && l.filter(x => x.carrossel && Date.now() - x.t < 864e5).length < CFG.carrosselDia; }
@@ -4090,6 +4105,7 @@ async function rodada() {
     return;
   }
   await token();
+  if (flag('--redesenhar-carrosseis')) { console.log('redesenhados:', await redesenharCarrosseis()); return; }
   if (flag('--carrosseis')) { const fws = fs.readdirSync(path.join(CONH, 'digest')).filter(f => /^fw.*\.md$/.test(f)); for (const fw of fws) { try { const l = await imagensCarrossel(fw, flag('--forcar')); console.log(fw, '→', l.length, 'imagens'); } catch (e) { console.log(fw, 'ERRO', String(e).slice(0, 120)); } } return; } // gera os carrosséis de todos os frameworks (pula os prontos; --forcar refaz)
   if (flag('--carrossel')) { const fw = arg('--carrossel', ''); console.log((await imagensCarrossel(fw.endsWith('.md') ? fw : fw + '.md', true)).join('\n')); return; }
   if (flag('--discord-confirmacoes')) { await discordConfirmacoes(true); return; } // node oraculo.mjs --discord-confirmacoes [--so-mostrar]

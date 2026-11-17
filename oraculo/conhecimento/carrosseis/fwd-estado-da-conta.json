@@ -1,0 +1,40 @@
+{
+ "titulo": "Tua conta tá crescendo, caindo ou parada?",
+ "gancho": "Vendeu menos e já quer mexer no preço? Antes faz essa conta de 5 minutos e vê se é queda mesmo ou só oscilação.",
+ "passos": [
+  {
+   "titulo": "Soma a receita dos dois períodos",
+   "texto": "Pega a receita dos últimos 14 dias e a dos 14 dias anteriores. Anota também quantas unidades tu vendeu em cada período.",
+   "formula": null,
+   "exemplo": "Últimos 14 dias: R$ 5.500 (44 unidades). 14 dias anteriores: R$ 5.000 (40 unidades)."
+  },
+  {
+   "titulo": "Calcula a variação",
+   "texto": "Diminui a receita anterior da atual e divide pela anterior. Multiplica por 100 pra ver em porcentagem.",
+   "formula": "Variação = (atual − anterior) ÷ anterior",
+   "exemplo": "(5.500 − 5.000) ÷ 5.000 = 500 ÷ 5.000 = 0,10, ou seja, +10%"
+  },
+  {
+   "titulo": "Classifica o estado da conta",
+   "texto": "Regra prática, não lei: +10% ou mais é crescimento, −10% ou menos é queda, e no meio é estagnação.",
+   "formula": null,
+   "exemplo": "R$ 4.400 contra R$ 5.000: (4.400 − 5.000) ÷ 5.000 = −600 ÷ 5.000 = −12%, queda"
+  },
+  {
+   "titulo": "Confere se tem venda suficiente",
+   "texto": "Com pouca venda o número engana. É como se pesar: 300 g de um dia pro outro é água, não gordura. Se o período anterior teve menos de umas 8 unidades, só anota.",
+   "formula": null,
+   "exemplo": "De 8 pra 5 vendas: (5 − 8) ÷ 8 = −3 ÷ 8 = −37,5%. Parece tombo, mas são 3 vendas: é ruído."
+  },
+  {
+   "titulo": "Vê se receita e unidades andam juntas",
+   "texto": "Se a receita subiu e as unidades caíram (ou o contrário), é sinal misto: não chama de queda. Só conclui quando os dois vão pro mesmo lado.",
+   "formula": null,
+   "exemplo": "Receita +10%, unidades de 40 pra 36: (36 − 40) ÷ 40 = −10%. Sinal misto, olha de novo em 2 semanas."
+  }
+ ],
+ "fechamento": "Oito vendas pra cinco ainda não é queda. Confere o volume antes de mexer em tudo.",
+ "pergunta": "Faz a conta aí: quanto deu tua variação e quantas vendas teve em cada período?",
+ "framework": "fwd-estado-da-conta.md",
+ "gerado_em": "2026-11-17T12:09:53.015Z"
+}
