@@ -2,6 +2,7 @@
 import * as ui from '../lib/ui.mjs';
 import * as C from '../lib/telas/central.mjs';
 import * as V from '../lib/telas/central-ui.mjs';
+import * as VR from '../lib/telas/vendas-radar.mjs';
 
 export async function tela(ctx) {
   const D = await C.carregar(ctx.agora), hoje = C.diaSP(ctx.agora), agora = ctx.agora;
@@ -20,6 +21,7 @@ export async function tela(ctx) {
     titulo: 'Central de comando',
     html: ui.h`${ui.cabecalho({ titulo: 'Central de comando', sub: `${ui.fmtExtenso(agora)} · reuniões, agenda dos closers, etapas do CRM e resultados do SDR David`, acoes: ui.h`${ui.botao('Agenda dos closers', '/central/agenda', { primario: true, icone: 'calendario' })} ${ui.botao('Reuniões', '/central/reunioes', { icone: 'lista' })}` })}
     ${V.fonte(D)}
+    ${await ui.bloco('Resultado do SDR IA (CRM ao vivo)', async () => ui.cartao('Resultado do SDR IA em R$', V.kpisResultadoIA(await VR.carregar(), { compacto: true }), { sub: 'CRM ao vivo', acao: ui.botao('Detalhes', '/central/david') }))}
     ${ui.grade(4, [
       ui.kpi({ rotulo: 'Reuniões hoje', valor: ui.num(rHoje.length), como: 'reuniões com data de hoje na planilha, sem as canceladas (pendentes, realizadas e não compareceu).', icone: 'calendario', destaque: true, sub: `${rHoje.filter(r => r.status === 'realizada').length} realizadas · ${rHoje.filter(r => r.status === 'pendente').length} pendentes` }),
       ui.kpi({ rotulo: 'Próximos 5 dias úteis', valor: ui.num(semana.length), como: 'reuniões não canceladas de hoje até o 5º dia útil.', icone: 'relogio', sub: `${futuras.length} pendentes no futuro` }),

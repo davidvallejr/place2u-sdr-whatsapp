@@ -1,0 +1,17 @@
+import * as C from './lib/telas/central.mjs';
+const agora = new Date('2026-11-17T08:00:00-03:00');
+const R = (hora, closer, lead, tel) => ({ fonte: 'pz', quando: new Date(`2026-11-17T${hora}:00-03:00`), dia: '2026-11-17', hora, lead, telefone: tel, closer, status: 'pendente', marcadaEm: null });
+const g = C.grade([R('10:00', 'Ana', 'A', '1111'), R('11:00', 'Ana', 'B', '2222'), R('13:20', 'Ana', 'C', '3333'), R('14:00', 'Bia', 'D', '4444'), R('14:30', 'Bia', 'E', '5555')], ['Ana', 'Bia'], agora, { ...C.CFG, dias: 1, closersAgenda: ['Ana', 'Bia'] });
+const e = (h, p) => g.celulas[`2026-11-17|${h}|${p}`].estado;
+const ok = (c, m) => console.log((c ? 'ok   ' : 'FALHA ') + m);
+ok(!g.horarios.includes('12:00'), 'sem 12h: ' + g.horarios.join(' '));
+ok(e('10:00', 'Ana') === 'ocupado' && e('11:00', 'Ana') === 'ocupado', '10h e 11h seguidas, sem conflito');
+ok(e('13:00', 'Ana') === 'ocupado' && e('14:00', 'Ana') === 'ocupado' && e('15:00', 'Ana') === 'livre', '13:20 ocupa 13h e 14h');
+ok(e('14:00', 'Bia') === 'conflito', '14:00 + 14:30 da mesma pessoa = conflito');
+ok(!g.livres.some(l => l.hora === '14:00' && l.closers.includes('Ana')), 'Ana não aparece livre às 14h');
+const G = { Ana: [[Date.parse('2026-11-17T15:00:00-03:00'), Date.parse('2026-11-17T17:00:00-03:00')], [Date.parse('2026-11-17T10:00:00-03:00'), Date.parse('2026-11-17T11:00:00-03:00')]] };
+const g2 = C.grade([R('10:00', 'Ana', 'A', '1111')], ['Ana', 'Bia'], agora, { ...C.CFG, dias: 1, closersAgenda: ['Ana', 'Bia'] }, G);
+const e2 = (h, p) => g2.celulas[`2026-11-17|${h}|${p}`].estado;
+ok(e2('15:00', 'Ana') === 'google' && e2('16:00', 'Ana') === 'google' && e2('17:00', 'Ana') === 'livre', 'Google 15h–17h bloqueia 15h e 16h; 17h livre');
+ok(e2('10:00', 'Ana') === 'ocupado', 'evento do Google da própria reunião das 10h não vira bloqueio extra');
+ok(!g2.livres.some(l => l.hora === '15:00' && l.closers.includes('Ana')), 'Ana não aparece livre às 15h');

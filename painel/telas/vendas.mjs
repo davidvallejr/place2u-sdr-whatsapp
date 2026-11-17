@@ -4,6 +4,7 @@ import * as ui from '../lib/ui.mjs';
 import * as radar from '../lib/radar.mjs';
 import * as L from '../lib/telas/pipeline-vendas.mjs';
 import * as VR from '../lib/telas/vendas-radar.mjs';
+import * as V from '../lib/telas/central-ui.mjs';
 
 const ESTADO = { pending: 'Aguardando pagamento', paid: 'Pago', expired: 'Expirado', cancelled: 'Cancelado' };
 const OFERTAS = [
@@ -26,12 +27,7 @@ function blocoDavid() {
       { rotulo: 'Valor', valor: l => ui.brl(l.valor) },
     ];
     return ui.h`
-      ${ui.grade(4, [
-        ui.kpi({ rotulo: 'Vendido (reuniões do David)', valor: ui.brl(T.valor), como: `soma do valor dos negócios ganhos no CRM que vieram de reunião marcada pelo SDR David: o negócio da própria reunião ou um negócio novo do mesmo contato aberto depois de a reunião ser marcada. Ganho antes da reunião não conta. Janela: reuniões dos últimos ${VR.JANELA_DIAS} dias em diante.`, icone: 'dinheiro', destaque: true, sub: `${ui.num(T.vendas)} venda(s)` }),
-        ui.kpi({ rotulo: 'Ticket médio', valor: ui.brl(T.ticket), como: 'valor vendido dividido pelo número de vendas acima.', icone: 'cartao' }),
-        ui.kpi({ rotulo: 'Reunião → venda', valor: ui.pct(T.vendas, T.realizadas), como: `vendas divididas pelas reuniões do David que já aconteceram (${ui.num(T.realizadas)}), sem contar não comparecimento (${ui.num(T.noShow)}) e canceladas. Ainda por acontecer: ${ui.num(T.futuras)}.`, icone: 'alvo' }),
-        ui.kpi({ rotulo: 'Em negociação', valor: ui.brl(T.emNegociacao), como: `valor dos negócios ainda abertos que vieram de reunião do David (${ui.num(A.abertas.length)}). Tempo mediano da reunião até o ganho: ${T.diasMediana == null ? '—' : T.diasMediana + ' dia(s)'}.`, icone: 'funil' }),
-      ])}
+      ${V.kpisResultadoIA(A, { compacto: true })}
       ${ui.cartao('Por closer', ui.h`${ui.tabela([
         { rotulo: 'Closer', valor: c => c.closer },
         { rotulo: 'Reuniões do David', valor: c => ui.num(c.reunioes) },
@@ -48,7 +44,7 @@ function blocoDavid() {
         ...colunas.filter(c => c.rotulo !== 'Situação'),
         { rotulo: 'Ganho em', valor: l => l.ganhoEm ? ui.fmtData(new Date(l.ganhoEm)) : '—' },
         { rotulo: 'Dias até a venda', valor: l => l.diasAteVenda ?? '—' },
-        { rotulo: 'Produto', valor: l => l.produtos.join(', ') || '—' },
+        { rotulo: 'Produto', valor: l => (l.produtos || []).join(', ') || '—' },
       ], A.vendas, { vazio: 'Nenhum negócio ganho ainda a partir das reuniões do David.' })}`, { sub: `${ui.num(A.vendas.length)} · ${ui.brl(T.valor)}` })}
       ${ui.cartao('Em negociação e perdidas', ui.h`${ui.tabela([...colunas, { rotulo: 'Resultado da reunião', valor: l => l.reuniaoResultado || '—' }], [...A.abertas, ...A.perdidas], { vazio: 'Nada em aberto.' })}
       ${A.semNegocio.length ? ui.aviso(`${A.semNegocio.length} reunião(ões) do David sem negócio no CRM (nem pelo contato): não dá para saber se viraram venda.`, 'alerta') : ''}`, { sub: `${ui.num(A.abertas.length)} abertas · ${ui.num(A.perdidas.length)} perdidas` })}`;

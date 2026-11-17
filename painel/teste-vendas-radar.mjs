@@ -14,11 +14,11 @@ const negocios = [
   { id: 'd2', title: 'Guilherme SDR', value: 0, status: 'lost', responsible: 'David', contact_id: 'c2', created_at: '2026-11-13T18:00:00Z', updated_at: '2026-11-17T00:00:00Z' },
   { id: 'd3', title: 'Guilherme Assessoria', value: 18000, status: 'won', responsible: 'Ricardo Gomes', contact_id: 'c2', created_at: '2026-11-16T20:00:00Z', won_at: '2026-11-18T12:00:00Z' },
   { id: 'd4', title: 'Fabio antigo', value: 9999, status: 'won', responsible: 'X', contact_id: 'c4', created_at: '2026-01-01T00:00:00Z', won_at: '2026-02-01T00:00:00Z' },
-  { id: 'd5', title: 'Futuro', value: 5000, status: 'open', responsible: 'Amanda Augusto', contact_id: 'c5', created_at: '2026-11-13T00:00:00Z' },
+  { id: 'd5', title: 'Futuro', value: 5000, probability: 60, status: 'open', responsible: 'Amanda Augusto', contact_id: 'c5', created_at: '2026-11-13T00:00:00Z' },
   { id: 'd6', title: 'Cancelado', value: 7000, status: 'won', responsible: 'Amanda Augusto', contact_id: 'c6', created_at: '2026-11-13T00:00:00Z', won_at: '2026-11-19T00:00:00Z' },
   { id: 'd7', title: 'Do time', value: 7000, status: 'won', responsible: 'Luis', contact_id: 'c7', created_at: '2026-11-13T00:00:00Z', won_at: '2026-11-19T00:00:00Z' },
 ];
-const A = atribuir(reunioes, negocios, { d1: ['Consultoria'] }, ag);
+const A = atribuir(reunioes, negocios, { d1: [{ nome: 'Consultoria', valor: 3600 }], d5: [{ nome: 'Assessoria', valor: 5000 }] }, ag);
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FALHA ') + m); if (!c) process.exitCode = 1; };
 ok(A.vendas.map(v => v.negocioId).join() === 'd3,d1', 'vendas = d3 (negócio novo do contato) e d1; ignora ganho antigo, cancelada e reunião do time: ' + A.vendas.map(v => v.negocioId));
 ok(A.totais.valor === 21600, 'valor 21600: ' + A.totais.valor);
@@ -28,3 +28,5 @@ ok(A.abertas.length === 1 && A.perdidas.length === 1, 'aberta d5 e perdida d2');
 const ric = A.porCloser.find(c => c.closer === 'Ricardo Gomes');
 ok(ric.vendas === 1 && ric.valor === 18000 && ric.reunioes === 1, 'por closer Ricardo');
 ok(A.vendas.find(v => v.negocioId === 'd1').diasAteVenda === 1, 'dias até a venda');
+ok(A.totais.ponderado === 3000 && A.totais.estimado === 24600, 'estimado = ganhos 21600 + aberto ponderado 5000×60% = 24600: ' + A.totais.estimado);
+ok(A.produtoTop?.nome === 'Consultoria' && A.produtoTop.fonte === 'ganhos', 'produto campeão vem dos ganhos: ' + JSON.stringify(A.produtoTop));

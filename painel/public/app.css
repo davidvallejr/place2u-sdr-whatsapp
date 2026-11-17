@@ -258,3 +258,4 @@ table.agenda-central td.cel-conflito { background: hsl(var(--destructive) / .18)
 .lead-funil { border-bottom: 1px solid hsl(var(--border)); padding: 7px 0; display: grid; gap: 2px; } .lead-funil:last-child { border: 0; } .lead-funil small { color: hsl(var(--muted-foreground)); }
 .form-central { margin: 4px 0 14px; gap: 14px; } .sel-central { font-size: 13px; } .sel-central select { margin-left: 4px; background: hsl(var(--card)); color: inherit; border: 1px solid hsl(var(--border)); border-radius: 6px; padding: 3px 6px; }
 .ocup { white-space: nowrap; font-size: 12.5px; }
+table.agenda-central td.cel-google { background: hsl(var(--muted) / .7); } .google { color: hsl(var(--muted-foreground)); font-size: 11.5px; }

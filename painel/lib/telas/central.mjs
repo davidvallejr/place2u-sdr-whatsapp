@@ -3,9 +3,13 @@
 // REUNIÕES AGENDADAS (histórico completo do CRM: closer, SDR, quem agendou, status, resultado),
 // MULTICALENDÁRIO (quem aparece na agenda), LEADS (perdidos por preço da BF), E-MAIL · RÉGUAS, CONVERSAS,
 // MENSAGENS QUE FUNCIONAM, APRENDIZADOS, CASES, REGISTRO DE AÇÕES.
+import fs from 'node:fs';
+import path from 'node:path';
 import * as P from '../planilha.mjs';
+import { RADAR_DIR } from '../radar.mjs';
 
 const DIA = 864e5;
+const C_norm = s => norm(s);
 export const norm = s => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim();
 const lista = (v, padrao) => String(v ?? padrao).split(',').map(x => x.trim()).filter(Boolean);
 export const CFG = {
@@ -136,7 +140,7 @@ export function diasAgenda(agora = new Date(), n = CFG.dias, sabado = CFG.sabado
 }
 /** Grade dias × horários × pessoas. Ocupa o horário quem tem reunião (não cancelada) começando dentro dele.
  *  Devolve { dias, horarios: ['09:00'…], pessoas, celulas: { 'dia|hora|pessoa': { reunioes, estado: livre|ocupado|conflito|passado } }, livres, ocupacao } */
-export function grade(reunioes, pessoas, agora = new Date(), cfg = CFG) {
+export function grade(reunioes, pessoas, agora = new Date(), cfg = CFG, google = {}) {
   const dias = diasAgenda(agora, cfg.dias, cfg.sabado), horarios = [];
   for (let m = cfg.horaIni * 60; m <= cfg.horaFim * 60; m += cfg.slotMin) if (!(cfg.semHora || []).includes(m / 60)) horarios.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
   const nomeDe = new Map(pessoas.map(p => [norm(p), p]));
@@ -157,9 +161,11 @@ export function grade(reunioes, pessoas, agora = new Date(), cfg = CFG) {
     for (const p of pessoas) {
       const c = (celulas[`${d}|${h}|${p}`] ||= { reunioes: [] });
       const outras = (c.continua || []).filter(x => !c.reunioes.some(y => y.telefone.slice(-8) === x.telefone.slice(-8)));
-      c.estado = c.reunioes.length + (c.reunioes.length ? outras.length : 0) > 1 ? 'conflito' : c.reunioes.length || outras.length ? 'ocupado' : passado ? 'passado' : 'livre';
+      const gIni = inicio.getTime(), gFim = gIni + (cfg.duracaoMin || cfg.slotMin) * 6e4;
+      c.google = !c.reunioes.length && !outras.length && (google[p] || []).some(([a, b]) => gIni < b && gFim > a && !reunioes.some(r => C_norm(r.closer) === C_norm(p) && r.status !== 'cancelada' && Math.abs(r.quando.getTime() - a) <= 5 * 6e4)); // compromisso do Google Agenda (o evento da própria reunião não conta)
+      c.estado = c.reunioes.length + (c.reunioes.length ? outras.length : 0) > 1 ? 'conflito' : c.reunioes.length || outras.length ? 'ocupado' : passado ? 'passado' : c.google ? 'google' : 'livre';
       const o = ((ocupacao[p] ||= {})[d] ||= { ocupados: 0, livres: 0 });
-      if (c.reunioes.length) o.ocupados += 1; else if (!passado && !outras.length) o.livres += 1;
+      if (c.reunioes.length) o.ocupados += 1; else if (c.google && !passado) o.google = (o.google || 0) + 1; else if (!passado && !outras.length) o.livres += 1;
     }
     if (!passado && inicio.getTime() > agora.getTime()) {
       const quem = cfg.closersAgenda.filter(n => nomeDe.has(norm(n))).map(n => nomeDe.get(norm(n))).filter(p => celulas[`${d}|${h}|${p}`].estado === 'livre');
@@ -211,5 +217,14 @@ export async function carregar(agora = new Date()) {
   const reunioes = unir(rPz, rHist);
   const doMc = mc.erro ? [] : pessoasAgenda(mc);
   const pessoas = doMc.length ? doMc : [...new Set([...CFG.closersAgenda, ...reunioes.filter(r => r.quando > agora).map(r => r.closer)])];
-  return { agora, reunioes, pessoas, grade: grade(reunioes, pessoas, agora), funil: funil(reunioes), erros, desde13: rPz.length };
+  const G = lerGoogle();
+  return { agora, reunioes, pessoas, grade: grade(reunioes, pessoas, agora, CFG, G.ocupado), funil: funil(reunioes), erros, desde13: rPz.length, google: G };
+}
+/** Compromissos do Google Agenda que o radar leu (radar/agenda-google.json: só início e fim, sem título). */
+export function lerGoogle() {
+  try { const j = JSON.parse(fs.readFileSync(path.join(RADAR_DIR, 'agenda-google.json'), 'utf8')); const oc = {};
+    for (const [n, l] of Object.entries(j.ocupado || {})) oc[n] = l.map(([a, b]) => [Date.parse(a), Date.parse(b)]);
+    const porNome = {}; for (const [n, l] of Object.entries(oc)) porNome[n] = l; // nomes como no CRM; a grade casa por nome normalizado abaixo
+    return { t: j.t, status: j.status || {}, ocupado: new Proxy(porNome, { get: (o, k) => o[k] ?? Object.entries(o).find(([n]) => norm(n) === norm(k))?.[1] }) };
+  } catch { return { t: null, status: {}, ocupado: {} }; }
 }

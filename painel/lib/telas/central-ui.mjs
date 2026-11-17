@@ -65,3 +65,21 @@ export function tabelaReunioes(rs, { vazio = 'Nenhuma reunião.' } = {}) {
     { rotulo: 'Resultado', valor: r => r.resultado ? ui.h`<small>${r.resultado.slice(0, 140)}</small>` : '—' },
   ], rs, { vazio });
 }
+
+/** Resultado em R$ do SDR IA (CRM ao vivo): ganhos, faturamento estimado, em negociação e produto campeão. A = saída de vendas-radar.carregar(). */
+export function kpisResultadoIA(A, { compacto = false } = {}) {
+  const T = A.totais, top = A.produtoTop;
+  const itens = [
+    ui.kpi({ rotulo: 'Ganhos pelo SDR IA', valor: ui.brl(T.valor), como: 'soma do valor dos negócios GANHOS no CRM que vieram de reunião marcada pelo SDR David (nota "Agendado por…"): o negócio da reunião ou um negócio novo do mesmo contato aberto depois de marcada. Valor = valor do negócio ou, se vazio, a soma dos produtos.', icone: 'dinheiro', destaque: true, sub: `${ui.num(T.vendas)} venda(s) · ticket ${ui.brl(T.ticket)}` }),
+    ui.kpi({ rotulo: 'Faturamento estimado total', valor: ui.brl(T.estimado), como: `ganhos + negócios em aberto do SDR IA ponderados pela probabilidade do CRM (valor × probabilidade). Em aberto sem probabilidade preenchida (${ui.num(T.semProb)}) entram como zero.`, icone: 'grafico', sub: `${ui.brl(T.ponderado)} previstos dos abertos` }),
+    ui.kpi({ rotulo: 'Em negociação', valor: ui.brl(T.emNegociacao), como: 'valor cheio dos negócios ainda abertos que vieram de reunião do SDR IA (sem ponderar).', icone: 'funil', sub: `${ui.num(A.abertas.length)} negócio(s) · conversão reunião → venda ${ui.pct(T.vendas, T.realizadas)}` }),
+    ui.kpi({ rotulo: top?.fonte === 'ganhos' ? 'Produto que mais vende' : 'Produto mais negociado', valor: top ? top.nome : '—', como: top?.fonte === 'ganhos' ? 'produto que mais aparece nos negócios ganhos do SDR IA (tabela de produtos do negócio no CRM).' : 'ainda não há venda com produto registrado; mostra o produto que mais aparece nos negócios em aberto do SDR IA.', icone: 'alvo', sub: top ? `${ui.num(top.n)} negócio(s) · ${ui.brl(top.valor)}` : 'sem produto nos negócios' }),
+  ];
+  return compacto ? ui.grade(4, itens) : ui.h`${ui.grade(4, itens)}${ui.cartao('Produtos do SDR IA', ui.tabela([
+    { rotulo: 'Produto', valor: x => ui.h`<b>${x.nome}</b>` },
+    { rotulo: 'Vendidos', valor: x => ui.num(A.rankVendas.find(v => v.nome === x.nome)?.n || 0), classe: 'direita' },
+    { rotulo: 'Faturado', valor: x => ui.brl(A.rankVendas.find(v => v.nome === x.nome)?.valor || 0), classe: 'direita' },
+    { rotulo: 'Em negociação', valor: x => ui.num(A.rankAbertas.find(v => v.nome === x.nome)?.n || 0), classe: 'direita' },
+    { rotulo: 'Valor em aberto', valor: x => ui.brl(A.rankAbertas.find(v => v.nome === x.nome)?.valor || 0), classe: 'direita' },
+  ], [...new Map([...A.rankVendas, ...A.rankAbertas].map(x => [x.nome, x])).values()], { vazio: 'Nenhum produto nos negócios do SDR IA ainda.' }), { sub: 'ganhos e negociações abertas, pelo produto cadastrado no negócio' })}`;
+}
