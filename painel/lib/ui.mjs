@@ -3,7 +3,7 @@
 // tudo que você interpolar, menos o que já é HTML seguro (saída de h, dos componentes ou de cru()).
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROTAS, GRUPOS, nomeDaTela } from './rotas.mjs';
+import { ROTAS, GRUPOS, GRUPO_PRINCIPAL, nomeDaTela } from './rotas.mjs';
 import { PAINEL_DIR, TZ } from './oraculo.mjs';
 
 // ---------- escape ----------
@@ -114,7 +114,7 @@ export const cartao = (titulo, corpo, { sub = '', acao = '', classe = '', id = '
   h`<section class="cartao ${classe}"${id ? h` id="${id}"` : ''}>${titulo || acao ? h`<div class="cartao-topo"><div>${titulo ? h`<h2>${titulo}</h2>` : ''}${sub ? h`<p class="sub">${sub}</p>` : ''}</div>${acao}</div>` : ''}${corpo}</section>`;
 
 /** Cartão de número. `como` é obrigatório: é a linha "Como contamos". opts: icone, sub (linha pequena sob o número), destaque (número em laranja). */
-export const kpi = ({ rotulo, valor, como, icone: ic = 'alvo', sub = '', destaque = false }) =>
+export const kpi = ({ rotulo, valor, como, icone: ic = 'alvo', sub = '', destaque = false, href = '' }) => href ? h`<a class="kpi-link" href="${href}">${kpi({ rotulo, valor, como, icone: ic, sub, destaque })}</a>` :
   h`<section class="cartao kpi"><div class="kpi-topo"><span class="kpi-ico">${icone(ic)}</span><span>${rotulo}</span></div><div class="kpi-valor${destaque ? ' laranja' : ''}">${valor}</div>${sub ? h`<div class="kpi-sub">${sub}</div>` : ''}<p class="como"${como ? '' : cru(' data-falta-como="1"')}><b>Como contamos:</b> ${como || 'FALTA EXPLICAR ESTE NÚMERO'}</p></section>`;
 
 /** Número pequeno sem cartão próprio (para grades de números dentro de um cartão). */
@@ -273,7 +273,10 @@ const temArquivo = rel => fs.existsSync(path.join(PAINEL_DIR, 'public', rel));
  *  oraculo = dados.estadoOraculo() (selo do rodapé). */
 export function layout({ rota, titulo, html, oraculo = null }) {
   const atual = ROTAS.find(r => r.rota === rota), nome = atual ? nomeDaTela(atual) : '';
-  const nav = GRUPOS.map(g => h`<div class="lat-grupo">${g}</div>${ROTAS.filter(r => r.grupo === g).map(r => h`<a class="lat-item${r.rota === rota ? ' ativo' : ''}" href="${r.rota}"${r.rota === rota ? cru(' aria-current="page"') : ''}>${icone(r.icone)}<span>${r.titulo}</span></a>`)}`);
+  const item = r => h`<a class="lat-item${r.rota === rota ? ' ativo' : ''}" href="${r.rota}"${r.rota === rota ? cru(' aria-current="page"') : ''}>${icone(r.icone)}<span>${r.titulo}</span></a>`;
+  const grupo = g => h`<div class="lat-grupo">${g}</div>${ROTAS.filter(r => r.grupo === g).map(item)}`;
+  const fundo = GRUPOS.filter(g => g !== GRUPO_PRINCIPAL), aberto = atual && atual.grupo !== GRUPO_PRINCIPAL;
+  const nav = h`${grupo(GRUPO_PRINCIPAL)}<details class="lat-mais"${aberto ? cru(' open') : ''}><summary>Aprofundar</summary>${fundo.map(grupo)}</details>`;
   return '<!doctype html>\n' + h`<html lang="pt-BR" class="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
 <title>SDR David Place2u${titulo ? ' · ' + titulo : ''}</title>
 <link rel="stylesheet" href="/app.css">${nome && temArquivo(`telas/${nome}.css`) ? h`<link rel="stylesheet" href="/telas/${nome}.css">` : ''}

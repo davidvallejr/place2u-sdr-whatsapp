@@ -1,13 +1,15 @@
 // Tabela única de rotas: o servidor registra as telas daqui e a barra lateral é desenhada daqui.
 // post: true libera POST de formulário na rota (só a tela Alimentar).
-export const GRUPOS = ['Central', 'Operação', 'Comercial', 'Direção', 'Empresa'];
+export const GRUPOS = ['Principal', 'Detalhes da Central', 'Operação', 'Comercial', 'Direção', 'Empresa'];
+/** Só o grupo Principal fica à vista no menu; os outros ficam em "Aprofundar" (recolhido, abre sozinho quando a tela atual está lá). */
+export const GRUPO_PRINCIPAL = 'Principal';
 export const ROTAS = [
-  { rota: '/', titulo: 'Central de comando', grupo: 'Central', icone: 'casa', arquivo: 'telas/central.mjs' },
-  { rota: '/central/agenda', titulo: 'Agenda dos closers', grupo: 'Central', icone: 'calendario', arquivo: 'telas/central-agenda.mjs' },
-  { rota: '/central/reunioes', titulo: 'Reuniões', grupo: 'Central', icone: 'lista', arquivo: 'telas/central-reunioes.mjs' },
-  { rota: '/central/funil', titulo: 'Funil por etapa', grupo: 'Central', icone: 'funil', arquivo: 'telas/central-funil.mjs' },
-  { rota: '/central/david', titulo: 'Resultados do SDR David', grupo: 'Central', icone: 'raio', arquivo: 'telas/central-david.mjs' },
-  { rota: '/central/inteligencia', titulo: 'Inteligência do SDR IA', grupo: 'Central', icone: 'pulso', arquivo: 'telas/central-inteligencia.mjs' },
+  { rota: '/', titulo: 'Início', grupo: 'Principal', icone: 'casa', arquivo: 'telas/central.mjs' },
+  { rota: '/central/agenda', titulo: 'Agenda', grupo: 'Principal', icone: 'calendario', arquivo: 'telas/central-agenda.mjs' },
+  { rota: '/central/reunioes', titulo: 'Reuniões', grupo: 'Detalhes da Central', icone: 'lista', arquivo: 'telas/central-reunioes.mjs' },
+  { rota: '/central/funil', titulo: 'Funil por etapa', grupo: 'Detalhes da Central', icone: 'funil', arquivo: 'telas/central-funil.mjs' },
+  { rota: '/central/david', titulo: 'Resultados', grupo: 'Principal', icone: 'raio', arquivo: 'telas/central-david.mjs' },
+  { rota: '/central/inteligencia', titulo: 'Inteligência', grupo: 'Principal', icone: 'pulso', arquivo: 'telas/central-inteligencia.mjs' },
   { rota: '/visao-geral', titulo: 'Visão geral do Oráculo', grupo: 'Operação', icone: 'pulso', arquivo: 'telas/visao-geral.mjs' },
   { rota: '/atendimento', titulo: 'Atendimento 24/7', grupo: 'Operação', icone: 'chat', arquivo: 'telas/atendimento.mjs' },
   { rota: '/qualificacao', titulo: 'Qualificação (ICP)', grupo: 'Operação', icone: 'alvo', arquivo: 'telas/qualificacao.mjs' },

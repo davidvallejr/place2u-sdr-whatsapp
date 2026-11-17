@@ -259,3 +259,9 @@ table.agenda-central td.cel-conflito { background: hsl(var(--destructive) / .18)
 .form-central { margin: 4px 0 14px; gap: 14px; } .sel-central { font-size: 13px; } .sel-central select { margin-left: 4px; background: hsl(var(--card)); color: inherit; border: 1px solid hsl(var(--border)); border-radius: 6px; padding: 3px 6px; }
 .ocup { white-space: nowrap; font-size: 12.5px; }
 table.agenda-central td.cel-google { background: hsl(var(--muted) / .7); } .google { color: hsl(var(--muted-foreground)); font-size: 11.5px; }
+/* menu simples: Principal à vista, o resto em "Aprofundar" */
+.lat-mais { margin-top: 10px; border-top: 1px solid hsl(227 30% 18%); padding-top: 4px; }
+.lat-mais > summary { cursor: pointer; list-style: none; font-size: 12.5px; color: hsl(var(--sidebar-label)); padding: 10px 10px 4px; user-select: none; }
+.lat-mais > summary::before { content: '▸ '; } .lat-mais[open] > summary::before { content: '▾ '; }
+.lat-mais > summary::-webkit-details-marker { display: none; }
+.kpi-link { display: block; color: inherit; } .kpi-link:hover .cartao { border-color: hsl(var(--primary) / .6); } .kpi-link .kpi-topo::after { content: ' →'; color: hsl(var(--muted-foreground)); }
