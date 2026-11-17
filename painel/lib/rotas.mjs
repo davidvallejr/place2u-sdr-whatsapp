@@ -7,6 +7,7 @@ export const ROTAS = [
   { rota: '/central/reunioes', titulo: 'Reuniões', grupo: 'Central', icone: 'lista', arquivo: 'telas/central-reunioes.mjs' },
   { rota: '/central/funil', titulo: 'Funil por etapa', grupo: 'Central', icone: 'funil', arquivo: 'telas/central-funil.mjs' },
   { rota: '/central/david', titulo: 'Resultados do SDR David', grupo: 'Central', icone: 'raio', arquivo: 'telas/central-david.mjs' },
+  { rota: '/central/inteligencia', titulo: 'Inteligência do SDR IA', grupo: 'Central', icone: 'pulso', arquivo: 'telas/central-inteligencia.mjs' },
   { rota: '/visao-geral', titulo: 'Visão geral do radar', grupo: 'Operação', icone: 'pulso', arquivo: 'telas/visao-geral.mjs' },
   { rota: '/atendimento', titulo: 'Atendimento 24/7', grupo: 'Operação', icone: 'chat', arquivo: 'telas/atendimento.mjs' },
   { rota: '/qualificacao', titulo: 'Qualificação (ICP)', grupo: 'Operação', icone: 'alvo', arquivo: 'telas/qualificacao.mjs' },

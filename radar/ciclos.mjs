@@ -82,6 +82,12 @@ const dataBR = d => d ? d.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_P
 /** Bloco para o prompt: números prontos (o modelo cita, não recalcula) + o que falta. Vazio se não há conta nenhuma. */
 export function texto(c) {
   if (!c || !c.chaves.length) return c?.faltam?.length && c.entrada && Object.values(c.entrada).some(v => v != null) ? `## Contas do lead\nAinda não dá pra calcular nada com segurança. Para a próxima conta, falta (pergunte UMA coisa por vez, de forma natural): ${c.faltam.slice(0, 2).join('; ')}.` : '';
+  const L = linhas(c);
+  return `## Contas do lead (calculadas pelo sistema com os números que ELE disse; método Place Sprints)\n${L.map(x => '- ' + x).join('\n')}\nComo usar: cite no máximo UMA conta por mensagem, com o número exato daqui (não recalcule, não arredonde diferente, não invente outro número). Mostre o que o número significa pra ele e puxe para a conversa de 15 min com o especialista ("na call a gente faz isso pros teus outros produtos"). Se algo está como PREMISSA ou PARCIAL, diga que é estimativa.${c.faltam.length ? `\nFalta para fechar a conta (pergunte UMA coisa, só se couber): ${c.faltam.slice(0, 2).join('; ')}.` : ''}`;
+}
+/** As contas em frases curtas (sem instrução ao modelo): briefing do closer, notas da reunião, painel. */
+export function linhas(c) {
+  if (!c || !c.chaves?.length) return [];
   const e = c.entrada, L = [];
   const nome = e.produto ? ` (${e.produto})` : '';
   if (c.estoque) { const s = c.estoque;
@@ -96,7 +102,12 @@ export function texto(c) {
       if (m.roasAlvo) L.push(`Para lucrar ${(e.lucroDesejado * 100).toLocaleString('pt-BR')}%: no máximo ${m.pctMaxAds.toLocaleString('pt-BR')}% do preço em Ads (${brl(m.adsPorVenda)} por venda) → ROAS alvo ${m.roasAlvo.toLocaleString('pt-BR')}.`);
       if (m.situacaoAds) L.push(`Com o ROAS atual de ${e.roasAtual.toLocaleString('pt-BR')}, sobra ${brl(m.lucroComRoasAtual)} por venda: ${m.situacaoAds === 'prejuizo' ? 'está pagando para vender (abaixo do equilíbrio)' : m.situacaoAds === 'lucro_abaixo_do_alvo' ? 'dá lucro, mas abaixo do que ele quer' : m.situacaoAds === 'lucro' ? 'dá lucro (acima do equilíbrio)' : 'dentro do alvo'}.`); } }
   if (c.caixa) L.push(`Ciclo de caixa: recebe em ${dias(c.caixa.receber)} + estoque parado ${dias(c.caixa.estoqueDias)} − paga o fornecedor em ${dias(c.caixa.pagar)} = ${dias(c.caixa.ciclo)} financiando a operação do próprio bolso${c.caixa.ciclo > 0 ? ' (por isso vender mais pode apertar o caixa)' : ''}.`);
-  return `## Contas do lead (calculadas pelo sistema com os números que ELE disse; método Place Sprints)\n${L.map(x => '- ' + x).join('\n')}\nComo usar: cite no máximo UMA conta por mensagem, com o número exato daqui (não recalcule, não arredonde diferente, não invente outro número). Mostre o que o número significa pra ele e puxe para a conversa de 15 min com o especialista ("na call a gente faz isso pros teus outros produtos"). Se algo está como PREMISSA ou PARCIAL, diga que é estimativa.${c.faltam.length ? `\nFalta para fechar a conta (pergunte UMA coisa, só se couber): ${c.faltam.slice(0, 2).join('; ')}.` : ''}`;
+  return L;
+}
+/** Dinheiro na mesa: venda em risco ou prejuízo por venda nos anúncios (para priorizar o lead). */
+export function urgencia(c) {
+  if (!c) return null; const risco = c.estoque?.risco || 0, perdaAds = c.margem?.situacaoAds === 'prejuizo' ? Math.abs(c.margem.lucroComRoasAtual || 0) : 0, semMargem = !!c.margem?.semMargem;
+  return risco >= 2000 || perdaAds > 0 || semMargem ? { risco, perdaAds, semMargem } : null;
 }
 
 /** Números citáveis (para o filtro de preço não confundir conta do lead com preço da Place2u). */

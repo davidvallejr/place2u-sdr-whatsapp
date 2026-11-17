@@ -63,3 +63,4 @@ radar/voz/*.opus
 __pycache__/
 *.bak*
 radar/claude.env
+radar/agenda-google.json
