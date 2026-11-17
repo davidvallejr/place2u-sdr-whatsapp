@@ -654,10 +654,15 @@ const SCHEMA_CARR = JSON.stringify({ type: 'object', additionalProperties: false
   pergunta: { type: 'string', description: 'pergunta para o lead responder com o caso dele, até 110 caracteres' },
 }, required: ['titulo', 'gancho', 'passos', 'fechamento', 'pergunta'] });
 const numBR = t => Number(String(t).replace(/\./g, '').replace(',', '.'));
-function contaConfere(txt) { // confere toda conta "a op b = c" do texto; false se alguma estiver errada
-  for (const m of String(txt || '').matchAll(/(\d[\d.]*(?:,\d+)?)\s*([÷×x*\/+−-])\s*(\d[\d.]*(?:,\d+)?)\s*=\s*(?:R\$\s*)?(\d[\d.]*(?:,\d+)?)/g)) {
-    const a = numBR(m[1]), b = numBR(m[3]), c = numBR(m[4]), op = m[2]; const v = /[÷\/]/.test(op) ? a / b : /[×x*]/.test(op) ? a * b : op === '+' ? a + b : a - b;
-    if (!Number.isFinite(v) || Math.abs(v - c) > Math.max(0.6, Math.abs(c) * 0.02)) return false;
+function contaConfere(txt) { // confere as contas do texto ("a op b op c = d = e", com parênteses, R$ e %); false se alguma estiver errada
+  const valor = seg => { let t = String(seg).replace(/R\$\s*/g, '').trim(), pct = /%\s*$/.test(t); t = t.replace(/%\s*$/, '').trim(); if (!t) return null;
+    const js = t.replace(/(\d[\d.]*(?:,\d+)?)/g, n => String(numBR(n))).replace(/[×x*]/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
+    if (!/^[\d.\s()+\-*/]+$/.test(js) || !/\d/.test(js)) return null; try { const v = Function('"use strict";return (' + js + ')')(); return Number.isFinite(v) ? { v, pct } : null; } catch { return null; } };
+  for (const m of String(txt || '').matchAll(/[\d(][\d.,\s()+\-−×x*÷\/=%R$]*=[\d.,\s()+\-−×x*÷\/=%R$]*\d%?/g)) {
+    const partes = m[0].split('=').map(valor); if (partes.some(x => x === null) || partes.length < 2) continue; // trecho que não é só conta: não julga
+    for (let k = 1; k < partes.length; k++) { const a = partes[k - 1].v, b = partes[k].v, tol = x => Math.max(0.6, Math.abs(x) * 0.02);
+      const igual = Math.abs(a - b) <= tol(b) || (partes[k].pct && Math.abs(a * 100 - b) <= tol(b)) || (partes[k - 1].pct && Math.abs(a - b * 100) <= tol(a));
+      if (!igual) return false; }
   }
   return true;
 }
