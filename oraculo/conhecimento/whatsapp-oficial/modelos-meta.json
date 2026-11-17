@@ -1,0 +1,85 @@
+{
+ "_leia": "Modelos para aprovar na Meta (WhatsApp Manager > Modelos de mensagem, ou API /message_templates). Só eles podem abrir conversa ou falar com quem está há mais de 24 h sem responder. Variáveis {{n}} em ordem; 'uso' diz de onde vem cada uma. Validar: node oficial.mjs --autoteste",
+ "modelos": [
+  {
+   "name": "p2u_abertura_v1", "language": "pt_BR", "category": "MARKETING", "quando": "D0 · primeiro contato com lead que pediu informação (formulário, anúncio, evento)",
+   "uso": ["primeiro nome", "nome da loja ou do produto"],
+   "components": [
+    { "type": "BODY", "text": "Oi, {{1}}! Aqui é o David, da Place2u. Vi que você quer vender mais nos marketplaces com a {{2}}. Posso te mostrar em 2 minutos por onde começar?", "example": { "body_text": [["Carla", "Loja da Carla"]] } },
+    { "type": "FOOTER", "text": "Place2u · consultoria de marketplaces" },
+    { "type": "BUTTONS", "buttons": [{ "type": "QUICK_REPLY", "text": "Quero ver" }, { "type": "QUICK_REPLY", "text": "Agora não" }] }
+   ]
+  },
+  {
+   "name": "p2u_retomada_d1", "language": "pt_BR", "category": "MARKETING", "quando": "D1 · lead conversou e sumiu (régua de follow-up)",
+   "uso": ["primeiro nome", "nome da loja"],
+   "components": [
+    { "type": "BODY", "text": "Oi, {{1}}! Ficou alguma dúvida do que a gente conversou? Se preferir, um especialista te mostra em 15 minutos como isso fica na {{2}}, sem compromisso.", "example": { "body_text": [["Carla", "Loja da Carla"]] } },
+    { "type": "BUTTONS", "buttons": [{ "type": "QUICK_REPLY", "text": "Ver horários" }, { "type": "QUICK_REPLY", "text": "Tenho uma dúvida" }, { "type": "QUICK_REPLY", "text": "Agora não" }] }
+   ]
+  },
+  {
+   "name": "p2u_retomada_d3_horarios", "language": "pt_BR", "category": "MARKETING", "quando": "D3 · oferece 2 horários (o que mais vira agendamento na análise de cadência)",
+   "uso": ["primeiro nome", "nome da loja", "horário 1 (ex.: hoje às 17h)", "horário 2 (ex.: amanhã às 10h)"],
+   "components": [
+    { "type": "BODY", "text": "Oi, {{1}}! Separei dois horários com o especialista para olhar a {{2}} com você: {{3}} ou {{4}}. Qual fica melhor?", "example": { "body_text": [["Carla", "Loja da Carla", "hoje às 17h", "amanhã às 10h"]] } },
+    { "type": "BUTTONS", "buttons": [{ "type": "QUICK_REPLY", "text": "Primeiro horário" }, { "type": "QUICK_REPLY", "text": "Segundo horário" }, { "type": "QUICK_REPLY", "text": "Outro horário" }] }
+   ]
+  },
+  {
+   "name": "p2u_retomada_d5_case", "language": "pt_BR", "category": "MARKETING", "quando": "D5 · prova do mesmo nicho (case real pelo nome)",
+   "uso": ["primeiro nome", "cliente do case", "resultado do case em poucas palavras", "nome da loja"],
+   "components": [
+    { "type": "BODY", "text": "Oi, {{1}}! A {{2}}, cliente nossa do mesmo segmento, {{3}}. Faz sentido olhar um caminho parecido para a {{4}} nos próximos dias?", "example": { "body_text": [["Carla", "Yoyo Brinquedos", "saiu de 16 mil para 49 mil por mês na Shopee", "Loja da Carla"]] } },
+    { "type": "BUTTONS", "buttons": [{ "type": "QUICK_REPLY", "text": "Quero entender" }, { "type": "QUICK_REPLY", "text": "Agora não" }] }
+   ]
+  },
+  {
+   "name": "p2u_retomada_d8_dica", "language": "pt_BR", "category": "MARKETING", "quando": "D8 · entrega algo útil sem pedir nada",
+   "uso": ["primeiro nome", "nicho ou canal", "a dica (1 frase)"],
+   "components": [
+    { "type": "BODY", "text": "Oi, {{1}}! Uma dica rápida para quem vende {{2}}: {{3}}\n\nQuer que o especialista olhe isso na sua loja em 15 minutos?", "example": { "body_text": [["Carla", "moda infantil", "no título, coloque a idade e a ocasião (ex.: vestido aniversário 2 anos); é assim que a mãe busca."]] } },
+    { "type": "BUTTONS", "buttons": [{ "type": "QUICK_REPLY", "text": "Quero" }, { "type": "QUICK_REPLY", "text": "Agora não" }] }
+   ]
+  },
+  {
+   "name": "p2u_retomada_d12_porta_aberta", "language": "pt_BR", "category": "MARKETING", "quando": "D12 · último toque da régua, sem pressão",
+   "uso": ["primeiro nome", "nome da loja"],
+   "components": [
+    { "type": "BODY", "text": "Oi, {{1}}! Não vou mais insistir por aqui. Quando quiser retomar o plano para a {{2}}, é só responder esta mensagem. Boas vendas!", "example": { "body_text": [["Carla", "Loja da Carla"]] } },
+    { "type": "BUTTONS", "buttons": [{ "type": "QUICK_REPLY", "text": "Quero retomar" }] }
+   ]
+  },
+  {
+   "name": "p2u_reuniao_confirmada", "language": "pt_BR", "category": "UTILITY", "quando": "logo depois de agendar",
+   "uso": ["primeiro nome", "dia (ex.: quarta, 18/11)", "hora (ex.: 10h)", "nome do especialista"],
+   "components": [
+    { "type": "BODY", "text": "Reunião confirmada, {{1}}: {{2}} às {{3}} com {{4}}, especialista da Place2u. Ele vai te chamar por outro número para mandar o link da reunião, pode salvar que é ele.", "example": { "body_text": [["Carla", "quarta, 18/11", "10h", "Luis Fernando"]] } },
+    { "type": "BUTTONS", "buttons": [{ "type": "QUICK_REPLY", "text": "Combinado" }, { "type": "QUICK_REPLY", "text": "Preciso remarcar" }] }
+   ]
+  },
+  {
+   "name": "p2u_reuniao_lembrete", "language": "pt_BR", "category": "UTILITY", "quando": "no dia da reunião (manhã) ou 1 h antes",
+   "uso": ["primeiro nome", "hora", "nome do especialista"],
+   "components": [
+    { "type": "BODY", "text": "Oi, {{1}}! Lembrete: hoje às {{2}} é a sua conversa com {{3}}, especialista da Place2u. Está confirmado?", "example": { "body_text": [["Carla", "10h", "Luis Fernando"]] } },
+    { "type": "BUTTONS", "buttons": [{ "type": "QUICK_REPLY", "text": "Confirmo" }, { "type": "QUICK_REPLY", "text": "Preciso remarcar" }] }
+   ]
+  },
+  {
+   "name": "p2u_reuniao_remarcada", "language": "pt_BR", "category": "UTILITY", "quando": "depois de remarcar",
+   "uso": ["primeiro nome", "dia", "hora", "nome do especialista"],
+   "components": [
+    { "type": "BODY", "text": "Pronto, {{1}}: a sua conversa ficou para {{2}} às {{3}} com {{4}}. Ele vai te chamar por outro número para mandar o link.", "example": { "body_text": [["Carla", "quinta, 19/11", "15h", "Luis Fernando"]] } }
+   ]
+  },
+  {
+   "name": "p2u_reuniao_falta", "language": "pt_BR", "category": "UTILITY", "quando": "lead não apareceu (no-show)",
+   "uso": ["primeiro nome", "hora da reunião"],
+   "components": [
+    { "type": "BODY", "text": "Oi, {{1}}! O especialista te esperou hoje às {{2}}. Aconteceu algum imprevisto? Se quiser, a gente remarca.", "example": { "body_text": [["Carla", "10h"]] } },
+    { "type": "BUTTONS", "buttons": [{ "type": "QUICK_REPLY", "text": "Remarcar" }, { "type": "QUICK_REPLY", "text": "Agora não" }] }
+   ]
+  }
+ ]
+}

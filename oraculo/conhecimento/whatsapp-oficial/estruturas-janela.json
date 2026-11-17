@@ -1,0 +1,98 @@
+{
+ "_leia": "Mensagens pré-moldadas para DEPOIS que o cliente responde (janela de 24 h aberta: pode texto livre, botões e listas). Formato da Cloud API (interactive). 'respostas' diz para onde cada toque leva e o que vai para o CRM (valores iguais às opções dos campos). '{{...}}' é preenchido pelo Oráculo na hora. Texto livre do lead (sem tocar botão) continua com o Oráculo, que usa a estrutura como roteiro.",
+ "entradas": {
+  "p2u_abertura_v1:Quero ver": "jan_canal",
+  "p2u_abertura_v1:Agora não": "jan_agora_nao",
+  "p2u_retomada_d1:Ver horários": "jan_convite",
+  "p2u_retomada_d1:Tenho uma dúvida": "jan_duvida",
+  "p2u_retomada_d1:Agora não": "jan_agora_nao",
+  "p2u_retomada_d3_horarios:Primeiro horário": "agendar:1",
+  "p2u_retomada_d3_horarios:Segundo horário": "agendar:2",
+  "p2u_retomada_d3_horarios:Outro horário": "jan_convite",
+  "p2u_retomada_d5_case:Quero entender": "jan_canal",
+  "p2u_retomada_d5_case:Agora não": "jan_agora_nao",
+  "p2u_retomada_d8_dica:Quero": "jan_convite",
+  "p2u_retomada_d8_dica:Agora não": "jan_agora_nao",
+  "p2u_retomada_d12_porta_aberta:Quero retomar": "jan_canal",
+  "p2u_reuniao_confirmada:Combinado": "confirmar",
+  "p2u_reuniao_confirmada:Preciso remarcar": "jan_convite",
+  "p2u_reuniao_lembrete:Confirmo": "confirmar",
+  "p2u_reuniao_lembrete:Preciso remarcar": "jan_convite",
+  "p2u_reuniao_falta:Remarcar": "jan_convite",
+  "p2u_reuniao_falta:Agora não": "jan_agora_nao"
+ },
+ "estruturas": [
+  {
+   "id": "jan_canal", "objetivo": "1ª pergunta do diagnóstico: onde ele vende hoje",
+   "mensagem": { "type": "list", "body": { "text": "Que bom! Para eu te mostrar o caminho certo, me conta: onde você vende hoje?" }, "action": { "button": "Escolher canal", "sections": [{ "title": "Canais", "rows": [
+    { "id": "canal_ml", "title": "Mercado Livre" }, { "id": "canal_shopee", "title": "Shopee" }, { "id": "canal_amazon", "title": "Amazon" }, { "id": "canal_magalu", "title": "Magazine Luiza" },
+    { "id": "canal_outros", "title": "Outro marketplace" }, { "id": "canal_nenhum", "title": "Ainda não vendo", "description": "Tenho produto e quero começar" } ] }] } },
+   "respostas": {
+    "canal_ml": { "proxima": "jan_faturamento", "crm": { "Já vende nos marketplaces? Se sim, quais?": "Mercado Livre" } },
+    "canal_shopee": { "proxima": "jan_faturamento", "crm": { "Já vende nos marketplaces? Se sim, quais?": "Shopee" } },
+    "canal_amazon": { "proxima": "jan_faturamento", "crm": { "Já vende nos marketplaces? Se sim, quais?": "Amazon" } },
+    "canal_magalu": { "proxima": "jan_faturamento", "crm": { "Já vende nos marketplaces? Se sim, quais?": "Magazine Luiza" } },
+    "canal_outros": { "proxima": "jan_faturamento", "crm": { "Já vende nos marketplaces? Se sim, quais?": "Outros" } },
+    "canal_nenhum": { "proxima": "jan_dor", "crm": { "Já vende nos marketplaces? Se sim, quais?": "Ainda não vendo nos marketplaces", "Faturamento mensal?": "Até R$ 7.000" } }
+   }
+  },
+  {
+   "id": "jan_faturamento", "objetivo": "tamanho da operação (define o produto e o especialista)",
+   "mensagem": { "type": "list", "body": { "text": "E quanto a loja fatura por mês, mais ou menos?" }, "footer": { "text": "Fica só entre a gente" }, "action": { "button": "Escolher faixa", "sections": [{ "title": "Faturamento mensal", "rows": [
+    { "id": "fat_7", "title": "Até R$ 7 mil" }, { "id": "fat_40", "title": "R$ 7 mil a 40 mil" }, { "id": "fat_100", "title": "R$ 40 mil a 100 mil" },
+    { "id": "fat_300", "title": "R$ 100 mil a 300 mil" }, { "id": "fat_1m", "title": "R$ 300 mil a 1 milhão" }, { "id": "fat_1mp", "title": "Acima de R$ 1 milhão" } ] }] } },
+   "respostas": {
+    "fat_7": { "proxima": "jan_dor", "crm": { "Faturamento mensal?": "Até R$ 7.000" } },
+    "fat_40": { "proxima": "jan_dor", "crm": { "Faturamento mensal?": "R$ 7 Mil a R$40 Mil" } },
+    "fat_100": { "proxima": "jan_dor", "crm": { "Faturamento mensal?": "R$ 40 Mil a R$ 100 Mil" } },
+    "fat_300": { "proxima": "jan_dor", "crm": { "Faturamento mensal?": "R$100 Mil a R$300 Mil" } },
+    "fat_1m": { "proxima": "jan_dor", "crm": { "Faturamento mensal?": "R$300 Mil a R$1 Milhão" } },
+    "fat_1mp": { "proxima": "jan_dor", "crm": { "Faturamento mensal?": "Acima de R$ 1 Milhão" } }
+   }
+  },
+  {
+   "id": "jan_dor", "objetivo": "a dor principal (o Oráculo usa para escolher case e framework)",
+   "mensagem": { "type": "list", "body": { "text": "Última: o que mais trava as vendas hoje?" }, "action": { "button": "Escolher", "sections": [{ "title": "O que trava", "rows": [
+    { "id": "dor_paradas", "title": "Vendas paradas", "description": "Vendia e caiu, ou não sai do lugar" }, { "id": "dor_ads", "title": "Ads sem retorno", "description": "Gasto com anúncio e não volta" },
+    { "id": "dor_comecar", "title": "Não sei por onde começar" }, { "id": "dor_margem", "title": "Vendo, mas sobra pouco", "description": "Margem baixa, taxas e frete" },
+    { "id": "dor_tempo", "title": "Falta tempo ou equipe" }, { "id": "dor_outra", "title": "Outra coisa", "description": "Me conta em uma frase" } ] }] } },
+   "respostas": {
+    "dor_paradas": { "proxima": "jan_valor", "crm": { "DOR": "Vendas paradas ou em queda" } },
+    "dor_ads": { "proxima": "jan_valor", "crm": { "DOR": "Ads sem retorno" } },
+    "dor_comecar": { "proxima": "jan_valor", "crm": { "DOR": "Não sabe por onde começar nos marketplaces" } },
+    "dor_margem": { "proxima": "jan_valor", "crm": { "DOR": "Vende, mas a margem é baixa" } },
+    "dor_tempo": { "proxima": "jan_valor", "crm": { "DOR": "Falta de tempo ou equipe para operar" } },
+    "dor_outra": { "proxima": "texto_livre", "crm": {} }
+   }
+  },
+  {
+   "id": "jan_valor", "objetivo": "entregar valor antes de pedir a reunião (texto do Oráculo + 1 case do nicho ou 1 imagem/carrossel do framework da dor)",
+   "mensagem": { "type": "oraculo", "roteiro": "Em 2 a 4 frases: mostre que entendeu a dor (com o canal e a faixa que ele escolheu), dê UMA ideia prática para o caso dele e cite UM case real do mesmo nicho/canal. Pode anexar a imagem ou o carrossel do framework da dor. Termine chamando para o convite." },
+   "respostas": { "_": { "proxima": "jan_convite" } }
+  },
+  {
+   "id": "jan_convite", "objetivo": "convite com 2 horários (o que mais virou agendamento)",
+   "mensagem": { "type": "button", "body": { "text": "Quer ver isso aplicado na sua loja? Em 15 minutos o especialista te mostra o caminho. Tenho estes horários:" }, "action": { "buttons": [
+    { "type": "reply", "reply": { "id": "horario_1", "title": "{{horario_1}}" } }, { "type": "reply", "reply": { "id": "horario_2", "title": "{{horario_2}}" } }, { "type": "reply", "reply": { "id": "horario_outro", "title": "Outro horário" } } ] } },
+   "respostas": {
+    "horario_1": { "proxima": "agendar:1" }, "horario_2": { "proxima": "agendar:2" },
+    "horario_outro": { "proxima": "texto_livre", "dica": "pergunte o melhor dia e período e ofereça 2 opções" }
+   }
+  },
+  {
+   "id": "jan_agora_nao", "objetivo": "respeitar o 'agora não' sem perder o lead",
+   "mensagem": { "type": "button", "body": { "text": "Sem problema! Quando é um momento melhor para eu te chamar?" }, "action": { "buttons": [
+    { "type": "reply", "reply": { "id": "depois_7", "title": "Daqui 1 semana" } }, { "type": "reply", "reply": { "id": "depois_30", "title": "Mês que vem" } }, { "type": "reply", "reply": { "id": "sem_interesse", "title": "Não tenho interesse" } } ] } },
+   "respostas": {
+    "depois_7": { "proxima": "pausar:7", "crm": { "Objeção": "Timing/prioridade" } },
+    "depois_30": { "proxima": "pausar:30", "crm": { "Objeção": "Timing/prioridade" } },
+    "sem_interesse": { "proxima": "opt_out", "crm": { "Objeção": "Necessidade/faço sozinho" } }
+   }
+  },
+  {
+   "id": "jan_duvida", "objetivo": "abrir espaço para a dúvida (o Oráculo responde com a base)",
+   "mensagem": { "type": "text", "text": { "body": "Claro! Manda a sua dúvida aqui, pode ser por áudio também. 🙂" } },
+   "respostas": { "_": { "proxima": "texto_livre" } }
+  }
+ ]
+}
