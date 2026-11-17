@@ -62,3 +62,4 @@ radar/voz/*.ogg
 radar/voz/*.opus
 __pycache__/
 *.bak*
+radar/claude.env
