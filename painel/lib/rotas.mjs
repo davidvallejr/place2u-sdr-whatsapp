@@ -7,6 +7,7 @@ export const ROTAS = [
   { rota: '/', titulo: 'Início', grupo: 'Principal', icone: 'casa', arquivo: 'telas/central.mjs' },
   { rota: '/central/agenda', titulo: 'Agenda', grupo: 'Principal', icone: 'calendario', arquivo: 'telas/central-agenda.mjs' },
   { rota: '/central/reunioes', titulo: 'Reuniões', grupo: 'Detalhes da Central', icone: 'lista', arquivo: 'telas/central-reunioes.mjs' },
+  { rota: '/central/mentor', titulo: 'Mentor de negociação', grupo: 'Detalhes da Central', icone: 'bussola', arquivo: 'telas/central-mentor.mjs', post: true },
   { rota: '/central/comparativo', titulo: 'Oráculo × SDR humana', grupo: 'Detalhes da Central', icone: 'grafico', arquivo: 'telas/central-comparativo.mjs' },
   { rota: '/central/ligacoes', titulo: 'Ligações pedidas', grupo: 'Detalhes da Central', icone: 'pessoas', arquivo: 'telas/central-ligacoes.mjs' },
   { rota: '/central/auditoria', titulo: 'Auditoria das conversas', grupo: 'Detalhes da Central', icone: 'lupa', arquivo: 'telas/central-auditoria.mjs', post: true },

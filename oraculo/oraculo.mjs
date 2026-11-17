@@ -15,7 +15,8 @@ import { fileURLToPath } from 'node:url';
 import * as CICLOS from './ciclos.mjs';
 import * as MEROV from './merovingio.mjs';
 import * as SEM from './semantica.mjs';
-import * as VEND from './vendedor.mjs'; // ritmo do vendedor (ciclo, reuniões por venda, projeção) e resumo do dia no WhatsApp dele // busca por significado (embeddings): framework e case pelo sentido da conversa // Merovíngio: mede o que funciona (escada de evidência) e devolve o fator que faz o Oráculo evoluir // contas do Place Sprints (estoque, margem, ROAS, caixa) com os números que o lead disse
+import * as VEND from './vendedor.mjs';
+import * as MENTOR from './mentor.mjs'; // mentor de negociação: plano de fechamento para o vendedor (mensagem, áudio, vídeo bolinha, gatilhos) // ritmo do vendedor (ciclo, reuniões por venda, projeção) e resumo do dia no WhatsApp dele // busca por significado (embeddings): framework e case pelo sentido da conversa // Merovíngio: mede o que funciona (escada de evidência) e devolve o fator que faz o Oráculo evoluir // contas do Place Sprints (estoque, margem, ROAS, caixa) com os números que o lead disse
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > -1 ? process.argv[i + 1] : d; };
@@ -63,6 +64,7 @@ const CFG = {
   sorteioPct: env.SORTEIO_ORACULO_PCT === undefined || env.SORTEIO_ORACULO_PCT === '' ? 50 : +env.SORTEIO_ORACULO_PCT, resgateH: +env.SORTEIO_RESGATE_H || 2, // sorteio dos leads novos: % que fica só com o Oráculo (0 desliga); grupo humano sem resposta em N h é socorrido
   sdrsLigacao: (env.SDRS_LIGACAO || 'Gabriela Rezende, Rayssa Silva, Julia Aguiar').split(',').map(x => x.trim()).filter(Boolean), // quem recebe as ligações que o Oráculo passa
   resumoHoras: (env.RESUMO_HORAS || '8,11,14,16').split(',').map(Number).filter(n => n >= 0 && n < 24), resumoDias: (env.RESUMO_DIAS || '1,2,3,4,5').split(',').map(Number), // resumo do dia no WhatsApp de cada vendedor (horas e dias da semana: 0=dom)
+  mentorHora: +(env.MENTOR_HORA ?? 9), mentorPorVendedor: +env.MENTOR_POR_VENDEDOR || 3, mentorMaxDia: +env.MENTOR_MAX_DIA || 40, mentorNota: env.MENTOR_NOTA_CRM !== 'nao', // mentor de negociação: hora do envio diário, negócios por vendedor, teto do dia, nota no negócio do CRM
   semantica: env.SEMANTICA !== 'nao', concorrencia: Math.max(1, +env.CONCORRENCIA || 3), // conversas pensadas ao mesmo tempo (o envio segue um a um, no ritmo)
   fwImgDia: +env.FW_IMG_DIA || 3, frameworkSempre: env.FRAMEWORK_SEMPRE !== 'nao', // toda resposta ensina um framework (FRAMEWORK_SEMPRE=nao volta ao modo por tema) maxHora: +env.MAX_POR_HORA || 40, maxConvDia: +env.MAX_POR_CONVERSA_DIA || 5, maxRespostaHora: +env.MAX_RESPOSTA_HORA || 40, maxRespostasConvDia: +env.MAX_RESPOSTAS_CONVERSA_DIA || 80, ativaMin: +env.CONVERSA_ATIVA_MIN || 90, ativaJanelaH: +env.CONVERSA_ATIVA_JANELA_H || 3, // conversa ativa: lead respondendo agora → o Oráculo continua respondendo a qualquer hora (texto, framework, imagem)
   webhookBF: env.SHEET_WEBHOOK_BF || '',
@@ -116,7 +118,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--saude', '--resumo-vendedor', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--saude', '--resumo-vendedor', '--mentor', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 const salvar = () => { if (MODO_MANUAL) return; fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1)); }; // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
 const LOG = path.join(HERE, 'log');
@@ -540,7 +542,7 @@ function gerarA(prompt, opts = {}) { // igual a gerar(), sem travar o processo: 
   if (process.env.MOSTRAR_PROMPT) return Promise.resolve(gerar(prompt, opts));
   const ferramentas = opts.web ? ['--tools', 'WebFetch', 'WebSearch', '--allowedTools', 'WebFetch', 'WebSearch'] : ['--tools', ''];
   return new Promise((ok, falha) => {
-    const f = spawn('claude', ['-p', '--model', CFG.modelo, '--output-format', 'json', '--no-session-persistence', ...ferramentas, '--json-schema', SCHEMA, '--system-prompt-file', SYSTEM_FILE, prompt], { cwd: HERE }); let so = '', se = '';
+    const f = spawn('claude', ['-p', '--model', CFG.modelo, '--output-format', 'json', '--no-session-persistence', ...ferramentas, '--json-schema', opts.schema || SCHEMA, '--system-prompt-file', SYSTEM_FILE, prompt], { cwd: HERE }); let so = '', se = '';
     const t = setTimeout(() => { f.kill(); falha(new Error('claude -p timeout')); }, opts.web ? 360_000 : 240_000);
     f.stdout.on('data', d => { so += d; }); f.stderr.on('data', d => { se += d; }); f.on('error', e => { clearTimeout(t); falha(e); });
     f.on('close', () => { clearTimeout(t); try { const out = JSON.parse(so); contarCusto(out); if (out.is_error) throw new Error('claude -p: ' + out.result); const j = out.structured_output || (typeof out.result === 'string' ? JSON.parse(out.result.replace(/^```json|```$/g, '')) : out.result); if (j && typeof j.case_usado === 'string') j.case_usado = j.case_usado.split(' (')[0].trim() || null; if (j && Array.isArray(j.mensagens)) j.mensagens = j.mensagens.map(semTravessao); ok({ ...j, custo: out.total_cost_usd, ms: out.duration_ms }); } catch (e) { falha(new Error('claude -p sem JSON: ' + (se || so).slice(0, 200) + ' ' + e.message)); } });
@@ -1628,13 +1630,74 @@ async function resumosVendedores(forcar = null) { // 8h, 11h, 14h e 16h (RESUMO_
     const nome = u?.name || n, tel = CFG.closerFones[normNome(nome)], k = `${k0}|${normNome(nome)}`;
     if (!tel || (!forcar && estado.resumos_vendedor[k])) continue;
     try {
-      const txt = VEND.resumo(await dadosDoVendedor(nome), { hora: `${h}h`, link: 'Painel: https://sdria.playtodigital.com.br' });
+      const txt = VEND.resumo(await dadosDoVendedor(nome), { hora: `${h}h`, link: `Abrir no CRM: ${CFG.url}` });
       if (!forcar) { estado.resumos_vendedor[k] = Date.now(); salvar(); }
       if (process.argv.includes('--so-mostrar')) { console.log(`\n=== para ${nome} (${tel})\n${txt}`); continue; }
       const enviado = await alertar(txt, [tel]); log({ ev: 'resumo_vendedor', vendedor: nome, hora: h, enviado: !!enviado });
     } catch (e) { log({ ev: 'erro_resumo_vendedor', vendedor: nome, erro: String(e).slice(0, 160) }); }
   }
   for (const k of Object.keys(estado.resumos_vendedor)) if (Date.now() - estado.resumos_vendedor[k] > 3 * 864e5) delete estado.resumos_vendedor[k];
+}
+
+// ---------- mentor de negociação: o vendedor recebe o plano para fechar cada negócio (lido do CRM e do WhatsApp) ----------
+estado.mentor ||= {};
+const ETAPA_FECHAMENTO = /apresenta|proposta|negocia|aceite|pagamento/i, semTags = t => String(t || '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+\n/g, '\n').trim();
+async function dadosDoNegocio(dealId) {
+  etapasNome ||= Object.fromEntries((await GET('funnel_stages?select=id,name')).map(x => [x.id, x.name]));
+  const [d] = await GET(`deals?select=id,title,value,stage_id,status,responsible,contact_id,probability,notes,created_at,updated_at&id=eq.${dealId}`); if (!d) throw new Error('negócio não encontrado: ' + dealId);
+  const fmt = t => new Date(t).toLocaleString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const [cfv, dps, inter, acts, conv] = await Promise.all([
+    GET(`custom_field_values?select=value,custom_fields(name)&entity_id=eq.${d.id}`).catch(() => []),
+    GET(`deal_products?select=product_id&deal_id=eq.${d.id}`).catch(() => []),
+    GET(`interactions?select=type,content,created_at&deal_id=eq.${d.id}&order=created_at.desc&limit=12`).catch(() => []),
+    GET(`activities?select=type,title,status,result,date_time&deal_id=eq.${d.id}&order=date_time.desc&limit=10`).catch(() => []),
+    d.contact_id ? GET(`whatsapp_conversas?select=id,telefone,nome_contato&contact_id=eq.${d.contact_id}&order=ultima_mensagem_em.desc&limit=1`).then(x => x[0]).catch(() => null) : null,
+  ]);
+  const prods = dps.length ? (await GET(`products?select=name&id=in.(${dps.map(x => x.product_id).join(',')})`).catch(() => [])).map(x => String(x.name).trim()) : [];
+  const msgs = conv ? (await GET(`whatsapp_mensagens?select=id,direcao,tipo,conteudo,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=30`)).reverse() : [];
+  const ultMsg = msgs.length ? Date.parse(msgs[msgs.length - 1].enviada_em) : 0, ultMov = Math.max(Date.parse(d.updated_at), ultMsg);
+  const campos = {}; for (const v of cfv) if (v.value && v.custom_fields?.name) campos[v.custom_fields.name] = Array.isArray(v.value) ? v.value.join(', ') : String(v.value);
+  const nicho = campos['Nicho em que atua'] || '', canal = campos['Marketplace escolhido'] || '', txt = msgs.map(m => m.conteudo || '').join(' ') + ' ' + Object.values(campos).join(' ');
+  return {
+    deal: d, conv, vendedor: d.responsible || '',
+    negocio: { titulo: String(d.title || '').split('|')[0].trim(), etapa: String(etapasNome[d.stage_id] || 'sem etapa').trim(), valor: Number(d.value || 0), prob: d.probability, diasParado: Math.max(0, Math.floor((Date.now() - ultMov) / 864e5)), criadoEm: fmt(d.created_at), notas: d.notes || '', produtos: prods },
+    campos, linhaDoTempo: inter.map(i => ({ quando: fmt(i.created_at), tipo: i.type, texto: semTags(i.content) })).filter(i => !/Plano do Mentor/.test(i.texto)),
+    atividades: acts.map(a => ({ quando: fmt(a.date_time), tipo: a.type, status: a.status, resultado: a.result || '', titulo: a.title || '' })),
+    mensagens: msgs.map(m => ({ quando: fmt(m.enviada_em), quem: m.direcao === 'entrada' ? 'CLIENTE' : 'PLACE2U', texto: m.tipo === 'audio' ? `[áudio] ${estado.transcricoes[m.id] || ''}` : (m.conteudo || `[${m.tipo}]`) })),
+    contas: conv ? CICLOS.linhas(CICLOS.calcular(estado.numeros?.[conv.id])) : [],
+    cases: escolherCases(txt, nicho, canal, 3), assinatura: `${d.updated_at}|${ultMsg}`,
+  };
+}
+async function mentorDoNegocio(dealId, { enviar = false, nota = CFG.mentorNota, forcar = false } = {}) {
+  const dd = await dadosDoNegocio(dealId), ant = estado.mentor[dealId];
+  if (!forcar && ant && ant.assinatura === dd.assinatura && Date.now() - ant.t < 48 * 3600_000) return { ...ant, reaproveitado: true };
+  const prazoBF = Date.now() < Date.parse('2026-11-28T03:00:00Z') ? '27/11' : null;
+  const prompt = MENTOR.pedido({ ...dd, agora: agoraSP().toLocaleString('pt-BR'), prazoBF });
+  const p = await gerarA(prompt, { schema: MENTOR.SCHEMA });
+  for (const k of ['mensagem_whatsapp', 'audio_roteiro']) if (p[k]) p[k] = semTravessao(p[k]);
+  const reg = { t: Date.now(), assinatura: dd.assinatura, plano: p, vendedor: dd.vendedor, titulo: dd.negocio.titulo, etapa: dd.negocio.etapa, valor: dd.negocio.valor, diasParado: dd.negocio.diasParado, contato: dd.deal.contact_id, custo: p.custo };
+  if (!MODO_MANUAL || process.argv.includes('--enviar')) { estado.mentor[dealId] = reg; salvar(); }
+  log({ ev: 'mentor_plano', deal: dealId, vendedor: dd.vendedor, titulo: dd.negocio.titulo, etapa: dd.negocio.etapa, temperatura: p.temperatura, custo: p.custo });
+  const txt = MENTOR.mensagemVendedor(dd.negocio, p, `Negócio: ${CFG.url}/deal/${dealId}`);
+  if (process.argv.includes('--so-mostrar')) console.log('\n' + txt);
+  if (nota && !process.argv.includes('--so-mostrar')) { try { await POST('interactions', { user_id: sessao.user_id, contact_id: dd.deal.contact_id || null, deal_id: dealId, type: 'note', content: escHtml(MENTOR.notaCRM(p)) }); } catch (e) { log({ ev: 'erro_mentor_nota', deal: dealId, erro: String(e).slice(0, 150) }); } }
+  if (enviar) { const tel = CFG.closerFones[normNome(dd.vendedor)]; if (tel) { const ok = await alertar(txt, [tel]); log({ ev: 'mentor_enviado', deal: dealId, vendedor: dd.vendedor, enviado: !!ok }); } else log({ ev: 'mentor_sem_telefone', vendedor: dd.vendedor }); }
+  return reg;
+}
+async function mentorRodada() { // seg–sex na MENTOR_HORA: os N negócios mais perto de fechar de cada vendedor; e os pedidos feitos pelo painel
+  if (MODO_MANUAL) return;
+  const pedidosArq = path.join(HERE, '..', 'painel', 'dados', 'mentor-pedidos.jsonl'); // pedidos do painel ("gerar plano agora")
+  try { const ls = fs.readFileSync(pedidosArq, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); estado.mentor_pedidos_feitos ||= {};
+    for (const q of ls.filter(q => q.deal && !estado.mentor_pedidos_feitos[q.t + q.deal]).slice(0, 3)) { estado.mentor_pedidos_feitos[q.t + q.deal] = Date.now(); salvar(); await mentorDoNegocio(q.deal, { enviar: !!q.enviar, forcar: true }).catch(e => log({ ev: 'erro_mentor', deal: q.deal, erro: String(e).slice(0, 150) })); } } catch { }
+  const sp = agoraSP(), hoje = diaSP(Date.now()); if (sp.getDay() === 0 || sp.getDay() === 6 || sp.getHours() !== CFG.mentorHora || estado.mentor_dia === hoje) return;
+  estado.mentor_dia = hoje; salvar(); let feitos = 0;
+  const cl = await carregarClosers(); etapasNome ||= Object.fromEntries((await GET('funnel_stages?select=id,name')).map(x => [x.id, x.name]));
+  for (const n of [...new Set([...CFG.ordem.flat(), ...CFG.closersFora])]) {
+    const u = cl.todos.find(x => normNome(x.name) === normNome(n)); if (!u?.active || !CFG.closerFones[normNome(u.name)]) continue;
+    const ds = (await GETTodos(`deals?select=id,title,value,stage_id,updated_at&status=eq.open&responsible=eq.${encodeURIComponent(u.name)}`)).map(d => ({ id: d.id, titulo: String(d.title || ''), etapa: String(etapasNome[d.stage_id] || ''), valor: Number(d.value || 0), diasParado: Math.floor((Date.now() - Date.parse(d.updated_at)) / 864e5) }))
+      .filter(d => ETAPA_FECHAMENTO.test(d.etapa) && !/\bteste\b/i.test(d.titulo) && d.diasParado <= 60).sort((a, b) => MENTOR.prioridade(b) - MENTOR.prioridade(a)).slice(0, CFG.mentorPorVendedor);
+    for (const d of ds) { if (feitos >= CFG.mentorMaxDia) return; try { await mentorDoNegocio(d.id, { enviar: true }); feitos++; } catch (e) { log({ ev: 'erro_mentor', deal: d.id, erro: String(e).slice(0, 150) }); } }
+  }
 }
 
 // ---------- uma conversa ----------
@@ -3796,6 +3859,7 @@ async function rodada() {
   await boasVindas();
   await lembretes();
   try { await resumosVendedores(); } catch (e) { log({ ev: 'erro_resumo_vendedor', erro: String(e).slice(0, 150) }); }
+  try { await mentorRodada(); } catch (e) { log({ ev: 'erro_mentor', erro: String(e).slice(0, 150) }); }
   if (fs.existsSync(PEDIDO_AUDIO_CONF) && !audioConfOcupado) { fs.unlinkSync(PEDIDO_AUDIO_CONF); audioConfirmarTodos(false, false, 'perguntar', { todos: true }).catch(e => log({ ev: 'erro_audio_conf_todos', erro: String(e).slice(0, 200) })); } // pedido do David (todos com reunião hoje): roda em segundo plano, dentro do serviço (um só processo envia)
   if (!globalThis.__emailRodando) { globalThis.__emailRodando = true; emailMarketing().catch(e => log({ ev: 'erro_email_ac', erro: String(e).replace(AC_KEY, '***').slice(0, 150) })).finally(() => { globalThis.__emailRodando = false; }); }
   try { } catch (e) { log({ ev: 'erro_email_ac', erro: String(e).replace(AC_KEY, '***').slice(0, 150) }); }
@@ -3846,6 +3910,7 @@ async function rodada() {
     return;
   }
   await token();
+  if (flag('--mentor')) { const alvo = arg('--mentor', ''); const id = /^[0-9a-f-]{36}$/.test(alvo) ? alvo : (await GET(`deals?select=id&title=ilike.*${encodeURIComponent(alvo)}*&status=eq.open&limit=1`))[0]?.id; if (!id) { console.log('negócio não encontrado'); return; } await mentorDoNegocio(id, { enviar: flag('--enviar'), nota: flag('--enviar'), forcar: true }); return; } // teste: node oraculo.mjs --mentor <deal_id|nome> [--so-mostrar] [--enviar]
   if (flag('--resumo-vendedor')) { await resumosVendedores(arg('--resumo-vendedor', 'Ricardo Gomes')); return; } // teste: monta (e envia, sem --so-mostrar) o resumo de um vendedor agora
   if (flag('--audio-teste')) { // node oraculo.mjs --audio-teste "texto"  → gera na sua voz e manda pro ALERTA_TELEFONE
     const texto = arg('--audio-teste', 'Oi, aqui é o David. Esse é um teste da minha voz gerada pelo Oráculo, pra você ver se ficou natural.');
