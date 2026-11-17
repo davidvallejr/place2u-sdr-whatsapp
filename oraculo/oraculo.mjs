@@ -1602,10 +1602,20 @@ async function ritmoDoVendedor(nome) {
   const [ganhos, reunioes] = await Promise.all([GETTodos(`deals?select=value,created_at,won_at&status=eq.won&responsible=eq.${q}&won_at=gte.${d180}`), GETTodos(`activities?select=date_time,status,result&type=eq.meeting&responsible=eq.${q}&date_time=gte.${d180}&date_time=lte.${new Date().toISOString()}`)]);
   const r = VEND.ritmo({ ganhos, reunioes }); Object.defineProperty(r, 'ganhos', { value: ganhos, enumerable: false }); ritmoCache[nome] = { t: Date.now(), r }; return r;
 }
+let metasCache = { t: 0, mes: '', lista: [] };
+async function metaDoCRM(nome) { // meta do mês cadastrada no CRM (monthly_goals) e o progresso calculado pelo próprio CRM (get_monthly_goal_progress)
+  const mes = diaSP(Date.now()).slice(0, 7) + '-01';
+  if (metasCache.mes !== mes || Date.now() - metasCache.t > 600_000) { const r = await fetch(`${CFG.url}/rest/v1/rpc/get_monthly_goal_progress`, { method: 'POST', headers: await hdr(), body: JSON.stringify({ p_month: mes }) }); metasCache = { t: Date.now(), mes, lista: r.ok ? await r.json() : [] }; }
+  const cl = await carregarClosers(), u = cl.todos.find(x => normNome(x.name) === normNome(nome)); if (!u) return null;
+  const gs = metasCache.lista.filter(g => g.user_id === u.id); if (!gs.length) return null;
+  const g = gs.find(x => x.role === 'closer') || gs.find(x => x.role === 'sdr') || gs[0];
+  return { vendas: g.target_count, valor: null, sugerida: false, feito: g.achieved_count, papel: g.role };
+}
 async function fraseDoVendedor(nome) { try { return VEND.fraseRitmo(await ritmoDoVendedor(nome), nome); } catch (e) { log({ ev: 'erro_ritmo_vendedor', vendedor: nome, erro: String(e).slice(0, 120) }); return ''; } }
 async function dadosDoVendedor(nome) {
   etapasNome ||= Object.fromEntries((await GET('funnel_stages?select=id,name')).map(x => [x.id, x.name]));
   const q = encodeURIComponent(nome), hoje = diaSP(Date.now()), ini = new Date(hoje + 'T00:00:00-03:00').toISOString(), fim = new Date(hoje + 'T23:59:59-03:00').toISOString();
+  const metaCRM = await metaDoCRM(nome).catch(() => null);
   const [rit, reunHoje, abertos, pend, feitas, ganhosHoje, futuras7, noShows] = await Promise.all([
     ritmoDoVendedor(nome),
     GET(`activities?select=id,title,date_time,status,result,contacts(name)&type=eq.meeting&responsible=eq.${q}&date_time=gte.${ini}&date_time=lte.${fim}&order=date_time.asc`),
@@ -1623,7 +1633,7 @@ async function dadosDoVendedor(nome) {
   const NEGOC = /negocia|aceite|pagamento|proposta|apresenta/i;
   const parados = ab.filter(d => d.dias >= 5).sort((a, b) => b.valor - a.valor || b.dias - a.dias), naoAvancou = ab.filter(d => NEGOC.test(d.etapa) && d.dias >= 3).sort((a, b) => b.dias - a.dias);
   const paradosSo = parados.filter(p => !naoAvancou.includes(p));
-  return { nome, porEtapa, previsto, abertos: ab, futuras7: futuras7.length, noShows30: noShows.filter(a => /no.?show|n[aã]o compareceu/i.test(a.result || '')).length, meta: VEND.metaDoMes(rit.ganhos || [], new Date(), CFG.metas[normNome(nome)]), ritmo: rit, reunioesHoje: reunHoje.map(r => ({ status: r.status, date_time: r.date_time, hora: hm(r.date_time), lead: r.contacts?.name || String(r.title || '').replace(/^Reunião Place2u & /, '') })),
+  return { nome, porEtapa, previsto, abertos: ab, futuras7: futuras7.length, noShows30: noShows.filter(a => /no.?show|n[aã]o compareceu/i.test(a.result || '')).length, meta: metaCRM || VEND.metaDoMes(rit.ganhos || [], new Date(), CFG.metas[normNome(nome)]), ritmo: metaCRM?.papel === 'closer' ? { ...rit, vendasMes: metaCRM.feito, projecao: Math.max(rit.projecao, metaCRM.feito) } : rit, reunioesHoje: reunHoje.map(r => ({ status: r.status, date_time: r.date_time, hora: hm(r.date_time), lead: r.contacts?.name || String(r.title || '').replace(/^Reunião Place2u & /, '') })),
     avancou: ab.filter(d => d.dias === 0 && NEGOC.test(d.etapa)), naoAvancou, parados: paradosSo, valorParado: paradosSo.reduce((s, d) => s + d.valor, 0),
     atividades: pend.filter(a => !TESTE_RE.test(String(a.title || '').trim()) && !/\bteste\b/i.test(a.contacts?.name || '') && !/\bteste\b/i.test(a.deals?.title || '')).map(a => ({ titulo: (String(a.title || a.type).slice(0, 50) + ((a.contacts?.name || a.deals?.title) && !String(a.title || '').includes(a.contacts?.name || '§') ? ' · ' + String(a.contacts?.name || a.deals?.title).split('|')[0].trim().slice(0, 30) : '')), hora: Date.parse(a.date_time) >= Date.parse(ini) ? hm(a.date_time) : '', vencida: Date.parse(a.date_time) < Date.parse(ini) })),
     feitoHoje: feitas, ganhosHoje: ganhosHoje.map(g => ({ titulo: String(g.title || '').split('|')[0].trim(), valor: Number(g.value || 0) })) };
@@ -1644,7 +1654,7 @@ async function resumosVendedores(forcar = null) { // 8h, 11h, 14h e 16h (RESUMO_
       const txtMeta = (forcar || CFG.metaHoras.includes(h)) ? VEND.mensagemMeta(dv, dv.meta) : ''; // meta do mês + caminhos: mensagem separada, às 8h e 14h
       if (!forcar) { estado.resumos_vendedor[k] = Date.now(); salvar(); }
       if (process.argv.includes('--so-mostrar')) { console.log(`\n=== para ${nome} (${tel})\n${txt}${txtMeta ? '\n\n--- mensagem separada ---\n' + txtMeta : ''}`); continue; }
-      const enviado = await alertar(txt, [tel]); log({ ev: 'resumo_vendedor', vendedor: nome, hora: h, enviado: !!enviado });
+      const enviado = process.argv.includes('--so-meta') ? 1 : await alertar(txt, [tel]); if (!process.argv.includes('--so-meta')) log({ ev: 'resumo_vendedor', vendedor: nome, hora: h, enviado: !!enviado }); // --so-meta: manda só a mensagem da meta (correção)
       if (txtMeta && enviado) { const ok2 = await alertar(txtMeta, [tel]); log({ ev: 'meta_vendedor', vendedor: nome, meta: dv.meta, enviado: !!ok2 }); }
     } catch (e) { log({ ev: 'erro_resumo_vendedor', vendedor: nome, erro: String(e).slice(0, 160) }); }
   }

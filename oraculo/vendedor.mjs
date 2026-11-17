@@ -96,11 +96,24 @@ export function caminhosParaMeta(d, meta, agora = new Date()) {
   if (parados.length) C.push(`*Negócios esquecidos:* ${plural(parados.length, 'negócio está parado', 'negócios estão parados')} há 7+ dias. Um áudio de 30 s retomando a dor do cliente reabre metade deles: me pede aqui que eu monto pra ti.`);
   return { falta, faltaValor, uteis, caminhos: C };
 }
+function caminhosSDR(d, meta, agora = new Date()) {
+  const feito = meta.feito || 0, falta = Math.max(0, (meta.vendas || 0) - feito), uteis = diasUteisRestantes(agora), hoje = +diaSP(+agora).slice(8, 10);
+  const passados = Math.max(1, Array.from({ length: hoje }, (_, i) => new Date(diaSP(+agora).slice(0, 8) + String(i + 1).padStart(2, '0') + 'T12:00:00-03:00')).filter(t => t.getUTCDay() % 6).length);
+  const ritmoDia = feito / passados, precisaDia = uteis ? falta / uteis : falta, C = [];
+  if (!falta) return { falta, uteis, caminhos: ['Meta batida. Cada transferência a mais agora é recorde do mês.'] };
+  C.push(`*Ritmo:* tu fez ${n1(Math.round(ritmoDia * 10) / 10)} por dia útil; pra bater a meta precisa de ${n1(Math.ceil(precisaDia * 10) / 10)} por dia útil nos ${plural(uteis, 'dia útil', 'dias úteis')} que faltam.`);
+  if (d.reunioesHoje?.length) C.push(`*Confirmar é transferir:* tem ${plural(d.reunioesHoje.length, 'reunião', 'reuniões')} hoje na tua agenda. Liga e confirma cada uma: reunião que acontece é transferência que conta.`);
+  if (d.noShows30) C.push(`*Quem faltou:* ${plural(d.noShows30, 'cliente faltou', 'clientes faltaram')} nos últimos 30 dias. Remarcar é a transferência mais rápida: o interesse já existe.`);
+  C.push('*Leads que ninguém respondeu:* puxa os leads da Caixa de Leads dos últimos 3 dias sem resposta e liga. Primeiro contato rápido é o que mais vira reunião.');
+  return { falta, uteis, caminhos: C };
+}
 export function mensagemMeta(d, meta, agora = new Date()) {
-  const r = d.ritmo || {}, pn = String(d.nome).split(' ')[0], c = caminhosParaMeta(d, meta, agora);
+  if (meta?.papel === 'sdr') { const pn = String(d.nome).split(' ')[0], c = caminhosSDR(d, meta, agora), pct = meta.vendas ? Math.round(100 * (meta.feito || 0) / meta.vendas) : 0, k = Math.max(0, Math.min(10, Math.round(pct / 10)));
+    return [`🎯 *Meta de ${nomeMes(agora)} · ${pn}*`, `Transferências: ${meta.feito || 0} de ${meta.vendas} · ${'▰'.repeat(k)}${'▱'.repeat(10 - k)} ${pct}%`, `Faltam ${plural(c.falta, 'transferência', 'transferências')} em ${plural(c.uteis, 'dia útil', 'dias úteis')}.`, '', '🛣️ *Caminhos para chegar lá:*', ...c.caminhos.map((x, i) => `${i + 1}. ${x}`), '', 'Qual desses tu ataca primeiro hoje? Me responde aqui que eu te ajudo.'].join('\n'); }
+  const r = { ...(d.ritmo || {}) }; if (meta?.feito != null) r.vendasMes = meta.feito; const pn = String(d.nome).split(' ')[0], c = caminhosParaMeta({ ...d, ritmo: r }, meta, agora);
   const pctV = meta.vendas ? Math.round(100 * (r.vendasMes || 0) / meta.vendas) : null, pctR = meta.valor ? Math.round(100 * (r.valorMes || 0) / meta.valor) : null;
   const barra = p => { const k = Math.max(0, Math.min(10, Math.round((p || 0) / 10))); return '▰'.repeat(k) + '▱'.repeat(10 - k); };
-  const L = [`🎯 *Meta de ${nomeMes(agora)} · ${pn}*${meta.sugerida ? ' _(sugerida: média dos últimos 3 meses + 20%)_' : ''}`];
+  const L = [`🎯 *Meta de ${nomeMes(agora)} · ${pn}*${meta.sugerida ? ' _(sugerida: média dos últimos 3 meses + 20%, sem meta no CRM)_' : ''}`];
   if (meta.vendas) L.push(`Vendas: ${r.vendasMes || 0} de ${meta.vendas} · ${barra(pctV)} ${pctV}%`);
   if (meta.valor) L.push(`Valor: ${reais(r.valorMes)} de ${reais(meta.valor)} · ${barra(pctR)} ${pctR}%`);
   L.push(`Faltam ${c.falta ? plural(c.falta, 'venda', 'vendas') : 'zero vendas'}${c.faltaValor ? ` (${reais(c.faltaValor)})` : ''} em ${plural(c.uteis, 'dia útil', 'dias úteis')}${r.projecao != null ? ` · no ritmo atual tu fecha com ${r.projecao}` : ''}.`);
