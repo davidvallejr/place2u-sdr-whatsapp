@@ -45,8 +45,8 @@ for (const r of ROTAS.filter(x => !soRota || x.rota === soRota)) {
   await caso(`${r.rota} (${r.titulo})`, async () => {
     const res = await fetch(base + r.rota), html = await res.text();
     assert.equal(res.status, 200, `devolveu ${res.status}`);
-    assert.match(html, /<title>SDR David Place2u/, 'sem o título do painel');
-    assert.ok(html.includes('class="lateral"') && html.includes('aria-current="page"'), 'sem a barra lateral com o item ativo');
+    assert.match(html, /<title>Oráculo · Place2u/, 'sem o título do painel');
+    assert.ok(html.includes('class="topo"') && html.includes('aria-current="page"'), 'sem a barra do topo com o item ativo');
     assert.ok(!html.includes('data-erro="1"'), 'tem cartão de erro na página');
     assert.ok(!/&lt;(section|div|table) class=/.test(html), 'tem HTML aparecendo como texto (um .join(\'\') tirou a marca de seguro)');
     assert.ok(!/\n\s+at .+:\d+:\d+\)?|at file:\/\/|node:internal/.test(html), 'tem rastro de erro (stack) na página');
@@ -66,10 +66,10 @@ for (const r of ROTAS.filter(x => !soRota || x.rota === soRota)) {
   await caso(`${r.rota}: barra lateral, tema, selo e arquivos da tela`, async () => {
     const html = await (await fetch(base + r.rota)).text();
     assert.equal((html.match(/class="lat-item/g) || []).length, ROTAS.length, 'a barra lateral não tem todas as telas');
-    assert.equal((html.match(/class="lat-grupo"/g) || []).length, GRUPOS.length, 'a barra lateral não tem todos os grupos');
+    assert.equal((html.match(/class="lat-grupo"/g) || []).length, GRUPOS.length - 1, 'o menu Aprofundar não tem todos os grupos (o Principal fica no topo, sem cabeçalho)');
     assert.equal((html.match(/class="lat-item[^"]*"[^>]*aria-current/g) || []).length, 1, 'mais de um item marcado como atual');
-    assert.ok(html.includes('SDR David Place2u') && html.includes('<span class="marca-nome">Place<b>2</b>u</span>'), 'marca da barra');
-    assert.ok(html.includes('<html lang="pt-BR" class="dark"'), 'tema escuro não é o padrão do servidor');
+    assert.ok(html.includes('Oráculo SDR') && html.includes('<span class="marca-nome">Place<b>2</b>u</span>'), 'marca da barra');
+    assert.ok(html.includes('<html lang="pt-BR">'), 'tema claro é o padrão do servidor');
     assert.ok(html.includes('data-tema'), 'sem botão de alternar tema');
     assert.ok(html.includes('class="lat-estado"'), 'sem selo de estado do Oráculo na barra');
     for (const m of html.matchAll(/(?:href|src)="(\/telas\/[^"]+\.(?:css|js))"/g)) { const x = await fetch(base + m[1]); assert.equal(x.status, 200, m[1]); assert.match(x.headers.get('content-type') || '', /css|javascript/, m[1]); }
@@ -89,7 +89,7 @@ for (const r of ROTAS.filter(x => !soRota || x.rota === soRota)) {
 if (!soRota) {
   console.log('Servidor');
   await caso('rotas na tabela, sem repetição', () => { assert.equal(ROTAS.length, 27); assert.equal(new Set(ROTAS.map(r => r.rota)).size, ROTAS.length); assert.equal(new Set(ROTAS.map(r => r.arquivo)).size, ROTAS.length); });
-  await caso('rota que não existe devolve 404 com o painel em volta', async () => { const r = await fetch(base + '/nao-existe'); assert.equal(r.status, 404); assert.match(await r.text(), /class="lateral"/); });
+  await caso('rota que não existe devolve 404 com o painel em volta', async () => { const r = await fetch(base + '/nao-existe'); assert.equal(r.status, 404); assert.match(await r.text(), /class="topo"/); });
   await caso('arquivos estáticos: app.css e app.js', async () => { for (const a of ['/app.css', '/app.js']) { const r = await fetch(base + a); assert.equal(r.status, 200, a); assert.ok((await r.text()).length > 500, a); } });
   await caso('nada fora de public/ é servido', async () => {
     for (const c of ['/../server.mjs', '/%2e%2e/server.mjs', '/..%2fserver.mjs', '/telas/../../lib/crm.mjs', '/%2e%2e%2f%2e%2e%2foraculo%2f.env', '/..%5c..%5coraculo%5c.env', '/app.css/../../server.mjs', '/.gitignore', '/server.mjs']) {

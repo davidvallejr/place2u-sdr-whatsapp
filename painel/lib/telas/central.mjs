@@ -71,7 +71,7 @@ export function origem({ classificacao = '', agendadoPor = '', closer = '' }) {
   if (closer && a === norm(closer)) return 'closer';
   return 'humana';
 }
-export const ORIGEM_ROTULO = { ia: 'SDR David (IA)', humana: 'SDR humana', manual: 'David (manual no CRM)', closer: 'Closer/outro', '?': 'Sem registro' };
+export const ORIGEM_ROTULO = { ia: 'Oráculo (IA)', humana: 'SDR humana', manual: 'David (manual no CRM)', closer: 'Closer/outro', '?': 'Sem registro' };
 
 function statusDe(status, resultado) {
   const r = norm(resultado), s = norm(status);

@@ -275,17 +275,18 @@ export function layout({ rota, titulo, html, oraculo = null }) {
   const atual = ROTAS.find(r => r.rota === rota), nome = atual ? nomeDaTela(atual) : '';
   const item = r => h`<a class="lat-item${r.rota === rota ? ' ativo' : ''}" href="${r.rota}"${r.rota === rota ? cru(' aria-current="page"') : ''}>${icone(r.icone)}<span>${r.titulo}</span></a>`;
   const grupo = g => h`<div class="lat-grupo">${g}</div>${ROTAS.filter(r => r.grupo === g).map(item)}`;
-  const fundo = GRUPOS.filter(g => g !== GRUPO_PRINCIPAL), aberto = atual && atual.grupo !== GRUPO_PRINCIPAL;
-  const nav = h`${grupo(GRUPO_PRINCIPAL)}<details class="lat-mais"${aberto ? cru(' open') : ''}><summary>Aprofundar</summary>${fundo.map(grupo)}</details>`;
-  return '<!doctype html>\n' + h`<html lang="pt-BR" class="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
-<title>SDR David Place2u${titulo ? ' · ' + titulo : ''}</title>
+  const fundo = GRUPOS.filter(g => g !== GRUPO_PRINCIPAL), noFundo = atual && atual.grupo !== GRUPO_PRINCIPAL;
+  return '<!doctype html>\n' + h`<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>Oráculo · Place2u${titulo ? ' · ' + titulo : ''}</title>
 <link rel="stylesheet" href="/app.css">${nome && temArquivo(`telas/${nome}.css`) ? h`<link rel="stylesheet" href="/telas/${nome}.css">` : ''}
 <script src="/app.js"></script></head>
-<body><aside class="lateral"><a class="marca" href="/"><span class="marca-nome">Place<b>2</b>u</span><span class="marca-sub">SDR David Place2u</span><span class="marca-leg">Atendimento · qualificação · agenda</span></a>
-<nav class="lat-nav">${nav}</nav>
-<div class="lat-rodape">${oraculo ? h`<a class="lat-estado" href="/saude" title="${oraculo.detalhe || ''}">${selo(oraculo.rotulo, oraculo.tom)}<span>${oraculo.desde ? haQuanto(oraculo.desde) : ''}</span></a>` : ''}
-<button type="button" class="botao lat-tema" data-tema>Alternar tema</button>
-<p class="lat-frase">Eles cuidam da sua conta. <b>A Place2u constrói a sua empresa.</b></p></div></aside>
+<body><header class="topo"><div class="topo-in">
+<a class="marca" href="/"><span class="marca-nome">Place<b>2</b>u</span><span class="marca-sub">Oráculo SDR</span></a>
+<nav class="topo-nav" aria-label="Principal">${ROTAS.filter(r => r.grupo === GRUPO_PRINCIPAL).map(item)}
+<details class="topo-mais${noFundo ? ' ativo' : ''}"><summary>${noFundo ? atual.titulo : 'Aprofundar'} <span aria-hidden="true">▾</span></summary><div class="topo-menu">${fundo.map(g => h`<div class="topo-col">${grupo(g)}</div>`)}</div></details></nav>
+<div class="topo-dir">${oraculo ? h`<a class="lat-estado" href="/saude" title="${oraculo.detalhe || ''}">${selo(oraculo.rotulo, oraculo.tom)}</a>` : ''}<button type="button" class="topo-tema" data-tema title="Alternar tema claro/escuro" aria-label="Alternar tema">◐</button></div>
+</div></header>
 <main class="conteudo" id="conteudo">${html}</main>
+<footer class="rodape">Eles cuidam da sua conta. <b>A Place2u constrói a sua empresa.</b></footer>
 ${nome && temArquivo(`telas/${nome}.js`) ? h`<script src="/telas/${nome}.js" defer></script>` : ''}</body></html>`;
 }

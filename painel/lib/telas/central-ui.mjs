@@ -5,7 +5,7 @@ import * as C from './central.mjs';
 
 export const TOM_ORIGEM = { ia: 'destaque', humana: 'info', manual: 'tag', closer: 'neutro', '?': 'neutro' };
 export const TOM_STATUS = { pendente: 'morno', realizada: 'ok', no_show: 'erro', cancelada: 'neutro' };
-export const seloOrigem = o => ui.selo(o === 'ia' ? '🤖 SDR David (IA)' : C.ORIGEM_ROTULO[o] || o, TOM_ORIGEM[o] || 'neutro');
+export const seloOrigem = o => ui.selo(o === 'ia' ? '🤖 Oráculo (IA)' : C.ORIGEM_ROTULO[o] || o, TOM_ORIGEM[o] || 'neutro');
 export const seloStatus = s => ui.selo(C.STATUS_ROTULO[s] || s, TOM_STATUS[s] || 'neutro');
 export const seloEtapa = (e, prob) => e ? ui.selo(prob ? `${e} · ${prob}%` : e, C.AVANCOU.has(e) ? 'ok' : 'info') : ui.h`<span class="mudo">—</span>`;
 export const faixaTxt = i => i == null ? '—' : C.FAIXAS[i];
@@ -24,7 +24,7 @@ export function chip(r) {
 }
 /** Legenda das cores (faixa de faturamento) e dos símbolos. */
 export const legenda = () => ui.h`<div class="legenda-central">${C.FAIXAS.map((f, i) => ui.h`<span class="chip-leg fx${i}">${f}</span>`)}<span class="chip-leg fxn">Sem faixa</span>
-  <span class="mudo">🤖 SDR David (IA) · 👤 SDR humana · 🔁 re-agendamento · ✅ confirmada · ⏳ não confirmada · 🟠 remarcação pedida · ✔ realizada · ✖ não compareceu</span></div>`;
+  <span class="mudo">🤖 Oráculo (IA) · 👤 SDR humana · 🔁 re-agendamento · ✅ confirmada · ⏳ não confirmada · 🟠 remarcação pedida · ✔ realizada · ✖ não compareceu</span></div>`;
 
 /** Faixa de aviso no topo: de onde vêm os dados e de quando são. */
 export function fonte(D) {
@@ -68,14 +68,14 @@ export function tabelaReunioes(rs, { vazio = 'Nenhuma reunião.' } = {}) {
 
 /** Resultado em R$ do SDR IA (CRM ao vivo): ganhos, faturamento estimado, em negociação e produto campeão. A = saída de vendas-oraculo.carregar(). */
 export function kpisResultadoIA(A, { compacto = false } = {}) {
-  const T = A.totais, top = A.produtoTop;
+  const T = A.totais, top = A.produtoTop, reais = n => 'R$ ' + Math.round(n || 0).toLocaleString('pt-BR');
   const itens = [
-    ui.kpi({ rotulo: 'Ganhos pelo SDR IA', valor: ui.brl(T.valor), como: 'soma do valor dos negócios GANHOS no CRM que vieram de reunião marcada pelo SDR David (nota "Agendado por…"): o negócio da reunião ou um negócio novo do mesmo contato aberto depois de marcada. Valor = valor do negócio ou, se vazio, a soma dos produtos.', icone: 'dinheiro', destaque: true, sub: `${ui.num(T.vendas)} venda(s) · ticket ${ui.brl(T.ticket)}` }),
-    ui.kpi({ rotulo: 'Faturamento estimado total', valor: ui.brl(T.estimado), como: `ganhos + negócios em aberto do SDR IA ponderados pela probabilidade do CRM (valor × probabilidade). Em aberto sem probabilidade preenchida (${ui.num(T.semProb)}) entram como zero.`, icone: 'grafico', sub: `${ui.brl(T.ponderado)} previstos dos abertos` }),
-    ui.kpi({ rotulo: 'Em negociação', valor: ui.brl(T.emNegociacao), como: 'valor cheio dos negócios ainda abertos que vieram de reunião do SDR IA (sem ponderar).', icone: 'funil', sub: `${ui.num(A.abertas.length)} negócio(s) · conversão reunião → venda ${ui.pct(T.vendas, T.realizadas)}` }),
+    ui.kpi({ rotulo: 'Ganhos pelo Oráculo', valor: reais(T.valor), como: 'soma do valor dos negócios GANHOS no CRM que vieram de reunião marcada pelo SDR David (nota "Agendado por…"): o negócio da reunião ou um negócio novo do mesmo contato aberto depois de marcada. Valor = valor do negócio ou, se vazio, a soma dos produtos.', icone: 'dinheiro', destaque: true, sub: `${ui.num(T.vendas)} venda(s) · ticket ${ui.brl(T.ticket)}` }),
+    ui.kpi({ rotulo: 'Faturamento previsto', valor: reais(T.estimado), como: `ganhos + negócios em aberto do SDR IA ponderados pela probabilidade do CRM (valor × probabilidade). Em aberto sem probabilidade preenchida (${ui.num(T.semProb)}) entram como zero.`, icone: 'grafico', sub: `${ui.brl(T.ponderado)} previstos dos abertos` }),
+    ui.kpi({ rotulo: 'Em negociação', valor: reais(T.emNegociacao), como: 'valor cheio dos negócios ainda abertos que vieram de reunião do SDR IA (sem ponderar).', icone: 'funil', sub: `${ui.num(A.abertas.length)} negócio(s) · conversão reunião → venda ${ui.pct(T.vendas, T.realizadas)}` }),
     ui.kpi({ rotulo: top?.fonte === 'ganhos' ? 'Produto que mais vende' : 'Produto mais negociado', valor: top ? top.nome : '—', como: top?.fonte === 'ganhos' ? 'produto que mais aparece nos negócios ganhos do SDR IA (tabela de produtos do negócio no CRM).' : 'ainda não há venda com produto registrado; mostra o produto que mais aparece nos negócios em aberto do SDR IA.', icone: 'alvo', sub: top ? `${ui.num(top.n)} negócio(s) · ${ui.brl(top.valor)}` : 'sem produto nos negócios' }),
   ];
-  return compacto ? ui.grade(4, itens) : ui.h`${ui.grade(4, itens)}${ui.cartao('Produtos do SDR IA', ui.tabela([
+  return compacto ? ui.grade(4, itens) : ui.h`${ui.grade(4, itens)}${ui.cartao('Produtos do Oráculo', ui.tabela([
     { rotulo: 'Produto', valor: x => ui.h`<b>${x.nome}</b>` },
     { rotulo: 'Vendidos', valor: x => ui.num(A.rankVendas.find(v => v.nome === x.nome)?.n || 0), classe: 'direita' },
     { rotulo: 'Faturado', valor: x => ui.brl(A.rankVendas.find(v => v.nome === x.nome)?.valor || 0), classe: 'direita' },

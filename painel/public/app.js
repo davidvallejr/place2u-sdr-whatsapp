@@ -4,7 +4,7 @@
   var raiz = document.documentElement;
   var guardado = null;
   try { guardado = localStorage.getItem('tema'); } catch (e) { /* navegação privada: fica no padrão */ }
-  if (guardado === 'claro') raiz.classList.remove('dark');
+  if (guardado === 'escuro') raiz.classList.add('dark'); else raiz.classList.remove('dark'); // claro é o padrão (estilo site)
 
   document.addEventListener('click', function (ev) {
     var alvo = ev.target.closest ? ev.target.closest('[data-tema]') : null;
