@@ -3836,27 +3836,33 @@ async function toqueImpacto(x, msgs) { // 3º toque: imagem de impacto + legenda
   await planilha({ tipo: 'conversa', nome: x.nome, telefone: x.tel, conversa_id: x.conv.id, acao: 'retomada funil 3 (imagem de impacto)', linhas: [{ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: `[imagem: ${p.conceito}] ${p.legenda}` }] });
 }
 // ---------- 3º toque: imagem de impacto ("vaca roxa") e, sem resposta, ligação da SDR com aviso no #aquisição ----------
-// Depois dos 2 toques de texto sem resposta (e 7 dias), o lead recebe UMA imagem que chama atenção e faz refletir (metáfora, cena do mercado
-// ou piada leve) com uma legenda curta. Se em FUNIL_LIGACAO_H horas ele ainda não responder, a SDR do lead (quem agendou a reunião no CRM;
+// Depois dos 2 toques de texto sem resposta (e 7 dias), o lead recebe UMA imagem que chama atenção e faz refletir (metáfora de produto, cena do mercado
+// ou piada leve com a situação, nunca com a pessoa; sem animais) com uma legenda curta. Passa por lista de palavras proibidas e por um revisor antes de sair. Se em FUNIL_LIGACAO_H horas ele ainda não responder, a SDR do lead (quem agendou a reunião no CRM;
 // se foi o Oráculo, a de menor carga) recebe a SUGESTÃO de ligar, com roteiro, e o caso vai para o canal #aquisição.
+const IMPACTO_PROIBIDO = /\b(vac[ao]s?|boi|touro|porc[oa]s?|burr[oa]s?|jument[oa]|ant[ao]s?|galinhas?|gansos?|cobras?|ratos?|macac[oa]s?|baleias?|elefantes?|bich[oa]s?|anima(l|is)|cachorr[oa]s?|cadel[ao]s?|gat[ao]s?|ovelhas?|bode|cabras?|hien[ao]s?|tartarugas?|lesmas?|preguiça|dinossauro|gord[ao]|feio|feia|velh[ao]|burrice|idiota|lerd[ao])\b/i; // a peça nunca pode soar como comparação ou crítica à pessoa
 const SCHEMA_IMPACTO = JSON.stringify({ type: 'object', additionalProperties: false, properties: {
-  conceito: { type: 'string', description: 'a ideia da peça em 1 frase (ex.: "vaca roxa: no meio de 200 lojas iguais, só a diferente é lembrada")' },
+  conceito: { type: 'string', description: 'a ideia da peça em 1 frase (ex.: "o produto diferente: no meio de 200 anúncios iguais, só o diferente é lembrado")' },
   pedido_imagem: { type: 'string', description: 'descrição visual para o gerador de imagem: UMA cena simples e surpreendente, com no máximo 5 palavras escritas na imagem, em português' },
   legenda: { type: 'string', description: 'texto que vai junto da imagem: até 260 caracteres, leve (pode ter humor), que faz a pessoa refletir sobre a situação DELA e termina numa pergunta fácil de responder' },
 }, required: ['conceito', 'pedido_imagem', 'legenda'] });
-async function pecaDeImpacto(x, msgs, ctx) {
+async function pecaDeImpacto(x, msgs, ctx) { for (let i = 0; i < 2; i++) { const p = await pecaDeImpacto1(x, msgs, ctx, i); if (p) return p; } return null; } // 2 tentativas: barrada na 1ª, refaz
+async function pecaDeImpacto1(x, msgs, ctx, tentativa = 0) {
   const usados = Object.values(estado.funil || {}).map(f => f.conceito).filter(Boolean).slice(-12);
   const conversa = msgs.slice(-12).map(m => `${m.direcao === 'entrada' ? 'LEAD' : 'PLACE2U'}: ${String(m.tipo === 'audio' ? '[áudio] ' + (estado.transcricoes[m.id] || '') : m.conteudo || '[' + m.tipo + ']').slice(0, 300)}`).join('\n');
   const prompt = `## MODO PEÇA DE IMPACTO (3º e último toque da retomada; o lead não respondeu 2 mensagens)
-Crie UMA peça que faça ${ctx.nome || x.nome} parar o dedo e pensar: uma imagem impactante e uma legenda curta. Referências: "vaca roxa" (no meio de lojas iguais, só a diferente é lembrada), uma cena real do mercado (a vitrine da busca com 200 produtos iguais, o concorrente vendendo enquanto ele espera, o carrinho abandonado), ou uma piada leve de quem vive o dia a dia de marketplace. Precisa chamar atenção E fazer refletir sobre a situação DELE (use o que ele contou: nicho, canal, dor). Nada de cobrança, culpa ou "tô te esperando".
-Proibido: preço, desconto, parcela, porcentagem, Black Friday, link, horário, prometer resultado, inventar número. Não repita estes conceitos já usados: ${usados.join(' | ') || 'nenhum'}.
+Crie UMA peça que faça ${ctx.nome || x.nome} parar o dedo e pensar: uma imagem impactante e uma legenda curta. Referências: o produto que se destaca (uma caixa laranja no meio de caixas cinzas iguais: só o diferente é lembrado), uma cena real do mercado (a vitrine da busca com 200 produtos iguais, o concorrente vendendo enquanto ele espera, o carrinho abandonado), ou uma piada leve sobre a ROTINA de quem vende em marketplace. Precisa chamar atenção E fazer refletir sobre a situação DELE (use o que ele contou: nicho, canal, dor). Nada de cobrança, culpa ou "tô te esperando".
+SEGURANÇA (obrigatório): a metáfora é SEMPRE sobre produto, anúncio, loja ou mercado, NUNCA sobre a pessoa. Proibido qualquer animal, bicho ou personagem que possa ser lido como comparação com quem recebe; proibido corpo, aparência, idade, gênero, inteligência ou qualquer coisa que soe como apelido, deboche ou crítica pessoal. A piada é com a situação, nunca com a pessoa. Na dúvida, escolha a opção mais segura.
+Proibido: preço, desconto, parcela, porcentagem, Black Friday, link, horário, prometer resultado, inventar número.${tentativa ? ' A tentativa anterior foi barrada pela revisão de segurança: escolha uma ideia ainda mais neutra, só com produtos e telas.' : ''} Não repita estes conceitos já usados: ${usados.join(' | ') || 'nenhum'}.
 Lead: ${ctx.nome || x.nome} · etapa ${x.etapa} · especialista ${primeiroNomeDe(x.deal.responsible) || 'da Place2u'}${ctx.empresa ? ' · empresa ' + ctx.empresa : ''}
 Conversa (mais antiga → mais recente):
 ${conversa || '(sem mensagens)'}
 Responda só o JSON.`;
   const r = await gerarA(prompt, { schema: SCHEMA_IMPACTO });
   const legenda = semTravessao(String(r.legenda || '').trim()); if (!legenda || FUNIL_PROIBIDO.test(legenda)) return null;
-  const arq = await gerarImagemIA('atencao', `${r.pedido_imagem}\nExceção desta peça: o elemento-surpresa da cena pode ter cor fora da paleta (ex.: a vaca roxa) para se destacar; o resto segue a paleta.`);
+  const proib = [r.conceito, r.pedido_imagem, legenda].join(' ').replace(/\b(sem|nenhum|nenhuma|n[ãa]o|nada de|zero)\s+(\S+\s+){0,3}?(anima(l|is)|bich[oa]s?|pessoas?|personagens?)\b/gi, ' ').match(IMPACTO_PROIBIDO); // "sem animais" é a regra sendo seguida, não violada if (proib) { log({ ev: 'impacto_barrado', motivo: 'palavra proibida: ' + proib[0], conceito: r.conceito }); return null; }
+  const rev = await gerarA(`Você revisa uma peça que uma empresa vai mandar no WhatsApp para um potencial cliente (pode ser homem ou mulher, de qualquer idade). Responda se ALGUÉM poderia se sentir ofendido, ridicularizado, comparado a um animal, ou entender a imagem ou a legenda como deboche ou crítica pessoal. Seja rigoroso: na dúvida, ok = false.\nConceito: ${r.conceito}\nDescrição da imagem: ${r.pedido_imagem}\nLegenda: ${legenda}`, { schema: JSON.stringify({ type: 'object', additionalProperties: false, properties: { ok: { type: 'boolean' }, motivo: { type: 'string' } }, required: ['ok', 'motivo'] }) }).catch(() => ({ ok: false, motivo: 'revisor indisponível' }));
+  if (!rev.ok) { log({ ev: 'impacto_barrado', motivo: String(rev.motivo).slice(0, 200), conceito: r.conceito }); return null; }
+  const arq = await gerarImagemIA('atencao', `${r.pedido_imagem}\nSem animais e sem pessoas caricatas: a cena é sobre produtos, anúncios, loja ou mercado. Um único destaque em laranja.`);
   return arq ? { arquivo: arq, legenda, conceito: String(r.conceito || '').slice(0, 200) } : null;
 }
 async function sdrDoLead(dealId) { // quem agendou a reunião no CRM, se for SDR ou closer em treinamento; senão null (o rodízio decide)
