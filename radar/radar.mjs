@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import * as CICLOS from './ciclos.mjs'; // contas do Place Sprints (estoque, margem, ROAS, caixa) com os números que o lead disse
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > -1 ? process.argv[i + 1] : d; };
@@ -77,6 +78,10 @@ const CFG = {
 };
 const TZ = 'America/Sao_Paulo';
 const agoraSP = () => new Date(new Date().toLocaleString('en-US', { timeZone: TZ }));
+
+// rampa do e-mail: EMAIL_RAMPA="2026-11-24:40, 2026-12-01:80" (a partir da data, o teto diário passa a ser o número); antes da 1ª data vale EMAIL_MAX_DIA
+const rampaEmail = (txt, base, agora = new Date()) => { const hoje = new Date(agora.getTime() - 3 * 3600e3).toISOString().slice(0, 10); let v = base; for (const [d, n] of String(txt || '').split(',').map(x => x.trim().split(':')).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x[0]) && +x[1] > 0).sort()) if (hoje >= d) v = +n; return v; };
+{ const base = CFG.emailMaxDia; Object.defineProperty(CFG, 'emailMaxDia', { get: () => rampaEmail(env.EMAIL_RAMPA, base), enumerable: true }); }
 
 // ---------- estado persistente ----------
 const ESTADO = path.join(HERE, 'estado.json');
@@ -420,9 +425,15 @@ const SCHEMA = JSON.stringify({
     fonte_noticia: { type: ['string', 'null'], description: 'URL da fonte, SÓ quando a mensagem cita notícia ou dado de mercado; senão null' },
     pausa: { type: ['object', 'null'], additionalProperties: false, description: 'SÓ quando o lead der a entender que está ocupado, sem tempo, dirigindo, em reunião ou pediu para falar depois: horas de espera até você voltar a chamar (2 a 72) e o motivo. A mensagem é UMA frase curta e gentil dizendo quando você volta. Senão null', properties: { horas: { type: 'number' }, motivo: { type: 'string' } }, required: ['horas', 'motivo'] },
     imagem_ia: { type: ['object', 'null'], additionalProperties: false, description: 'SÓ em momento de alto impacto: pede uma imagem gerada pela IA. anuncio = exemplo de imagem de anúncio de alta conversão do produto/nicho dele (quando duvida da qualidade das imagens); fluxo = fluxo desenhado do processo (máx. 5 etapas); lembrete = card visual com a informação-chave que o lead precisa lembrar (dia e hora da reunião, o próximo passo combinado, os 3 pontos que ele disse que quer resolver), só com dados do CRM ou da conversa; framework = diagrama simples do framework da micro-aula que você acabou de explicar (funil de Ads impressão→clique→venda, formação de preço, matriz BCG ou Ansoff, ciclo financeiro, P.L.A.C.E., AIDA), com no máximo 5 rótulos curtos e a etapa dele destacada, sem números; atencao = imagem de impacto que ilustra uma ideia (o custo de esperar, a vitrine que não converte) para prender a atenção no fechamento. Senão null', properties: { tipo: { type: 'string', enum: ['anuncio', 'fluxo', 'lembrete', 'atencao', 'framework'] }, pedido: { type: 'string', description: 'descrição visual da imagem em português: produto/nicho do lead, cena, estilo; para fluxo, as etapas em ordem. Sem números inventados e sem prometer resultado' }, legenda: { type: 'string', description: 'uma frase curta que acompanha a imagem' } }, required: ['tipo', 'pedido', 'legenda'] },
+    numeros: { type: ['object', 'null'], additionalProperties: false, description: 'SÓ números que o LEAD disse explicitamente na conversa sobre o produto principal dele (nunca estime, nunca preencha com o que você acha). Unidades em número; % como número (16 = 16%). null em tudo que ele não disse; o objeto inteiro null se ele não deu número nenhum', properties: {
+      produto: { type: ['string', 'null'] }, vendas_dia: { type: ['number', 'null'], description: 'unidades por dia' }, vendas_mes: { type: ['number', 'null'], description: 'unidades por mês' }, estoque: { type: ['number', 'null'], description: 'unidades em estoque hoje' },
+      prazo_fornecedor_dias: { type: ['number', 'null'] }, preco: { type: ['number', 'null'], description: 'preço de venda em R$' }, custo: { type: ['number', 'null'], description: 'custo do produto por unidade em R$' },
+      comissao_pct: { type: ['number', 'null'], description: 'comissão do canal em %' }, taxa_fixa: { type: ['number', 'null'], description: 'taxa fixa por venda em R$' }, imposto_pct: { type: ['number', 'null'] }, frete: { type: ['number', 'null'], description: 'frete pago pelo vendedor por venda em R$' },
+      roas_atual: { type: ['number', 'null'] }, lucro_desejado_pct: { type: ['number', 'null'] }, prazo_recebimento_dias: { type: ['number', 'null'] }, prazo_pagamento_dias: { type: ['number', 'null'] },
+    }, required: ['produto', 'vendas_dia', 'vendas_mes', 'estoque', 'prazo_fornecedor_dias', 'preco', 'custo', 'comissao_pct', 'taxa_fixa', 'imposto_pct', 'frete', 'roas_atual', 'lucro_desejado_pct', 'prazo_recebimento_dias', 'prazo_pagamento_dias'] },
     card_numero: { type: ['string', 'null'], description: 'se citou um case com número forte, o número em até 22 caracteres para virar imagem (ex.: "R$ 2 mil → R$ 38 mil", "+322% em 1 mês"); senão null' },
   },
-  required: ['acao', 'mensagens', 'classificacao', 'motivo', 'agendamento', 'objecao', 'case_usado', 'card_numero', 'imagem_ia', 'tipo_toque', 'fonte_noticia', 'pausa', 'mentoria_grupo', 'reuniao_confirmada', 'nivel_posreuniao', 'audio_texto', 'crm', 'resumo', 'venda'],
+  required: ['acao', 'mensagens', 'classificacao', 'motivo', 'agendamento', 'objecao', 'case_usado', 'card_numero', 'numeros', 'imagem_ia', 'tipo_toque', 'fonte_noticia', 'pausa', 'mentoria_grupo', 'reuniao_confirmada', 'nivel_posreuniao', 'audio_texto', 'crm', 'resumo', 'venda'],
 });
 const ROTULOS = { dor: 'DOR (o que trava)', objetivos: 'Objetivos', produto_ideal: 'Produto ideal (Assessoria/Consultoria/Place Prime)', justificativa_produto: 'Justificativa do produto', nicho: 'Nicho em que atua', faturamento: 'Faturamento mensal (faixa)', marketplace_escolhido: 'Marketplace escolhido', ja_vende: 'Já vende em quais marketplaces', link_loja: 'Link da loja', funcionarios: 'Quantos funcionários', objecao: 'Objeção' };
 function camposVazios(ctx) {
@@ -1457,16 +1468,25 @@ async function tratar(conv, msgsPre) {
   if (!TESTE) await transcrever(msgs);
   if (!TESTE && !conv.contact_id) await garantirContato(conv, null, false).catch(e => log({ ev: 'erro_contato', conversa: conv.id, erro: String(e).slice(0, 150) })); // conversa sem vínculo: se o contato já existe (pelo telefone), entra no contexto; criar fica para a hora do envio
   const ctx = TESTE ? { nome: conv.nome_contato, telefone: conv.telefone } : await contextoLead(conv);
-  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '');
+  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '') + blocoContas(CICLOS.texto(contas0));
   const daFila = leadDaFila(conv.telefone);
   if (daFila && !SIMULAR) await planilha({ tipo: 'resposta', telefone: conv.telefone, id_crm: daFila['ID CRM'], nome: daFila.Nome, empresa: daFila.Empresa, mensagem: (ult.conteudo || estado.transcricoes[ult.id] || '[' + ult.tipo + ']').slice(0, 500), quem: 'lead', status: 'recebido' });
   const textoConv = msgs.map(m => m.conteudo || '').join(' ') + ' ' + (ctx.campos?.['Link da loja'] || '');
   const temLoja = /(mercadolivre|mercadolibre|shopee|amazon|magazineluiza|lista\.mercadolivre|shp\.ee|produto\.mercadolivre)\.[a-z./]+/i.test(textoConv) || /https?:\/\/\S+/i.test(textoConv);
   let r;
   try { r = gerar(prompt + (temLoja ? ' VISTORIA PROATIVA: há link de loja/anúncio no contexto. Abra a página (WebFetch) e, se conseguir ler, cite UMA observação concreta e verdadeira do que viu (título, preço, foto, reputação, frete, avaliações) ligada ao problema dele. Se não abrir, não invente: diga que olha com ele na reunião.' : ''), { web: temLoja }); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e) }); return; }
+  let contas = contas0;
+  if (r.numeros && Object.values(r.numeros).some(v => v !== null)) { // o lead deu números: o sistema faz as contas (o modelo nunca calcula)
+    const juntos = CICLOS.juntar(estado.numeros?.[conv.id], r.numeros); contas = CICLOS.calcular(juntos);
+    if (!SIMULAR) { (estado.numeros ||= {})[conv.id] = juntos; salvar(); }
+    const novas = contas.chaves.filter(k => !contas0.chaves.includes(k));
+    log({ ev: 'ciclos_calculo', conversa: conv.id, nome: conv.nome_contato, numeros: juntos, contas: contas.chaves, novas, faltam: contas.faltam.slice(0, 3) });
+    if (novas.length && r.acao === 'responder') { try { const r2 = gerar(prompt + blocoContas(CICLOS.texto(contas)) + ' As contas acima acabaram de ser calculadas com os números que ele mandou AGORA: use UMA delas nesta resposta, com o número exato.'); if (r2?.mensagens?.length) { r2.numeros = r.numeros; r = r2; log({ ev: 'ciclos_resposta_com_conta', conversa: conv.id, novas }); } } catch (e) { log({ ev: 'erro_geracao_ciclos', conversa: conv.id, erro: String(e).slice(0, 150) }); } }
+  }
+  const contasCit = CICLOS.numerosCitaveis(contas), semContas = m => contasCit.reduce((t, n) => t.split(n).join(' '), String(m || '')); // número da conta do lead não é preço da Place2u
   if (fd) { r.agendamento = null; r.venda = null; } // retomada do funil: o código não cria reunião nem link, mesmo que o modelo peça
   { const PRECO_OFERTA = /171[,.]4|685[,.]7|\b1\.?200\b|\b4\.?800\b|\b7\s?x\b|\b10\s?x\b|\b3\.?000\b|\b3\.?300\b|\b4\.?200\b|\b4\.?500\b|\b4\.?620\b|\b6\.?300\b|\bparcel|investimento de|valor da (consultoria|condi)/i; const PRECO_AUDIO = /reais|\bmil\b|\d+\s?x\b/i; // preço só pra lead quente
-    const PRECO_PROIBIDO = (modoConsultoria(ctx) || faixaDoLead(ctx)) && r.classificacao !== 'quente' && !/mentoria em grupo/i.test((r.mensagens || []).join(' ') + ' ' + (r.audio_texto || '')) && ((r.mensagens || []).some(m => PRECO_OFERTA.test(m)) || PRECO_OFERTA.test(r.audio_texto || '') || PRECO_AUDIO.test(r.audio_texto || ''));
+    const PRECO_PROIBIDO = (modoConsultoria(ctx) || faixaDoLead(ctx)) && r.classificacao !== 'quente' && !/mentoria em grupo/i.test((r.mensagens || []).join(' ') + ' ' + (r.audio_texto || '')) && ((r.mensagens || []).some(m => PRECO_OFERTA.test(semContas(m))) || PRECO_OFERTA.test(semContas(r.audio_texto)) || PRECO_AUDIO.test(semContas(r.audio_texto)));
     if (PRECO_PROIBIDO) { log({ ev: 'preco_so_quente', conversa: conv.id, classificacao: r.classificacao }); try { r = gerar(prompt + ' REGRA ABSOLUTA: este lead NÃO é quente agora. Não diga valor, parcela, total nem condição com número. Fale da consultoria pelo formato (acompanhamento direto, no mínimo 2 reuniões por mês) e continue ensinando ou perguntando o que trava. Só fale de valor quando ele estiver quente.'); } catch (e) { log({ ev: 'erro_geracao', conversa: conv.id, erro: String(e).slice(0, 200) }); return; } if ((r.mensagens || []).some(m => PRECO_OFERTA.test(m))) r.mensagens = r.mensagens.map(m => PRECO_OFERTA.test(m) ? 'Me conta mais do teu cenário primeiro, que daí eu já te digo o caminho que faz mais sentido.' : m); if (PRECO_OFERTA.test(r.audio_texto || '') || PRECO_AUDIO.test(r.audio_texto || '')) r.audio_texto = null; }
     const PROIBIDO = /n[aã]o (consigo|consegui|estou conseguindo|tenho como|tenho) (acess|abrir|ver|carreg|entrar)|n[aã]o (abre|carrega|carregou) (pra|para) mim|n[aã]o me deixa (ver|abrir|entrar)|por fora da (loja|p[aá]gina|plataforma)|ver tudo da p[aá]gina|sem acesso|n[aã]o tenho acesso|como (ia|intelig[eê]ncia artificial|assistente virtual)|sou (uma? )?(ia|rob[oô]|assistente virtual)/i; // nunca soa como robô: não admite que não abriu um link nem que é IA (a honestidade vale só se perguntarem direto, e isso é "humano")
     if ((r.mensagens || []).some(m => PROIBIDO.test(m)) && r.acao === 'responder') { log({ ev: 'regenerar_frase_proibida', conversa: conv.id, trecho: (r.mensagens.join(' ').match(PROIBIDO) || [''])[0] });
