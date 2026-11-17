@@ -124,7 +124,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--saude', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--saude', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 const salvar = () => { if (MODO_MANUAL) return; fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1)); }; // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
 const LOG = path.join(HERE, 'log');
@@ -878,9 +878,10 @@ async function alertar(texto, telefones = [CFG.alerta]) { // avisos internos (Da
   if (SIMULAR) return 0;
   let ok = 0;
   try {
-    const ns = await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true');
+    const ns = (await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true')).filter(x => !/oficial/i.test(x.nome || '')); // número oficial (API da Meta) só inicia conversa com modelo aprovado: aviso interno nunca sai por ele
     const n = ns.find(x => x.estado === 'open' && norm(x.nome) !== norm(CFG.numeroNome)) || ns.find(x => x.estado === 'open') || ns[0];
-    for (const tel of telefones.filter(Boolean)) { try { if (n) { await crm({ numero_id: n.id, telefone: tel, contact_id: null, texto }); ok++; } } catch (e) { log({ ev: 'erro_alerta', telefone: tel, erro: String(e).slice(0, 150) }); } }
+    const partes = []; { let resto = String(texto); while (resto.length > 3800) { let k = resto.lastIndexOf('\n\n', 3800); if (k < 1500) k = resto.lastIndexOf('\n', 3800); if (k < 1500) k = 3800; partes.push(resto.slice(0, k).trim()); resto = resto.slice(k).trim(); } if (resto) partes.push(resto); } // WhatsApp: máx. 4000 caracteres por mensagem
+    for (const tel of telefones.filter(Boolean)) { try { if (n) { for (const [i, pt] of partes.entries()) { await crm({ numero_id: n.id, telefone: tel, contact_id: null, texto: pt }); if (i < partes.length - 1) await new Promise(r => setTimeout(r, 1500)); } ok++; } } catch (e) { log({ ev: 'erro_alerta', telefone: tel, erro: String(e).slice(0, 150) }); } }
   } catch (e) { log({ ev: 'erro_alerta', erro: String(e) }); }
   return ok;
 }
@@ -1725,17 +1726,18 @@ const SCHEMA_JOGADAS = () => JSON.stringify({ type: 'object', additionalProperti
   jogadas: { type: 'array', maxItems: 3, items: { type: 'object', additionalProperties: false, properties: {
     negocio: { type: 'string', description: 'nome do negócio como está no dossiê' },
     objecao: { type: 'string', description: 'a objeção real provável e a evidência do CRM em 1 frase curta (até 170 caracteres); sem evidência, a pergunta que descobre' },
+    objecao_tipo: { type: 'string', enum: Object.keys(OFV.OBJECOES), description: 'categoria da objeção: ' + Object.entries(OFV.OBJECOES).map(([k, v]) => k + ' = ' + v).join('; ') },
     oferta: { type: 'string', enum: [...catalogoOfertas().map(o => o.id), 'nenhuma'], description: 'a oferta de valor do catálogo que mais faz ESTE cliente avançar (reciprocidade: entregar valor antes de pedir a decisão)' },
     jogada: { type: 'string', description: 'a ideia em tom de parceiro ("e se a gente oferecer…?", "já pensou em…?", "tenta…"), dizendo por que essa oferta destrava ESTE cliente e como ela leva à decisão, até 280 caracteres. Táticas diferentes em cada negócio' },
     quando: { type: 'string', description: 'em qual buraco da agenda do closer fazer (ex.: "no teu livre das 11h às 14h"); vazio se não houver buraco hoje' },
-    frase: { type: 'string', description: 'a frase curta pronta para o vendedor mandar ao cliente oferecendo isso (até 240 caracteres), terminando em escolha entre dois horários ou duas opções' } }, required: ['negocio', 'objecao', 'oferta', 'jogada', 'quando', 'frase'] } },
+    frase: { type: 'string', description: 'a frase curta pronta para o vendedor mandar ao cliente oferecendo isso (até 240 caracteres), terminando em escolha entre dois horários ou duas opções' } }, required: ['negocio', 'objecao', 'objecao_tipo', 'oferta', 'jogada', 'quando', 'frase'] } },
   ideia: { type: ['string', 'null'], description: 'uma ideia extra que ninguém está olhando para gerar reunião ou acelerar o mês (indicação, reativação, no-show, upsell), em tom de sugestão, até 280 caracteres; null se não houver' },
 }, required: ['jogadas', 'ideia'] });
-async function jogadasDoDia(dv, { registrar = false } = {}) { // pipeline review: 2 a 3 jogadas (objeção real → oferta de valor → frase) encaixadas nos buracos da agenda; cache de 3 h
+async function jogadasDoDia(dv, { registrar = false, origem = 'resumo' } = {}) { // pipeline review: 2 a 3 jogadas (objeção real → oferta de valor → frase) encaixadas nos buracos da agenda; cache de 3 h
   if (!dv?.abertos?.length) return '';
   const dossie = await dossieDoTime(dv, ''); if (!dossie) return '';
   const livres = buracosDoCloser(dv), cat = catalogoOfertas(), apr = aprendizadoOfertas();
-  const chave = normNome(dv.nome), ass = 'v3|' + OFV.textoBuracos(livres) + '|' + dossie.length + '|' + dossie.slice(0, 200), c = (estado.jogadas ||= {})[chave];
+  const chave = normNome(dv.nome), ass = 'v4|' + OFV.textoBuracos(livres) + '|' + dossie.length + '|' + dossie.slice(0, 200), c = (estado.jogadas ||= {})[chave];
   let r = c && c.ass === ass && Date.now() - c.t < 3 * 3600_000 ? c.r : null;
   if (!r) {
     const prompt = `## MODO MENTOR COMERCIAL (você NÃO fala com cliente; escreve para o vendedor ${dv.nome} da Place2u)
@@ -1746,6 +1748,7 @@ Ritmo: ${VEND.fraseRitmo(dv.ritmo, dv.nome) || 'sem histórico'} · Meta: ${dv.m
 
 ## Catálogo de ofertas de valor (com o que o Merovíngio já mediu: avanço de etapa em 7 dias)
 ${OFV.blocoCatalogo(cat, apr.porOferta)}
+${(() => { const pp = OFV.padroes(estado.ofertas_sugeridas || [], cat).prompt; return pp ? `\n## Padrões que funcionam (tipo de objeção → oferta, medido no nosso funil; prefira o que está acima da média, sem ignorar o caso concreto)\n${pp}` : ''; })()}
 
 ## Dossiê
 ${dossie}
@@ -1759,8 +1762,8 @@ Agora: ${agoraSP().toLocaleString('pt-BR')}. Responda só o JSON.`;
   if (!L.length) return '';
   if (registrar) { const hoje = diaSP(Date.now()); estado.ofertas_sugeridas ||= [];
     for (const j of r.jogadas || []) { if (!j.oferta || j.oferta === 'nenhuma') continue; const d = dv.abertos.find(x => normNome(x.titulo) === normNome(j.negocio)) || dv.abertos.find(x => normNome(j.negocio).includes(normNome(x.titulo).split(' ')[0] || '#'));
-      if (d?.id && !estado.ofertas_sugeridas.some(s => s.deal === d.id && s.oferta === j.oferta && s.dia === hoje)) estado.ofertas_sugeridas.push({ deal: d.id, titulo: d.titulo, vendedor: dv.nome, oferta: j.oferta, etapa: d.etapa, t: Date.now(), dia: hoje, avancou: null }); }
-    salvar(); }
+      if (d?.id && !estado.ofertas_sugeridas.some(s => s.deal === d.id && s.oferta === j.oferta && s.dia === hoje)) estado.ofertas_sugeridas.push({ deal: d.id, titulo: d.titulo, vendedor: dv.nome, oferta: j.oferta, objecao_tipo: j.objecao_tipo || 'outro', objecao: String(j.objecao || '').slice(0, 300), frase: String(j.frase || '').slice(0, 300), origem, etapa: d.etapa, t: Date.now(), dia: hoje, avancou: null }); }
+    salvar(); estado.ofertas_planilha_suja = true; }
   const cab = livres.length ? `🎯 *Jogadas do dia* · teus horários livres: ${OFV.textoBuracos(livres)}` : '🎯 *Jogadas do dia*';
   return `${cab}\n\n${L.join('\n\n')}${r.ideia ? `\n\n✨ *E se…* ${semTravessao(r.ideia)}` : ''}`;
 }
@@ -1771,8 +1774,27 @@ async function medirOfertas() {
   etapasNome ||= Object.fromEntries((await GET('funnel_stages?select=id,name')).map(x => [x.id, x.name]));
   for (const s of pend.slice(0, 40)) { try { const [d] = await GET(`deals?select=status,stage_id&id=eq.${s.deal}`); if (!d) { s.avancou = false; continue; }
     s.avancou = d.status === 'won' || ORDEM_ETAPA(String(etapasNome[d.stage_id] || '')) > ORDEM_ETAPA(s.etapa); s.etapa_depois = d.status === 'won' ? 'ganho' : String(etapasNome[d.stage_id] || ''); } catch { } }
-  estado.ofertas_sugeridas = estado.ofertas_sugeridas.filter(s => Date.now() - s.t < 180 * 864e5); salvar();
+  estado.ofertas_sugeridas = estado.ofertas_sugeridas.filter(s => Date.now() - s.t < 180 * 864e5); estado.ofertas_planilha_suja = true; salvar();
   log({ ev: 'ofertas_medidas', medidas: pend.length, geral: aprendizadoOfertas().geral });
+}
+// Planilha: abas OFERTAS DE VALOR (cada sugestão, uso e resultado) e PADRÕES QUE FUNCIONAM (o que destrava o quê). Reescritas quando algo muda (no máx. a cada 20 min).
+async function planilhaOfertas(forcar = false) {
+  if (!CFG.webhookBF || SIMULAR || (!forcar && (!estado.ofertas_planilha_suja || Date.now() - (estado.ofertas_planilha_t || 0) < 20 * 60_000))) return;
+  const sug = estado.ofertas_sugeridas || [], cat = catalogoOfertas();
+  const vo = OFV.linhasPlanilha(sug, cat, CFG.url), cor = r => r === 'fechou' || r === 'avançou' ? '#D9F2E3' : r === 'não avançou' ? '#F9DEDC' : '#FFF6D6';
+  const fo = vo.map((r, i) => r.map((_, j) => i === 0 ? '#123B46' : j === 12 ? cor(r[12]) : '#FFFFFF'));
+  await postarAba({ nome: 'OFERTAS DE VALOR', valores: vo, fundos: fo, larguras: [95, 120, 170, 160, 120, 150, 280, 200, 280, 110, 80, 240, 120, 120], congelarLinhas: 1, negritoLinhas: [1] });
+  const pd = OFV.padroes(sug, cat), lp = OFV.linhasPadroes(pd), negrito = lp.map((r, i) => /^POR /.test(r[0]) ? i + 1 : 0).filter(Boolean);
+  await postarAba({ nome: 'PADRÕES QUE FUNCIONAM', valores: lp, fundos: lp.map((r, i) => r.map(() => /^POR /.test(r[0]) ? '#FEEFE7' : i === 0 ? '#E6ECEE' : '#FFFFFF')), larguras: [330, 80, 90, 70, 150, 200, 60], negritoLinhas: [1, ...negrito] });
+  estado.ofertas_planilha_suja = false; estado.ofertas_planilha_t = Date.now(); salvar(); log({ ev: 'planilha_ofertas', linhas: sug.length, medidas: pd.geral.n });
+}
+// Relato do closer ("fiz o cadastro com a Lucilia, ela fechou"): marca a sugestão como usada e guarda o relato.
+function registrarUsoOferta(pessoa, u) {
+  if (!u?.negocio) return; const l = (estado.ofertas_sugeridas || []).filter(s => normNome(s.vendedor) === normNome(pessoa.nome)), alvo = normNome(u.negocio);
+  const s = [...l].reverse().find(x => (normNome(x.titulo).includes(alvo) || alvo.includes(normNome(x.titulo).split(' ')[0] || '#')) && (!u.oferta || u.oferta === 'outra' || x.oferta === u.oferta)) || [...l].reverse().find(x => normNome(x.titulo).includes(alvo) || alvo.includes(normNome(x.titulo).split(' ')[0] || '#'));
+  if (!s) { log({ ev: 'uso_oferta_sem_sugestao', pessoa: pessoa.nome, negocio: u.negocio }); return; }
+  s.usada = u.usou !== false; s.relato = String(u.relato || '').slice(0, 400) + (u.resultado ? ` [${u.resultado}]` : ''); estado.ofertas_planilha_suja = true; salvar();
+  log({ ev: 'uso_oferta', pessoa: pessoa.nome, deal: s.deal, oferta: s.oferta, usada: s.usada, resultado: u.resultado });
 }
 // Aviso no buraco: quando abre um horário livre de 1 h ou mais (seg–sex), o closer recebe as jogadas para usar AGORA. No máximo 2 por dia.
 async function buracosRodada() {
@@ -1785,13 +1807,14 @@ async function buracosRodada() {
     const u = cl.todos.find(x => normNome(x.name) === normNome(n)), tel = u?.active ? foneDoTime(u.name) : null; if (!tel) continue;
     const doDia = Object.keys(estado.buracos_avisados).filter(k => k.startsWith(`${hoje}|${normNome(u.name)}|`)); if (doDia.length >= 2) continue;
     if (Object.keys(estado.resumos_vendedor || {}).some(k => k.endsWith('|' + normNome(u.name)) && Date.now() - estado.resumos_vendedor[k] < 45 * 60_000)) continue; // acabou de receber o pipeline review
-    const dv = await dadosDoVendedor(u.name), b = buracosDoCloser(dv)[0];
-    if (!b || b.min < 60 || b.ini - Date.now() > 10 * 60_000) continue; // só quando o buraco começa agora (ou já começou)
+    const dv = await dadosDoVendedor(u.name), agora = Date.now(), inicioDia = Date.parse(diaSP(agora) + 'T00:00:00-03:00');
+    const b = OFV.buracos(ocupadosDoCloser(dv), inicioDia).find(x => x.ini - agora <= 10 * 60_000 && agora - x.ini <= 20 * 60_000 && x.fim - Math.max(agora, x.ini) >= 60 * 60_000);
+    if (!b) continue; // só no começo de um buraco de verdade (início natural, calculado pela agenda do dia inteiro), com 1 h ou mais pela frente
     const k = `${hoje}|${normNome(u.name)}|${OFV.hm(b.ini)}`; if (estado.buracos_avisados[k]) continue;
     estado.buracos_avisados[k] = Date.now(); salvar();
-    const jog = await jogadasDoDia(dv, { registrar: true }); if (!jog) continue;
+    const jog = await jogadasDoDia(dv); if (!jog) continue; // registra só depois de entregue (a 2ª chamada usa o cache)
     const txt = `🕳️ ${u.name.split(' ')[0]}, tu tem um tempo livre agora, das ${OFV.hm(b.ini)} às ${OFV.hm(b.fim)}. Que tal usar pra fazer um cliente avançar?\n\n${jog.replace(/^🎯 \*Jogadas do dia\*[^\n]*\n\n/, '')}\n\nQual tu topa puxar agora? Se quiser, eu monto contigo a mensagem ou o roteiro.\n\nAbrir no CRM: ${CFG.url}`;
-    const ok = await alertar(txt, [tel]); log({ ev: 'buraco_aviso', vendedor: u.name, buraco: `${OFV.hm(b.ini)}-${OFV.hm(b.fim)}`, enviado: !!ok });
+    const ok = await alertar(txt, [tel]); if (ok) await jogadasDoDia(dv, { registrar: true, origem: 'aviso no buraco' }); log({ ev: 'buraco_aviso', vendedor: u.name, buraco: `${OFV.hm(b.ini)}-${OFV.hm(b.fim)}`, enviado: !!ok });
   }
 }
 async function resumosVendedores(forcar = null) { // 8h, 11h, 14h e 16h (RESUMO_HORAS), seg–sex (RESUMO_DIAS): um por vendedor por horário
@@ -1805,11 +1828,11 @@ async function resumosVendedores(forcar = null) { // 8h, 11h, 14h e 16h (RESUMO_
     const nome = u?.name || n, tel = foneDoTime(nome), k = `${k0}|${normNome(nome)}`;
     if (!tel || variantesTel(tel).some(v => nossos.has(v)) || (!forcar && estado.resumos_vendedor[k])) continue; // sem telefone, ou o telefone é um número nosso (não manda para si mesmo)
     try {
-      const dv = await dadosDoVendedor(nome), jog = await jogadasDoDia(dv, { registrar: !process.argv.includes('--so-mostrar') }).catch(() => ''), txt = VEND.resumo(dv, { hora: `${h}h`, link: `Abrir no CRM: ${CFG.url}`, pergunta: CFG.mentorTime ? VEND.perguntaDoDia(nome, k0) : '', jogadas: jog });
+      const dv = await dadosDoVendedor(nome), jog = CFG.time.find(p => normNome(p.nome) === normNome(nome))?.papel === 'sdr' ? '' : await jogadasDoDia(dv).catch(() => ''), txt = VEND.resumo(dv, { hora: `${h}h`, link: `Abrir no CRM: ${CFG.url}`, pergunta: CFG.mentorTime ? VEND.perguntaDoDia(nome, k0) : '', jogadas: jog });
       const txtMeta = (forcar || CFG.metaHoras.includes(h)) ? VEND.mensagemMeta(dv, dv.meta) : ''; // meta do mês + caminhos: mensagem separada, às 8h e 14h
       if (!forcar) { estado.resumos_vendedor[k] = Date.now(); salvar(); }
       if (process.argv.includes('--so-mostrar')) { console.log(`\n=== para ${nome} (${tel})\n${txt}${txtMeta ? '\n\n--- mensagem separada ---\n' + txtMeta : ''}`); continue; }
-      const enviado = process.argv.includes('--so-meta') ? 1 : await alertar(txt, [tel]); if (!process.argv.includes('--so-meta')) log({ ev: 'resumo_vendedor', vendedor: nome, hora: h, enviado: !!enviado }); // --so-meta: manda só a mensagem da meta (correção)
+      const enviado = process.argv.includes('--so-meta') ? 1 : await alertar(txt, [tel]); if (!process.argv.includes('--so-meta')) log({ ev: 'resumo_vendedor', vendedor: nome, hora: h, enviado: !!enviado }); if (enviado && jog && !process.argv.includes('--so-meta')) await jogadasDoDia(dv, { registrar: true, origem: 'pipeline review' }).catch(() => ''); // registra só o que foi entregue // --so-meta: manda só a mensagem da meta (correção)
       if (txtMeta && enviado) { const ok2 = await alertar(txtMeta, [tel]); log({ ev: 'meta_vendedor', vendedor: nome, meta: dv.meta, enviado: !!ok2 }); }
     } catch (e) { log({ ev: 'erro_resumo_vendedor', vendedor: nome, erro: String(e).slice(0, 160) }); }
   }
@@ -1884,7 +1907,8 @@ const CAMPO_TIME = path.join(HERE, 'conhecimento-time.jsonl'); // o que o time c
 const SCHEMA_TIME = JSON.stringify({ type: 'object', additionalProperties: false, properties: {
   mensagem: { type: 'string', description: 'a resposta ao vendedor no WhatsApp: até ~1400 caracteres, tom de mentor parceiro (sugestões: tenta isso, já pensou em, e se tu fizesse), um bloco curto por negócio (objeção real, jogada, acelerador), sem travessão' },
   aprendizado: { type: ['object', 'null'], additionalProperties: false, description: 'o que o vendedor ENSINOU nesta mensagem e serve para o Oráculo usar com os leads (objeção real do campo, argumento que funcionou, ideia de abordagem, caso de cliente, crítica ao processo). null se ele só perguntou ou cumprimentou', properties: { tipo: { type: 'string', enum: ['objecao', 'argumento', 'ideia', 'caso', 'feedback_processo', 'feedback_oraculo'] }, resumo: { type: 'string', description: '1 a 2 frases, generalizável, sem dado pessoal do cliente' } }, required: ['tipo', 'resumo'] },
-}, required: ['mensagem', 'aprendizado'] });
+  oferta_usada: { type: ['object', 'null'], additionalProperties: false, description: 'se ele contou que usou (ou não quis usar) uma oferta de valor/jogada sugerida pelo Oráculo com um cliente: qual negócio, qual oferta, o que aconteceu. null se não falou disso', properties: { negocio: { type: 'string' }, oferta: { type: 'string', enum: [...catalogoOfertas().map(o => o.id), 'outra'] }, usou: { type: 'boolean' }, resultado: { type: 'string', enum: ['fechou', 'avancou', 'agendou', 'sem_resposta', 'recusou', 'nao_usou', 'outro'] }, relato: { type: 'string', description: 'o que ele contou, em 1 a 2 frases' } }, required: ['negocio', 'oferta', 'usou', 'resultado', 'relato'] },
+}, required: ['mensagem', 'aprendizado', 'oferta_usada'] });
 async function dossieDoTime(dados, conversaTxt) { // negócios em jogo na conversa: os citados pelo vendedor + os travados mais perto do fechamento, com o que o CRM sabe de cada um
   if (!dados?.abertos?.length) return '';
   const sem = t => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''), c = sem(conversaTxt);
@@ -1944,10 +1968,11 @@ ${conversa}
 
 Agora: ${agoraSP().toLocaleString('pt-BR')}. Responda só o JSON.`;
   let r; try { r = await gerarA(prompt, { schema: SCHEMA_TIME }); } catch (e) { log({ ev: 'erro_mentor_time', conversa: conv.id, erro: String(e).slice(0, 150) }); return; }
-  const msg = semTravessao(String(r.mensagem || '').trim()); if (!msg) return;
+  const msg = String(r.mensagem || '').trim().split('\n').map(semTravessao).join('\n').replace(/\n{3,}/g, '\n\n'); if (!msg) return;
   log({ ev: 'mentor_time', conversa: conv.id, pessoa: pessoa.nome, papel: pessoa.papel, aprendizado: r.aprendizado || undefined, mensagem: msg.slice(0, 400), simulado: SIMULAR });
   if (SIMULAR) { console.log(`\n=== MENTOR → ${pessoa.nome}\n  » ${msg}\n  aprendizado: ${JSON.stringify(r.aprendizado)}`); return r; }
   estado.respondidas[conv.id] = ult.id; salvar();
+  if (r.oferta_usada) registrarUsoOferta(pessoa, r.oferta_usada);
   if (r.aprendizado?.resumo) fs.appendFileSync(CAMPO_TIME, JSON.stringify({ t: new Date().toISOString(), pessoa: pessoa.nome, papel: pessoa.papel, tipo: r.aprendizado.tipo, resumo: String(r.aprendizado.resumo).slice(0, 400), texto: txt.slice(0, 600) }) + '\n');
   try { const res = await crm({ numero_id: conv.numero_id, telefone: conv.telefone, contact_id: null, texto: msg }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(conv.id, 'resposta'); } catch (e) { if (!e.ritmo) log({ ev: 'erro_mentor_time_envio', conversa: conv.id, erro: String(e).slice(0, 150) }); }
 }
@@ -4162,6 +4187,7 @@ async function rodada() {
   try { await resumosVendedores(); } catch (e) { log({ ev: 'erro_resumo_vendedor', erro: String(e).slice(0, 150) }); }
   try { await mentorRodada(); } catch (e) { log({ ev: 'erro_mentor', erro: String(e).slice(0, 150) }); }
   try { await buracosRodada(); } catch (e) { log({ ev: 'erro_buracos', erro: String(e).slice(0, 150) }); }
+  try { await planilhaOfertas(); } catch (e) { log({ ev: 'erro_planilha_ofertas', erro: String(e).slice(0, 150) }); }
   try { if (estado.ofertas_medidas_dia !== diaSP(Date.now())) { estado.ofertas_medidas_dia = diaSP(Date.now()); await medirOfertas(); } } catch (e) { log({ ev: 'erro_medir_ofertas', erro: String(e).slice(0, 150) }); }
   try { await discordConfirmacoes(); } catch (e) { log({ ev: 'erro_discord', erro: String(e).slice(0, 150) }); }
   if (fs.existsSync(PEDIDO_AUDIO_CONF) && !audioConfOcupado) { fs.unlinkSync(PEDIDO_AUDIO_CONF); audioConfirmarTodos(false, false, 'perguntar', { todos: true }).catch(e => log({ ev: 'erro_audio_conf_todos', erro: String(e).slice(0, 200) })); } // pedido do David (todos com reunião hoje): roda em segundo plano, dentro do serviço (um só processo envia)
@@ -4214,7 +4240,8 @@ async function rodada() {
     return;
   }
   await token();
-  if (flag('--jogadas')) { const nome = process.argv[process.argv.indexOf('--jogadas') + 1], dv = await dadosDoVendedor(nome), jog = await jogadasDoDia(dv, { registrar: flag('--enviar') }); // jogadas estratégicas sob demanda (--enviar manda ao vendedor)
+  if (flag('--planilha-ofertas')) { await planilhaOfertas(true); console.log('planilha atualizada:', (estado.ofertas_sugeridas || []).length, 'sugestões'); return; }
+  if (flag('--jogadas')) { const nome = process.argv[process.argv.indexOf('--jogadas') + 1], dv = await dadosDoVendedor(nome), jog = await jogadasDoDia(dv, { registrar: flag('--enviar'), origem: 'enviado à mão' }); // jogadas estratégicas sob demanda (--enviar manda ao vendedor)
     const txt = `🧭 ${String(dv.nome).split(' ')[0]}, separei ideias pra fazer teus clientes avançarem:\n\n${jog}\n\nQual dessas tu topa testar hoje? Me conta aqui que a gente monta junto.\n\nAbrir no CRM: ${CFG.url}`;
     console.log(txt); if (flag('--enviar') && jog) { const tel = foneDoTime(dv.nome); const ok = tel ? await alertar(txt, [tel]) : null; log({ ev: 'jogadas_enviadas', vendedor: dv.nome, enviado: !!ok }); console.log('enviado:', !!ok); } return; }
   if (flag('--redesenhar-carrosseis')) { console.log('redesenhados:', await redesenharCarrosseis()); return; }
