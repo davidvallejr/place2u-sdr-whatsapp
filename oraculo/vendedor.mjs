@@ -50,7 +50,7 @@ export const perguntaDoDia = (nome, chave) => { let h = 0; for (const c of Strin
 const ORDEM_ETAPA = [/qualifica|bant/i, /reuni[aã]o confirmada|repasse/i, /apresenta/i, /proposta/i, /negocia/i, /aceite/i, /pagamento/i];
 const ordemEtapa = e => { const i = ORDEM_ETAPA.findIndex(r => r.test(e)); return i < 0 ? -1 : i; };
 /** Mini pipeline review para o WhatsApp do vendedor. d = dados já buscados (ver oraculo.mjs: dadosDoVendedor). */
-export function resumo(d, { hora = '', link = '', pergunta = '' } = {}) {
+export function resumo(d, { hora = '', link = '', pergunta = '', jogadas = '' } = {}) {
   const pn = String(d.nome).split(' ')[0], L = [];
   L.push(`📊 *Pipeline review · ${hora} · ${pn}*`);
   const fr = fraseRitmo(d.ritmo, d.nome); if (fr) L.push('', fr);
@@ -67,7 +67,8 @@ export function resumo(d, { hora = '', link = '', pergunta = '' } = {}) {
   const atras = (d.atividades || []).filter(a => a.vencida).length, hojeN = (d.atividades || []).filter(a => !a.vencida).length;
   if (atras || hojeN) L.push(`📝 *Atividades:* ${atras ? `${atras} atrasada(s)` : ''}${atras && hojeN ? ' · ' : ''}${hojeN ? `${hojeN} pra hoje` : ''}`);
   const foco = [...(d.naoAvancou || [])].sort((a, b) => ordemEtapa(b.etapa) - ordemEtapa(a.etapa) || (b.valor || 0) - (a.valor || 0))[0];
-  L.push('', foco ? `🎯 *Foco da próxima hora:* destravar *${foco.titulo}* (${foco.etapa}${foco.valor ? ', ' + reais(foco.valor) : ''}). Se quiser, me pede aqui que eu te mando a mensagem e o áudio prontos.` : porVir.length ? `🎯 *Foco da próxima hora:* confirmar a reunião das ${porVir[0].hora} com ${porVir[0].lead}. Reunião feita é o que vira venda.` : `🎯 *Foco da próxima hora:* tirar 1 negócio do lugar. Me fala qual que eu te ajudo.`);
+  if (jogadas) L.push('', jogadas);
+  else L.push('', foco ? `🎯 *Foco da próxima hora:* destravar *${foco.titulo}* (${foco.etapa}${foco.valor ? ', ' + reais(foco.valor) : ''}). Se quiser, me pede aqui que eu te mando a mensagem e o áudio prontos.` : porVir.length ? `🎯 *Foco da próxima hora:* confirmar a reunião das ${porVir[0].hora} com ${porVir[0].lead}. Reunião feita é o que vira venda.` : `🎯 *Foco da próxima hora:* tirar 1 negócio do lugar. Me fala qual que eu te ajudo.`);
   if (pergunta) L.push('', `💬 *Pergunta do mentor:* ${pergunta}`);
   if (link) L.push('', link);
   return L.join('\n');
@@ -118,7 +119,7 @@ export function mensagemMeta(d, meta, agora = new Date()) {
   if (meta.valor) L.push(`Valor: ${reais(r.valorMes)} de ${reais(meta.valor)} · ${barra(pctR)} ${pctR}%`);
   L.push(`Faltam ${c.falta ? plural(c.falta, 'venda', 'vendas') : 'zero vendas'}${c.faltaValor ? ` (${reais(c.faltaValor)})` : ''} em ${plural(c.uteis, 'dia útil', 'dias úteis')}${r.projecao != null ? ` · no ritmo atual tu fecha com ${r.projecao}` : ''}.`);
   if (c.caminhos.length) L.push('', '🛣️ *Caminhos para chegar lá* (alguns ninguém olha):', ...c.caminhos.map((x, i) => `${i + 1}. ${x}`));
-  L.push('', 'Qual desses caminhos tu ataca primeiro hoje? Me responde aqui que eu te ajudo a montar.');
+  L.push('', 'Qual desses tu topa testar hoje? Me conta aqui que a gente monta junto.');
   return L.join('\n');
 }
 

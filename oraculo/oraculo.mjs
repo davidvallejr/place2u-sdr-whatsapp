@@ -123,7 +123,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--saude', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--saude', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 const salvar = () => { if (MODO_MANUAL) return; fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1)); }; // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
 const LOG = path.join(HERE, 'log');
@@ -1711,6 +1711,33 @@ async function dadosDoVendedor(nome) {
     feitoHoje: feitas, ganhosHoje: ganhosHoje.map(g => ({ titulo: String(g.title || '').split('|')[0].trim(), valor: Number(g.value || 0) })) };
 }
 estado.resumos_vendedor ||= {};
+const SCHEMA_JOGADAS = JSON.stringify({ type: 'object', additionalProperties: false, properties: {
+  jogadas: { type: 'array', maxItems: 3, items: { type: 'object', additionalProperties: false, properties: {
+    negocio: { type: 'string', description: 'nome do negócio como está no dossiê' },
+    objecao: { type: 'string', description: 'a objeção real provável e a evidência do CRM em 1 frase curta (até 170 caracteres); sem evidência, a pergunta que descobre' },
+    jogada: { type: 'string', description: 'a ideia em tom de parceiro ("tenta…", "já pensou em…?", "e se tu…?"), concreta e com o porquê, até 260 caracteres. Táticas diferentes em cada negócio' },
+    frase: { type: 'string', description: 'a frase curta pronta para o vendedor mandar ao cliente (até 220 caracteres)' } }, required: ['negocio', 'objecao', 'jogada', 'frase'] } },
+  ideia: { type: ['string', 'null'], description: 'uma ideia extra que ninguém está olhando para gerar reunião ou acelerar o mês (indicação, reativação, no-show, upsell), em tom de sugestão, até 280 caracteres; null se não houver' },
+}, required: ['jogadas', 'ideia'] });
+async function jogadasDoDia(dv) { // pipeline review: 2 a 3 jogadas estratégicas (objeção real → jogada → frase) nos negócios mais perto do fechamento; cache de 3 h
+  if (!dv?.abertos?.length) return '';
+  const dossie = await dossieDoTime(dv, ''); if (!dossie) return '';
+  const chave = normNome(dv.nome), ass = 'v2|' + dossie.length + '|' + dossie.slice(0, 200), c = (estado.jogadas ||= {})[chave];
+  if (c && c.ass === ass && Date.now() - c.t < 3 * 3600_000) return c.txt;
+  const prompt = `## MODO MENTOR COMERCIAL (você NÃO fala com cliente; escreve para o vendedor ${dv.nome} da Place2u)
+Você é o mentor que os vendedores AMAM: estrategista sênior, parceiro, com ideias. Escolha os 2 ou 3 negócios do dossiê com mais chance de fechar ou destravar agora e, para cada um, traga a objeção real (com a evidência do CRM), a jogada para quebrar e acelerar (movimento concreto e criativo, com o porquê: decisor junto, diagnóstico da conta ao vivo, custo de não agir com os números dele, case do mesmo nicho, entrada menor se o problema é caixa, começar por um canal, prazo REAL da Black Friday até 27/11, escolha entre duas opções) e a frase pronta. Tom de sugestão ("tenta…", "já pensou em…?", "e se tu…?"), nunca ordem seca nem mensagem de rompimento. Táticas diferentes em cada negócio. Proibido inventar fato, case, número ou escassez. Português simples, "tu".
+Ritmo: ${VEND.fraseRitmo(dv.ritmo, dv.nome) || 'sem histórico'} · Meta: ${dv.meta?.vendas ? `${dv.meta.feito ?? dv.ritmo?.vendasMes ?? 0} de ${dv.meta.vendas}` : '—'} · No-shows 30 dias: ${dv.noShows30 || 0}
+
+## Dossiê
+${dossie}
+
+Agora: ${agoraSP().toLocaleString('pt-BR')}. Responda só o JSON.`;
+  let r; try { r = await gerarA(prompt, { schema: SCHEMA_JOGADAS }); } catch (e) { log({ ev: 'erro_jogadas', vendedor: dv.nome, erro: String(e).slice(0, 150) }); return ''; }
+  const L = (r.jogadas || []).map(j => `*${j.negocio}*\n🔎 ${semTravessao(j.objecao)}\n💡 ${semTravessao(j.jogada)}\n💬 _"${semTravessao(j.frase).replace(/^"|"$/g, '')}"_`);
+  if (!L.length) return '';
+  const txt = `🎯 *Jogadas do dia*\n\n${L.join('\n\n')}${r.ideia ? `\n\n✨ *E se…* ${semTravessao(r.ideia)}` : ''}`;
+  estado.jogadas[chave] = { t: Date.now(), ass, txt }; salvar(); return txt;
+}
 async function resumosVendedores(forcar = null) { // 8h, 11h, 14h e 16h (RESUMO_HORAS), seg–sex (RESUMO_DIAS): um por vendedor por horário
   if (MODO_MANUAL && !forcar) return;
   const sp = agoraSP(), h = sp.getHours(), k0 = `${diaSP(Date.now())}|${h}`;
@@ -1722,7 +1749,7 @@ async function resumosVendedores(forcar = null) { // 8h, 11h, 14h e 16h (RESUMO_
     const nome = u?.name || n, tel = foneDoTime(nome), k = `${k0}|${normNome(nome)}`;
     if (!tel || variantesTel(tel).some(v => nossos.has(v)) || (!forcar && estado.resumos_vendedor[k])) continue; // sem telefone, ou o telefone é um número nosso (não manda para si mesmo)
     try {
-      const dv = await dadosDoVendedor(nome), txt = VEND.resumo(dv, { hora: `${h}h`, link: `Abrir no CRM: ${CFG.url}`, pergunta: CFG.mentorTime ? VEND.perguntaDoDia(nome, k0) : '' });
+      const dv = await dadosDoVendedor(nome), jog = await jogadasDoDia(dv).catch(() => ''), txt = VEND.resumo(dv, { hora: `${h}h`, link: `Abrir no CRM: ${CFG.url}`, pergunta: CFG.mentorTime ? VEND.perguntaDoDia(nome, k0) : '', jogadas: jog });
       const txtMeta = (forcar || CFG.metaHoras.includes(h)) ? VEND.mensagemMeta(dv, dv.meta) : ''; // meta do mês + caminhos: mensagem separada, às 8h e 14h
       if (!forcar) { estado.resumos_vendedor[k] = Date.now(); salvar(); }
       if (process.argv.includes('--so-mostrar')) { console.log(`\n=== para ${nome} (${tel})\n${txt}${txtMeta ? '\n\n--- mensagem separada ---\n' + txtMeta : ''}`); continue; }
@@ -4129,6 +4156,9 @@ async function rodada() {
     return;
   }
   await token();
+  if (flag('--jogadas')) { const nome = process.argv[process.argv.indexOf('--jogadas') + 1], dv = await dadosDoVendedor(nome), jog = await jogadasDoDia(dv); // jogadas estratégicas sob demanda (--enviar manda ao vendedor)
+    const txt = `🧭 ${String(dv.nome).split(' ')[0]}, pensei melhor nos teus negócios e quero te dar ideias mais afiadas do que aquele "limpa o funil" de mais cedo:\n\n${jog}\n\nQual dessas tu topa testar hoje? Me conta aqui que a gente monta junto.\n\nAbrir no CRM: ${CFG.url}`;
+    console.log(txt); if (flag('--enviar') && jog) { const tel = foneDoTime(dv.nome); const ok = tel ? await alertar(txt, [tel]) : null; log({ ev: 'jogadas_enviadas', vendedor: dv.nome, enviado: !!ok }); console.log('enviado:', !!ok); } return; }
   if (flag('--redesenhar-carrosseis')) { console.log('redesenhados:', await redesenharCarrosseis()); return; }
   if (flag('--carrosseis')) { const fws = fs.readdirSync(path.join(CONH, 'digest')).filter(f => /^fw.*\.md$/.test(f)); for (const fw of fws) { try { const l = await imagensCarrossel(fw, flag('--forcar')); console.log(fw, '→', l.length, 'imagens'); } catch (e) { console.log(fw, 'ERRO', String(e).slice(0, 120)); } } return; } // gera os carrosséis de todos os frameworks (pula os prontos; --forcar refaz)
   if (flag('--carrossel')) { const fw = arg('--carrossel', ''); console.log((await imagensCarrossel(fw.endsWith('.md') ? fw : fw + '.md', true)).join('\n')); return; }
