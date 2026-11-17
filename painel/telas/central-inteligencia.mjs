@@ -20,6 +20,9 @@ const tabAprendizado = (linhas, rotulo, vazio = 'Ainda sem dados.') => ui.tabela
 
 export async function tela(ctx) {
   const e = oraculo.estado() || {}, ap = oraculo.aprendizados() || {}, agora = ctx.agora;
+  let merov = null; try { merov = JSON.parse(fs.readFileSync(path.join(oraculo.ORACULO_DIR, 'merovingio.json'), 'utf8')); } catch { }
+  const NIVEL = { anedota: ['anedota', 'neutro'], ruido: ['ruído', 'neutro'], correlacao: ['correlação', 'info'], causal: ['causal', 'ok'] };
+  const merovItens = merov ? Object.values(merov.dimensoes || {}).flatMap(d => d.itens.map(i => ({ ...i, dim: d.rotulo }))).filter(i => i.n > 0).sort((a, b) => ({ causal: 0, correlacao: 1, ruido: 2, anedota: 3 })[a.nivel] - ({ causal: 0, correlacao: 1, ruido: 2, anedota: 3 })[b.nivel] || b.n - a.n) : [];
   const custos = e.custos || {}, dia = oraculo.diaSP(agora);
   const somaDias = n => Object.entries(custos).filter(([d]) => Date.parse(d + 'T12:00:00-03:00') > agora.getTime() - n * 864e5).reduce((t, [, c]) => ({ usd: t.usd + c.usd, chamadas: t.chamadas + c.chamadas }), { usd: 0, chamadas: 0 });
   const c7 = somaDias(7), c30 = somaDias(30);
@@ -52,6 +55,14 @@ export async function tela(ctx) {
       { rotulo: 'Falta perguntar', valor: x => ui.h`<small>${x.c.faltam.slice(0, 2).join('; ') || '—'}</small>` },
     ], diag.slice(0, 30), { vazio: 'Nenhum lead mandou números ainda. O David oferece a conta grátis do produto campeão quando a conversa permite.' })}
     ${ui.comoContamos('números que o próprio lead disse na conversa; as contas são feitas pelo código (oraculo/ciclos.mjs), nunca pela IA. Prazo do fornecedor ausente usa a premissa de 21 dias, sempre avisada ao lead.')}`)}
+    ${ui.cartao('Merovíngio: o que faz o Oráculo evoluir', ui.h`${ui.tabela([
+      { rotulo: 'Escolha do Oráculo', valor: i => ui.h`<b>${i.nome}</b><br><small class="mudo">${i.dim}</small>` },
+      { rotulo: 'Casos', valor: i => ui.num(i.n), classe: 'direita' },
+      { rotulo: 'Reunião', valor: i => `${Math.round(i.taxa * 100)}% vs ${Math.round(i.controle * 100)}%`, classe: 'direita' },
+      { rotulo: 'Evidência', valor: i => ui.selo(...(NIVEL[i.nivel] || [i.nivel, 'neutro'])) },
+      { rotulo: 'Fator', valor: i => ui.h`<b class="${i.fator > 1 ? 'laranja' : ''}">${String(i.fator).replace('.', ',')}</b>`, classe: 'direita' },
+    ], merovItens.slice(0, 20), { vazio: 'O Merovíngio ainda não avaliou: roda junto com o aprendizado, a cada hora.' })}
+    ${ui.comoContamos(`cada escolha do Oráculo (case, abertura, diagnóstico com números, hora) é comparada com o controle. Anedota = menos de 8 casos; ruído = dentro do intervalo de Wilson do controle; correlação = diferente, mas o lead escolheu o grupo (pista, não prova); causal = diferente num teste sorteado (A/B). O fator (0,70 a 1,35) muda a escolha dos cases e, com evidência causal, manda 80% dos leads para a abertura vencedora. Avaliado ${merov?.avaliado ? ui.haQuanto(merov.avaliado) : '—'}.`)}`, { sub: 'escada de evidência: anedota → ruído → correlação → causal' })}
     <div class="grade g2">
       ${ui.cartao('Diagnóstico com números × sem conta', tabAprendizado(linhaAprendizado(ap.contas), 'Conversa'), { sub: 'mede se oferecer a conta grátis gera mais reunião e venda' })}
       ${ui.cartao('Teste A/B da abertura', tabAprendizado(linhaAprendizado(ap.variantes), 'Variante', 'Sem conversas com variante ainda.'), { sub: 'A = convite com 2 horários · B = pergunta de diagnóstico · decidir com 40+ por variante' })}

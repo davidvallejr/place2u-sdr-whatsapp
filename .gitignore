@@ -64,3 +64,4 @@ __pycache__/
 *.bak*
 oraculo/claude.env
 oraculo/agenda-google.json
+oraculo/merovingio.json

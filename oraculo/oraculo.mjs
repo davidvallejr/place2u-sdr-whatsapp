@@ -12,7 +12,8 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import * as CICLOS from './ciclos.mjs'; // contas do Place Sprints (estoque, margem, ROAS, caixa) com os números que o lead disse
+import * as CICLOS from './ciclos.mjs';
+import * as MEROV from './merovingio.mjs'; // Merovíngio: mede o que funciona (escada de evidência) e devolve o fator que faz o Oráculo evoluir // contas do Place Sprints (estoque, margem, ROAS, caixa) com os números que o lead disse
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > -1 ? process.argv[i + 1] : d; };
@@ -212,6 +213,8 @@ const SINONIMOS = {
 };
 const palavras = s => new Set(norm(s).split(/[^a-z0-9]+/).filter(w => w.length > 2 && !GENERICAS.has(w)));
 function temas(pl) { const t = new Set(); for (const [k, ws] of Object.entries(SINONIMOS)) if (ws.some(w => pl.has(w))) t.add(k); return t; }
+let merovAv = null; try { merovAv = JSON.parse(fs.readFileSync(path.join(HERE, 'merovingio.json'), 'utf8')); } catch { }
+const fatorDoCase = nome => { const it = merovAv?.dimensoes?.cases?.itens?.find(i => norm(i.nome) === norm(nome)); return it ? MEROV.fatorDeEscolha(it) : 1; };
 function escolherCases(textoLead, dadosCRM, canalLead, n = 4) {
   const pl = palavras(textoLead), pc = palavras(dadosCRM), tl = temas(new Set([...pl, ...pc])), falaAds = /\bads\b|\broas\b|\bacos\b|campanha|anuncio pago|trafego pago|impress|clique/i.test(norm(String(textoLead || '')));
   return cases.map(c => {
@@ -222,6 +225,7 @@ function escolherCases(textoLead, dadosCRM, canalLead, n = 4) {
     if (canalLead && norm(c.canal).includes(norm(canalLead))) s += 2;
     if (/\d/.test(c.conquista)) s += 1; // case com número vale mais
     if (falaAds && /\broas\b|\bacos\b|\btacos\b|\bads\b/i.test(c.conquista)) s += 3; // lead que fala de Ads: prefere case com resultado de Ads (ROAS, ACOS, TACOS)
+    s *= fatorDoCase(c.cliente); // Merovíngio: case que gera reunião/venda acima do ruído sobe; o que derruba desce (0,70 a 1,35)
     return { c, s };
   }).sort((a, b) => b.s - a.s || (b.c.data > a.c.data ? 1 : -1)).slice(0, n).map(x => x.c);
 }
@@ -1628,7 +1632,7 @@ async function aprender() {
   const linha = ([k, v]) => `- ${k}: ${v.usos} conversa(s), ${v.reunioes} reunião(ões) (${Math.round(100 * v.reunioes / Math.max(v.usos, 1))}%)${v.vendas ? `, ${v.vendas} venda(s) (R$ ${Math.round(v.valor).toLocaleString('pt-BR')})` : ''}${v.usos < 20 ? ' · amostra pequena (menos de 20): só observar' : ''}`; // métrica principal = reunião; 'resposta' não discrimina (o lead já chega falando)
   const top = o => Object.entries(o).sort((a, b) => (b[1].vendas * 10 + b[1].reunioes * 3 + b[1].respostas) - (a[1].vendas * 10 + a[1].reunioes * 3 + a[1].respostas)); // venda pesa mais que reunião, que pesa mais que resposta
   const mortos = Object.entries(stat.cases).filter(([, v]) => v.usos >= 3 && v.respostas === 0).map(([k]) => k);
-  const md = `## Aprendizados do Oráculo (últimos 30 dias, ${nConv} conversas conduzidas, atualizado ${agoraSP().toLocaleString('pt-BR')})
+  let md = `## Aprendizados do Oráculo (últimos 30 dias, ${nConv} conversas conduzidas, atualizado ${agoraSP().toLocaleString('pt-BR')})
 Use isto como viés, não como regra: prefira os cases que estão gerando venda e reunião; evite os que não geram.
 ### Cases que mais geram reunião/resposta
 ${top(stat.cases).slice(0, 8).map(linha).join('\n') || '- (ainda sem dados)'}
@@ -1644,6 +1648,9 @@ ${top(stat.contas).map(linha).join('\n') || '- (ainda sem dados)'}
 ### Objeções que apareceram
 ${top(stat.objecoes).slice(0, 6).map(linha).join('\n') || '- (nenhuma registrada)'}
 `;
+  const av = MEROV.avaliar(stat); merovAv = av; const mdMerov = MEROV.texto(av);
+  if (!MODO_MANUAL) fs.writeFileSync(path.join(HERE, 'merovingio.json'), JSON.stringify(av, null, 1));
+  md += '\n' + mdMerov + '\n';
   fs.writeFileSync(APRENDIZADOS, md); fs.writeFileSync(path.join(HERE, 'aprendizados.json'), JSON.stringify({ atualizado: new Date().toISOString(), conversas: nConv, ...stat }, null, 1));
   aprendizadosTxt = md; log({ ev: 'aprendizado', conversas: nConv, cases: Object.keys(stat.cases).length, vendas: Object.keys(vendas).length });
   const linhas = []; for (const [tipo, o] of [['case', stat.cases], ['perfil', stat.classif], ['objeção', stat.objecoes], ['hora', stat.horas], ['faixa', stat.faixas], ['abertura', stat.variantes], ['diagnóstico', stat.contas]]) for (const [item, v] of top(o)) linhas.push({ tipo, item, ...v });
@@ -2069,7 +2076,7 @@ async function boasVindas() {
       // cadastro feito no fim de semana (inclusive depois das 20h) recebe a boas-vindas de fim de semana, mesmo se for enviada na segunda cedo
       const diaDoCadastro = new Date(new Date(lead.created_at).toLocaleString('en-US', { timeZone: TZ })).getDay();
       const bvFimDeSemana = [0, 6].includes(agoraSP().getDay()) || [0, 6].includes(diaDoCadastro);
-      const varBV = bvFimDeSemana ? null : ([...String(lead.id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % 2 ? 'B_diagnostico' : 'A_convite'); // teste A/B da abertura: A convida já com 2 horários, B faz 1 pergunta de diagnóstico; a variante é fixa por lead
+      const hBV = [...String(lead.id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0), vencAB = MEROV.vencedorAB(merovAv), outraAB = vencAB === 'A_convite' ? 'B_diagnostico' : 'A_convite'; const varBV = bvFimDeSemana ? null : vencAB ? (hBV % 10 < 8 ? vencAB : outraAB) : (hBV % 2 ? 'B_diagnostico' : 'A_convite'); // Merovíngio: com evidência causal o vencedor vai para 80% (20% seguem testando); sem evidência, 50/50 // teste A/B da abertura: A convida já com 2 horários, B faz 1 pergunta de diagnóstico; a variante é fixa por lead
       const prompt = `## Lead NOVO que acabou de entrar pela Caixa de Leads (formulário/landing)\n${JSON.stringify(ctx, null, 1)}\n\n## Cases disponíveis (use no máximo 1, só se encaixar; pode não usar)\n${cs.slice(0, 3).map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}): ${c.conquista}`).join('\n')}\n\n## Horários para oferecer\n${horariosSugeridos().join(' ou ')}\n\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')}. MODO BOAS-VINDAS: ele pediu contato há ${Math.round(idadeMin)} min e ainda ninguém falou com ele. ${bvFimDeSemana ? BV_DOMINGO() : (varBV === 'B_diagnostico' ? BV_B : BV_PADRAO)} Preencha audio_texto com essa mesma mensagem dita como FALA do David (tu, pra, tá; de 15 a 30 segundos; abre com "${cap1(saudacaoSP())}, ${nomeCliente.split(' ')[0]}, David aqui, da Place").`;
       let r; try { r = gerar(prompt); } catch (e) { log({ ev: 'erro_geracao', lead: lead.id, erro: String(e) }); continue; }
       const simBV = SIMULAR || flag('--boasvindas-teste');

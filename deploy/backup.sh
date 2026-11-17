@@ -12,7 +12,7 @@ mkdir -p "$DEST"; chmod 700 "$DEST"
 ARQ="$DEST/$(date +%Y-%m-%d_%H%M).tgz"
 cd /
 LISTA=()
-for p in "$BASE"/oraculo/.env "$BASE"/oraculo/claude.env "$BASE"/oraculo/estado*.json "$BASE"/oraculo/aprendizados.* "$BASE"/oraculo/agendamentos.md \
+for p in "$BASE"/oraculo/.env "$BASE"/oraculo/claude.env "$BASE"/oraculo/estado*.json "$BASE"/oraculo/aprendizados.* "$BASE"/oraculo/merovingio.json "$BASE"/oraculo/agenda-google.json "$BASE"/oraculo/agendamentos.md \
          "$BASE"/oraculo/risco.md "$BASE"/oraculo/avisos-vendedor.json "$BASE"/oraculo/pedidos "$BASE"/oraculo/planilha-pendente.jsonl "$BASE"/oraculo/PAUSADO* \
          "$BASE"/oraculo/log "$BASE"/painel/dados "$BASE"/email-bf/.env "$BASE"/email-bf/estado.json "$BASE"/email-bf/perdidos.json \
          /etc/place2u-painel.env /etc/systemd/system/oraculo.service /etc/systemd/system/place2u-painel.service /etc/systemd/system/place2u-backup.*; do
