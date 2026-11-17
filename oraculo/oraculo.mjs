@@ -58,7 +58,7 @@ const CFG = {
   aceiteCloser: env.ACEITE_CLOSER !== 'nao', // pergunta ao closer se ele faz cada reunião (SIM/NÃO); NÃO passa para o próximo
   emailMarketing: env.EMAIL_MARKETING === 'sim', emailMaxDia: +env.EMAIL_MAX_DIA || 20, emailLote: +env.EMAIL_LOTE || 50, // e-mail personalizado pelas réguas do ActiveCampaign (começa desligado)
   cardAgenda: env.CARD_AGENDA !== 'nao', // card de agenda (reunião marcada / novo horário) feito por código
-  fwImgDia: +env.FW_IMG_DIA || 3, maxHora: +env.MAX_POR_HORA || 40, maxConvDia: +env.MAX_POR_CONVERSA_DIA || 5, maxRespostaHora: +env.MAX_RESPOSTA_HORA || 40, maxRespostasConvDia: +env.MAX_RESPOSTAS_CONVERSA_DIA || 80, ativaMin: +env.CONVERSA_ATIVA_MIN || 90, ativaJanelaH: +env.CONVERSA_ATIVA_JANELA_H || 3, // conversa ativa: lead respondendo agora → o Oráculo continua respondendo a qualquer hora (texto, framework, imagem)
+  fwImgDia: +env.FW_IMG_DIA || 3, frameworkSempre: env.FRAMEWORK_SEMPRE !== 'nao', // toda resposta ensina um framework (FRAMEWORK_SEMPRE=nao volta ao modo por tema) maxHora: +env.MAX_POR_HORA || 40, maxConvDia: +env.MAX_POR_CONVERSA_DIA || 5, maxRespostaHora: +env.MAX_RESPOSTA_HORA || 40, maxRespostasConvDia: +env.MAX_RESPOSTAS_CONVERSA_DIA || 80, ativaMin: +env.CONVERSA_ATIVA_MIN || 90, ativaJanelaH: +env.CONVERSA_ATIVA_JANELA_H || 3, // conversa ativa: lead respondendo agora → o Oráculo continua respondendo a qualquer hora (texto, framework, imagem)
   webhookBF: env.SHEET_WEBHOOK_BF || '',
   audioConf: env.AUDIO_CONFIRMACAO === 'sim', audioBV: env.AUDIO_BOASVINDAS === 'sim', // áudios de confirmação e de boas-vindas só saem depois da aprovação do David
   audio: (env.AUDIO_VOZ || 'nao') === 'sim', audioMaxDia: +env.AUDIO_MAX_CONVERSA_DIA || 2,
@@ -422,7 +422,7 @@ const SCHEMA = JSON.stringify({
   type: 'object', additionalProperties: false,
   properties: {
     acao: { type: 'string', enum: ['responder', 'aguardar', 'humano'] },
-    mensagens: { type: 'array', items: { type: 'string' }, maxItems: 1, description: 'UMA mensagem (até ~500 caracteres) com a ideia inteira; nunca duas' },
+    mensagens: { type: 'array', items: { type: 'string' }, maxItems: 1, description: 'UMA mensagem com a ideia inteira; nunca duas. Até ~500 caracteres, ou até ~1.000 quando ensina o framework da vez (parágrafos curtos)' },
     classificacao: { type: 'string', enum: ['quente', 'morno', 'frio', 'desqualificado', 'indefinido'] },
     motivo: { type: 'string' },
     agendamento: { type: ['object', 'null'], additionalProperties: false, properties: { data: { type: 'string', description: 'YYYY-MM-DD' }, hora: { type: 'string', description: 'HH:MM (24h, horário de Brasília)' }, texto: { type: 'string', description: 'como ficou combinado, ex. terça 17/11 às 15h' }, motivo_remarcacao: { type: ['string', 'null'], description: 'SÓ quando o lead já tinha reunião marcada e está MUDANDO o horário: o motivo em poucas palavras (ex.: compromisso de trabalho, imprevisto, ajuste de agenda da Place2u, não conseguiu no horário). Primeira marcação: null' } }, required: ['data', 'hora', 'texto', 'motivo_remarcacao'], description: 'preencher SOMENTE quando o lead confirmou dia e hora' },
@@ -671,6 +671,7 @@ const janelaResposta = (d = agoraSP(), convId = null) => (d.getHours() >= CFG.hI
 const janelaEm = (d, c = CFG) => { const fds = d.getDay() === 0 || d.getDay() === 6, h = d.getHours(); return h >= c.hIni && h < (fds && c.hFimFds ? c.hFimFds : c.hFim); }; // d: horário de São Paulo
 function podeEnviarAgora(tipo = 'proativo', convId = null) { // resposta a lead: teto próprio e intervalo menor; proativo (boas-vindas, abordagem, lembrete, follow-up, mídia): teto do número
   if (MODO_MANUAL && !process.argv.includes('--uma')) return true;
+  if (SIMULAR) return true; // simulação nunca envia: horário e ritmo não se aplicam (dá para testar a qualquer hora)
   if (!janelaEm(agoraSP()) && !((tipo === 'resposta' && janelaResposta(agoraSP(), convId)) || (tipo === 'midia' && conversaAtiva(convId)))) return false; // fora da janela: nada sai, a fila espera a manhã; resposta ao lead que escreveu segue das 7h às 23h
   const h = Date.now() - 3600_000, ultHora = estado.envios.filter(e => e.t > h);
   const fator = reduzido() ? 0.5 : 1;
@@ -865,13 +866,24 @@ function secaoPerfil(md, canal, faturamento) { // só a seção "## <canal> · <
 const fwDoTurno = {}; // conversa -> framework (arquivo do digest) usado na resposta em curso: a imagem dele vai junto
 // imagem do framework na conversa: cada desenho uma vez por lead, até FW_IMG_DIA por dia; não disputa a trava de 1 imagem a cada 20 h dos cards
 function podeImagemFw(convId, fw) { const l = (estado.fw_img_lead ||= {})[convId] || []; return !!IMG_FW?.[fw] && !l.some(x => x.fw === fw) && l.filter(x => Date.now() - x.t < 864e5).length < CFG.fwImgDia; }
+// ordem padrão quando a fala não aponta um tema: começa pelo que mais destrava o perfil e não repete o que o lead já viu
+const FW_ORDEM = { ate7: ['fw-precificacao.md', 'fwb-lucro-por-pedido.md', 'fwa-comecar-do-zero.md', 'fwa-anuncio-sem-conversao.md', 'fwc-roas-equilibrio.md', 'fwb-curva-abc-margem.md', 'fwb-foco-pouco-e-ordem.md', 'fw-metodo-place-aida.md', 'fwb-cobertura-reposicao.md', 'fw-pesquisa-mercado.md'],
+  geral: ['fw-metodo-place-aida.md', 'fwb-foco-pouco-e-ordem.md', 'fwb-curva-abc-margem.md', 'fwc-roas-equilibrio.md', 'fwb-cobertura-reposicao.md', 'fwd-ciclo-de-caixa.md', 'fw-estrategia-crescimento.md', 'fwd-gargalo-ao-escalar.md', 'fwd-reinvestimento.md', 'fwb-medir-antes-depois.md', 'fw-precificacao.md', 'fwd-conversao-benchmark.md'] };
+function frameworkPadrao(ctx, convId) {
+  const fat = norm(ctx?.campos?.['Faturamento mensal?'] || ctx?.empresa?.estimated_revenue || ''), ate7 = /ate|7\.?000|7 mil/.test(fat) && !/40|100|300|milh/.test(fat);
+  const vistos = new Set(estado.fw_usados?.[convId] || []), lista = FW_ORDEM[ate7 ? 'ate7' : 'geral'].filter(f => lerArq(path.join(CONH, 'digest', f)));
+  return lista.find(f => !vistos.has(f)) || lista[(vistos.size) % Math.max(1, lista.length)] || '';
+}
 function blocoConhecimento(ctx, canal, textoLead, temReuniao = false, convId = null) {
   const perfil = secaoPerfil(lerArq(path.join(CONH, 'crm', 'ganhos-por-perfil.md')), canal, ctx.campos?.['Faturamento mensal?'] || ctx.empresa?.estimated_revenue || '');
-  const arq = escolherResumo(textoLead, temReuniao, convId), resumo = arq ? cortarResumo(lerArq(path.join(CONH, 'digest', arq))) : '';
+  const tema = escolherResumo(textoLead, temReuniao, convId), sempre = CFG.frameworkSempre && convId && !AUTOTESTE && typeof estado !== 'undefined';
+  const arq = tema && /^fw/.test(tema) ? tema : (sempre ? frameworkPadrao(ctx, convId) : ''), apoio = tema && !/^fw/.test(tema) ? tema : ''; // framework da vez (do tema ou da ordem padrão) + referência de processo, se a fala pedir
+  const resumo = arq ? cortarResumo(lerArq(path.join(CONH, 'digest', arq))) : '', resumoApoio = apoio ? cortarResumo(lerArq(path.join(CONH, 'digest', apoio))).slice(0, 1500) : '';
   if (convId) fwDoTurno[convId] = arq || null;
   const vaiDesenho = !AUTOTESTE && convId && CFG.imagemIA && arq && typeof estado !== 'undefined' && podeImagemFw(convId, arq);
   return (perfil ? `## Quem já comprou com este perfil (INTERNO: use para entender dor e objetivo, nunca cite número nem diga que é estatística)\n${perfil}\n\n` : '')
-    + (resumo ? `## Referência para este assunto (${arq}; use só o que responde à fala dele)\n${resumo}\n${vaiDesenho ? `IMAGEM: logo depois desta resposta vai um desenho do framework "${IMG_FW[arq][0]}". Se for explicar esse framework agora, explique em 1 mensagem e diga algo natural como "te mando o desenho aqui embaixo pra ficar mais fácil". Não descreva a imagem inteira.\n` : ''}\n` : '');
+    + (resumoApoio ? `## Referência de processo (${apoio}; use só o que responde à fala dele)\n${resumoApoio}\n\n` : '')
+    + (resumo ? `## FRAMEWORK DESTA RESPOSTA (${arq})\n${resumo}\n${sempre ? `OBRIGATÓRIO nesta resposta (salvo se o lead pediu pausa, confirmou a reunião, pediu para parar ou pediu um humano): 1) identifique a dúvida real dele, mesmo implícita (se ele só cumprimentou ou perguntou preço, a dúvida é "como a Place2u resolve isso pra mim"); 2) responda essa dúvida ensinando ESTE framework por texto, de forma completa: o nome, pra que serve, os passos ou a fórmula (use a micro-aula acima) e como fica no caso DELE, com os números dele se houver; 3) feche com UMA pergunta que leve ao próximo passo. Parágrafos curtos de 1 a 2 linhas, até ~1.000 caracteres, linguagem simples, sem jargão sem explicar.\n` : ''}${vaiDesenho ? `IMAGEM: logo depois desta resposta vai um desenho do framework "${IMG_FW[arq][0]}". Se for explicar esse framework agora, explique em 1 mensagem e diga algo natural como "te mando o desenho aqui embaixo pra ficar mais fácil". Não descreva a imagem inteira.\n` : ''}\n` : '');
 }
 function autotesteConhecimento() { // node oraculo.mjs --autoteste-conhecimento (offline: sem rede, sem .env, sem estado.json; não grava nada)
   let n = 0; const ok = (c, m) => { if (!c) throw new Error('FALHOU: ' + m); n++; console.log('  ok  ' + m); };
@@ -1503,7 +1515,7 @@ async function tratar(conv, msgsPre) {
   if (ROBO.test(ult.conteudo || '')) { estado.respondidas[conv.id] = ult.id; salvar(); log({ ev: 'pulo_robo', conversa: conv.id, nome: conv.nome_contato }); return; }
   await avisarRespostaFunil(conv, ult); // respondeu a uma retomada do funil (resposta automática já ficou de fora): avisa o responsável, uma vez
   const h = agoraSP().getHours();
-  if (!TESTE && !janelaResposta(agoraSP(), conv.id)) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', '!TESTE && (h < CFG.hIni || h >= CFG.hFim)'.slice(0,80)); return; } // fora da janela: só observa, trata depois
+  if (!TESTE && !SIMULAR && !janelaResposta(agoraSP(), conv.id)) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', '!TESTE && (h < CFG.hIni || h >= CFG.hFim)'.slice(0,80)); return; } // fora da janela: só observa, trata depois
   const lim = podeEnviar(conv.id, 'resposta'); if (lim) { log({ ev: 'pulo_' + lim, conversa: conv.id }); return; }
 
   if (!TESTE) await transcrever(msgs);
@@ -1564,6 +1576,7 @@ async function tratar(conv, msgsPre) {
     if (estado.vendas?.[conv.id]?.avisar) { estado.vendas[conv.id].avisar = false; salvar(); } // a resposta já conduziu o início; não repete o pedido
     if (r.case_usado && r.card_numero && !estado.cards[conv.id]) { estado.fila_midia.push({ tipo: 'card', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, r: { case_usado: r.case_usado, card_numero: r.card_numero }, t: Date.now() }); salvar(); }
     if (r.imagem_ia?.pedido && CFG.imagemIA) { estado.fila_midia.push({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: r.imagem_ia, t: Date.now() }); salvar(); }
+    { const fwU = fwDoTurno[conv.id]; if (fwU && !(estado.fw_usados ||= {})[conv.id]?.includes(fwU)) { (estado.fw_usados[conv.id] ||= []).push(fwU); salvar(); log({ ev: 'framework_ensinado', conversa: conv.id, fw: fwU }); } } // framework ensinado nesta resposta: entra no histórico do lead
     { const fw = fwDoTurno[conv.id]; if (fw && CFG.imagemIA && podeImagemFw(conv.id, fw) && !estado.fila_midia.some(x => x.conv?.id === conv.id && x.ia?.fw === fw)) { estado.fila_midia.unshift({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: { tipo: 'framework', fw, legenda: IMG_FW[fw][0], naConversa: true }, t: Date.now() }); salvar(); } } // desenho do framework ensinado nesta resposta vai logo depois do texto
     if (r.audio_texto) estado.fila_midia.push({ tipo: 'audio', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, texto: r.audio_texto, t: Date.now() });
   }
