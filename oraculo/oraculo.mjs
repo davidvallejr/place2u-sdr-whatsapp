@@ -50,7 +50,7 @@ const CFG = {
   alerta: (env.ALERTA_TELEFONE || '').replace(/\D/g, ''), alertaPago: (env.ALERTA_PAGO_TELEFONES || env.ALERTA_TELEFONE || '').split(',').map(t => t.replace(/\D/g, '')).filter(Boolean),
   esperaS: +env.ESPERA_S || 120, esperaMinS: +env.ESPERA_MIN_S || 60, esperaMaxS: +env.ESPERA_MAX_S || 240, gapMinS: +env.ENVIO_GAP_MIN_S || 90, gapMaxS: +env.ENVIO_GAP_MAX_S || 180, maxHoraNumero: +env.MAX_MSG_HORA_NUMERO || 12, humanoMin: +env.HUMANO_MIN || 10,
   hIni: env.HORA_INICIO !== undefined && env.HORA_INICIO !== '' ? +env.HORA_INICIO : 6, hFim: env.HORA_FIM !== undefined && env.HORA_FIM !== '' ? +env.HORA_FIM : 21, hFimFds: +env.HORA_FIM_FDS || 0, campanhaFds: env.CAMPANHA_FDS === 'sim', // 0 é válido (24h)
-  imagemIA: env.IMAGEM_IA === 'sim', openaiKey: env.OPENAI_API_KEY || '', imagemModelo: env.IMAGEM_IA_MODELO || 'gpt-image-1', imagemMaxDia: +env.IMAGEM_IA_MAX_DIA || 10, // imagens geradas pela IA (ChatGPT) com marca d'água Place2u: desligado por padrão
+  imagemIA: env.IMAGEM_IA === 'sim', openaiKey: env.OPENAI_API_KEY || '', imagemModelo: env.IMAGEM_IA_MODELO || 'gpt-image-2', imagemMaxDia: +env.IMAGEM_IA_MAX_DIA || 10, // imagens geradas pela IA (ChatGPT) com marca d'água Place2u: desligado por padrão
   ensino: env.ENSINO !== 'nao', ensinoMaxDia: +env.ENSINO_MAX_DIA || 60, posReuniao: env.POS_REUNIAO !== 'nao', posReuniaoMaxDia: +env.POS_REUNIAO_MAX_DIA || 8, // acompanhamento educativo pós-reunião (ligado por padrão; POS_REUNIAO=nao desliga)
   funilNovasDia: +env.FUNIL_NOVAS_DIA || 3, // negociações sem conversa no CRM: aberturas por dia
   corrigirAgenda: env.CORRIGIR_AGENDA !== 'nao', // realoca conflitos e pede OK do closer fora do expediente (só lead quente)
@@ -58,7 +58,7 @@ const CFG = {
   aceiteCloser: env.ACEITE_CLOSER !== 'nao', // pergunta ao closer se ele faz cada reunião (SIM/NÃO); NÃO passa para o próximo
   emailMarketing: env.EMAIL_MARKETING === 'sim', emailMaxDia: +env.EMAIL_MAX_DIA || 20, emailLote: +env.EMAIL_LOTE || 50, // e-mail personalizado pelas réguas do ActiveCampaign (começa desligado)
   cardAgenda: env.CARD_AGENDA !== 'nao', // card de agenda (reunião marcada / novo horário) feito por código
-  maxHora: +env.MAX_POR_HORA || 40, maxConvDia: +env.MAX_POR_CONVERSA_DIA || 5,
+  fwImgDia: +env.FW_IMG_DIA || 3, maxHora: +env.MAX_POR_HORA || 40, maxConvDia: +env.MAX_POR_CONVERSA_DIA || 5, maxRespostaHora: +env.MAX_RESPOSTA_HORA || 40, maxRespostasConvDia: +env.MAX_RESPOSTAS_CONVERSA_DIA || 80, ativaMin: +env.CONVERSA_ATIVA_MIN || 90, ativaJanelaH: +env.CONVERSA_ATIVA_JANELA_H || 3, // conversa ativa: lead respondendo agora → o Oráculo continua respondendo a qualquer hora (texto, framework, imagem)
   webhookBF: env.SHEET_WEBHOOK_BF || '',
   audioConf: env.AUDIO_CONFIRMACAO === 'sim', audioBV: env.AUDIO_BOASVINDAS === 'sim', // áudios de confirmação e de boas-vindas só saem depois da aprovação do David
   audio: (env.AUDIO_VOZ || 'nao') === 'sim', audioMaxDia: +env.AUDIO_MAX_CONVERSA_DIA || 2,
@@ -529,8 +529,8 @@ function gerar(prompt, opts = {}) {
 function podeEnviar(convId, tipo = 'proativo') { // resposta a lead não fica presa no teto proativo
   const h = Date.now() - 3600_000, d = Date.now() - 86400_000;
   estado.envios = estado.envios.filter(e => e.t > d);
-  if (estado.envios.filter(e => e.t > h).length >= CFG.maxHora) return 'limite_hora';
-  if (estado.envios.filter(e => e.conversa_id === convId).length >= (tipo === 'resposta' ? CFG.maxConvDia * 3 : CFG.maxConvDia)) return 'limite_conversa';
+  if (tipo !== 'resposta' && estado.envios.filter(e => e.t > h).length >= CFG.maxHora) return 'limite_hora'; // resposta a quem está conversando não disputa o teto geral (o ritmo de respostas cuida disso)
+  if (estado.envios.filter(e => e.conversa_id === convId).length >= (tipo === 'resposta' ? CFG.maxRespostasConvDia : CFG.maxConvDia)) return 'limite_conversa'; // resposta: teto alto, só proteção contra robô respondendo robô
   return null;
 }
 const ROBO = /agradece seu contato|em que (lhe )?atendemos|como podemos ajudar\?|assim que poss[ií]vel estarei|mensagem autom[aá]tica|hor[aá]rio de atendimento/i;
@@ -604,10 +604,11 @@ async function imagemDoFramework(arqFw) { // devolve o PNG em cache do framework
   if (fs.existsSync(alvo)) return alvo; const novo = await gerarImagemIA('framework', d[1]); if (!novo) return null; fs.mkdirSync(dir, { recursive: true }); fs.copyFileSync(novo, alvo); return alvo;
 }
 async function enviarImagemIA(conv, ia) { // no máximo 2 por conversa
-  if (!CFG.imagemIA || (!ia?.pedido && !ia?.fw) || !podeImagem(conv.id)) return; // 1 por dia, junto com os cards
+  if (!CFG.imagemIA || (!ia?.pedido && !ia?.fw) || !(ia.naConversa ? podeImagemFw(conv.id, ia.fw) : podeImagem(conv.id))) return; // card/imagem: 1 por dia; desenho do framework na conversa: regra própria
   const arq = ia.fw ? await imagemDoFramework(ia.fw) : await gerarImagemIA(ia.tipo, ia.pedido); if (!arq) return;
   await enviarMidia(conv.id, arq, (ia.legenda || '').slice(0, 300));
-  estado.imagens_ia.conversas[conv.id] = (estado.imagens_ia.conversas[conv.id] || 0) + 1; marcarImagem(conv.id);
+  estado.imagens_ia.conversas[conv.id] = (estado.imagens_ia.conversas[conv.id] || 0) + 1;
+  if (ia.naConversa) { ((estado.fw_img_lead ||= {})[conv.id] ||= []).push({ fw: ia.fw, t: Date.now() }); salvar(); log({ ev: 'framework_imagem', conversa: conv.id, fw: ia.fw }); } else marcarImagem(conv.id);
 }
 
 // ---------- áudio na voz do David acompanha o texto (só texto fica chato) ----------
@@ -664,17 +665,19 @@ async function enviarAudio(conv, texto) {
 // ---------- ritmo humano: orçamento global de envio ----------
 const reduzido = () => estado.risco?.reduzido_ate && Date.now() < estado.risco.reduzido_ate; // após queda: metade do ritmo por 24h
 // resposta a lead que escreveu: vale das 7h às 23h, todos os dias (o lead iniciou a conversa; não é envio proativo)
-const janelaResposta = (d = agoraSP()) => d.getHours() >= CFG.hIni && d.getHours() < 23;
+// conversa ativa: o lead escreveu nos últimos CONVERSA_ATIVA_MIN minutos respondendo a uma mensagem nossa (das últimas CONVERSA_ATIVA_JANELA_H horas): enquanto ele responde, o Oráculo responde, a qualquer hora
+const conversaAtiva = convId => !!convId && Date.now() - (estado.conversa_ativa?.[convId] || 0) < CFG.ativaMin * 60_000;
+const janelaResposta = (d = agoraSP(), convId = null) => (d.getHours() >= CFG.hIni && d.getHours() < 23) || conversaAtiva(convId);
 const janelaEm = (d, c = CFG) => { const fds = d.getDay() === 0 || d.getDay() === 6, h = d.getHours(); return h >= c.hIni && h < (fds && c.hFimFds ? c.hFimFds : c.hFim); }; // d: horário de São Paulo
-function podeEnviarAgora(tipo = 'proativo') { // resposta a lead: teto próprio e intervalo menor; proativo (boas-vindas, abordagem, lembrete, follow-up, mídia): teto do número
+function podeEnviarAgora(tipo = 'proativo', convId = null) { // resposta a lead: teto próprio e intervalo menor; proativo (boas-vindas, abordagem, lembrete, follow-up, mídia): teto do número
   if (MODO_MANUAL && !process.argv.includes('--uma')) return true;
-  if (!janelaEm(agoraSP()) && !(tipo === 'resposta' && janelaResposta())) return false; // fora da janela: nada sai, a fila espera a manhã; resposta ao lead que escreveu segue das 7h às 23h
+  if (!janelaEm(agoraSP()) && !((tipo === 'resposta' && janelaResposta(agoraSP(), convId)) || (tipo === 'midia' && conversaAtiva(convId)))) return false; // fora da janela: nada sai, a fila espera a manhã; resposta ao lead que escreveu segue das 7h às 23h
   const h = Date.now() - 3600_000, ultHora = estado.envios.filter(e => e.t > h);
   const fator = reduzido() ? 0.5 : 1;
   if (tipo === 'midia') return Date.now() >= (estado.proximo_envio_em || 0) - CFG.gapMinS * 500; // imagem, card e áudio acompanham um texto que já saiu
   if (tipo === 'feedback') { if (ultHora.filter(e => e.tipo === 'feedback').length >= 10) return false; return Date.now() >= (estado.proximo_envio_em || 0); } // pergunta de como foi a reunião: cota própria
   if (tipo === 'ensino') { if (ultHora.filter(e => e.tipo === 'ensino').length >= 16) return false; return Date.now() >= (estado.proximo_envio_em || 0); } // cadência de ensino: cota própria (8 por hora no total, 4 por número), respeitando o intervalo entre envios
-  if (tipo === 'resposta') { if (ultHora.filter(e => e.tipo === 'resposta').length >= Math.floor(CFG.maxHoraNumero * 1.5 * fator)) return false; return Date.now() >= (estado.proximo_envio_em || 0) - CFG.gapMinS * 500; }
+  if (tipo === 'resposta') { if (ultHora.filter(e => e.tipo === 'resposta').length >= Math.floor(CFG.maxRespostaHora * fator)) return false; return Date.now() >= (estado.proximo_envio_em || 0) - CFG.gapMinS * 500; }
   const nums = Math.max(1, 1 + CFG.numeroReserva.length); // principal + reservas abertos (hoje: o do David e o da Julia): o teto por hora vale por número
   if (ultHora.length >= Math.floor(CFG.maxHoraNumero * fator * nums)) return false;
   return Date.now() >= (estado.proximo_envio_em || 0);
@@ -725,7 +728,7 @@ function corrigirSaudacao(texto, nome, alternativos = []) { // se a mensagem abr
 // ---------- enviar ----------
 async function enviar(conv, textos, tipo = 'resposta') {
   if (nomeValido(conv?.nome_contato)) textos = textos.map(t => corrigirSaudacao(t, conv.nome_contato));
-  if (!podeEnviarAgora(tipo)) { const e = new Error('ritmo: aguardando a vez'); e.ritmo = true; throw e; }
+  if (!podeEnviarAgora(tipo, conv?.id)) { const e = new Error('ritmo: aguardando a vez'); e.ritmo = true; throw e; }
   if (!conv.contact_id) await garantirContato(conv).catch(e => log({ ev: 'erro_contato', conversa: conv.id, erro: String(e).slice(0, 150) })); // toda conversa em que o Oráculo fala tem contato antes do envio; se o CRM falhar aqui, a mensagem sai assim mesmo
   if (conv.viaOutro) { // número da conversa fora do ar → vai pelo número ativo, como nova conversa no mesmo telefone
     const n = await numeroParaNova(); if (!n || n.id === conv.numero_id) { const e = new Error('número fora do ar'); e.ritmo = true; throw e; }
@@ -859,11 +862,16 @@ function secaoPerfil(md, canal, faturamento) { // só a seção "## <canal> · <
   const sec = md.split(/^## /m).slice(1).find(x => { const [cn, f] = x.split('\n')[0].split('·'); return norm(cn).trim() === nomeCanal && chaveFaixa(f || '') === fx && /^ate/.test(norm(f || '').trim()) === /^ate/.test(norm(faturamento).trim()); });
   return sec ? '## ' + sec.split('\n').filter(l => !/\*\*Comprou:\*\*|Valor mediano|ticket mensal/i.test(l)).join('\n').trim() : ''; // valores ficam de fora: preço só sai para lead quente, pela regra da faixa
 }
+const fwDoTurno = {}; // conversa -> framework (arquivo do digest) usado na resposta em curso: a imagem dele vai junto
+// imagem do framework na conversa: cada desenho uma vez por lead, até FW_IMG_DIA por dia; não disputa a trava de 1 imagem a cada 20 h dos cards
+function podeImagemFw(convId, fw) { const l = (estado.fw_img_lead ||= {})[convId] || []; return !!IMG_FW?.[fw] && !l.some(x => x.fw === fw) && l.filter(x => Date.now() - x.t < 864e5).length < CFG.fwImgDia; }
 function blocoConhecimento(ctx, canal, textoLead, temReuniao = false, convId = null) {
   const perfil = secaoPerfil(lerArq(path.join(CONH, 'crm', 'ganhos-por-perfil.md')), canal, ctx.campos?.['Faturamento mensal?'] || ctx.empresa?.estimated_revenue || '');
   const arq = escolherResumo(textoLead, temReuniao, convId), resumo = arq ? cortarResumo(lerArq(path.join(CONH, 'digest', arq))) : '';
+  if (convId) fwDoTurno[convId] = arq || null;
+  const vaiDesenho = !AUTOTESTE && convId && CFG.imagemIA && arq && typeof estado !== 'undefined' && podeImagemFw(convId, arq);
   return (perfil ? `## Quem já comprou com este perfil (INTERNO: use para entender dor e objetivo, nunca cite número nem diga que é estatística)\n${perfil}\n\n` : '')
-    + (resumo ? `## Referência para este assunto (${arq}; use só o que responde à fala dele)\n${resumo}\n\n` : '');
+    + (resumo ? `## Referência para este assunto (${arq}; use só o que responde à fala dele)\n${resumo}\n${vaiDesenho ? `IMAGEM: logo depois desta resposta vai um desenho do framework "${IMG_FW[arq][0]}". Se for explicar esse framework agora, explique em 1 mensagem e diga algo natural como "te mando o desenho aqui embaixo pra ficar mais fácil". Não descreva a imagem inteira.\n` : ''}\n` : '');
 }
 function autotesteConhecimento() { // node oraculo.mjs --autoteste-conhecimento (offline: sem rede, sem .env, sem estado.json; não grava nada)
   let n = 0; const ok = (c, m) => { if (!c) throw new Error('FALHOU: ' + m); n++; console.log('  ok  ' + m); };
@@ -1478,6 +1486,8 @@ async function tratar(conv, msgsPre) {
   if (SIMULAR && MSG_FAKE && conv.id === SO_UMA) msgs.push({ id: 'fake-' + Date.now(), direcao: 'entrada', tipo: 'texto', conteudo: MSG_FAKE, enviada_em: new Date(Date.now() - 600_000).toISOString() }); // harness: mensagem fingida do lead
   const ult = msgs[msgs.length - 1];
   if (!ult || ult.direcao !== 'entrada') { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', "!ult || ult.direcao !== 'entrada'".slice(0,80)); return; }
+  { const tUlt = Date.parse(ult.enviada_em), nossa = msgs.some(m => m.direcao === 'saida' && Date.parse(m.enviada_em) <= tUlt && tUlt - Date.parse(m.enviada_em) < CFG.ativaJanelaH * 3600_000);
+    if (nossa && Date.now() - tUlt < CFG.ativaMin * 60_000 && !MODO_MANUAL && (estado.conversa_ativa ||= {})[conv.id] !== tUlt) { estado.conversa_ativa[conv.id] = tUlt; for (const k of Object.keys(estado.conversa_ativa)) if (Date.now() - estado.conversa_ativa[k] > 864e5) delete estado.conversa_ativa[k]; salvar(); } } // lead respondendo a gente agora: conversa ativa
   if (estado.pausas?.[conv.id] && !MODO_MANUAL) { delete estado.pausas[conv.id]; salvar(); } // ele voltou a falar: a pausa acabou
   if (conv.contact_id && estado.email_ac?.[conv.contact_id] && !MODO_MANUAL) emailRespondeu(conv.contact_id).catch(() => {}); // respondeu no WhatsApp: sai da régua de e-mail
   if (ult.tipo === 'texto' && (ult.conteudo || '').length < 120 && PARAR.test(ult.conteudo || '') && registrarOptOut(conv.telefone, ult.conteudo)) { await alertar(`Parei de falar com ${conv.nome_contato || conv.telefone}: pediu para sair ("${String(ult.conteudo).slice(0, 80)}"). Se foi engano, dá para reativar tirando o telefone de optout no estado.json.`); anotar(conv, `Pediu para sair ("${String(ult.conteudo).slice(0, 80)}"): envios proativos parados.`, { chave: 'optout' }); } // pediu para parar: nenhum envio proativo daqui em diante
@@ -1485,7 +1495,7 @@ async function tratar(conv, msgsPre) {
   conv.viaOutro = !!(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open'); // número da conversa caiu: responde pelo ativo
   if (estado.respondidas[conv.id] === ult.id) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', 'estado.respondidas[conv.id] === ult.id'.slice(0,80)); return; } // esta mensagem do lead já foi tratada (responder OU aguardar)
   if (!TESTE && (Date.now() - new Date(ult.enviada_em)) / 1000 < esperaHumana(ult)) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', '!TESTE && (Date.now() - new Date(ult.enviada_em)) / 1000 < esperaHumana(ult)'.slice(0,80)); return; } // tempo de uma pessoa ler e pensar
-  if (!TESTE && !podeEnviarAgora('resposta')) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu: ritmo'); return; } // orçamento de respostas: espera a vez antes de gastar geração
+  if (!TESTE && !podeEnviarAgora('resposta', conv.id)) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu: ritmo'); return; } // orçamento de respostas: espera a vez antes de gastar geração
   if (estado.retentar?.[conv.id] && Date.now() - estado.retentar[conv.id] < 10 * 60_000) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', 'estado.retentar?.[conv.id] && Date.now() - estado.retentar[conv.id] < 10 * 60_000'.slice(0,80)); return; } // envio falhou há pouco: espera antes de tentar de novo
   // humano ativo nos últimos N minutos → não entra
   const humanoRecente = msgs.some(m => m.direcao === 'saida' && !ehMinha(m) && Date.now() - new Date(m.enviada_em) < CFG.humanoMin * 60_000);
@@ -1493,7 +1503,7 @@ async function tratar(conv, msgsPre) {
   if (ROBO.test(ult.conteudo || '')) { estado.respondidas[conv.id] = ult.id; salvar(); log({ ev: 'pulo_robo', conversa: conv.id, nome: conv.nome_contato }); return; }
   await avisarRespostaFunil(conv, ult); // respondeu a uma retomada do funil (resposta automática já ficou de fora): avisa o responsável, uma vez
   const h = agoraSP().getHours();
-  if (!TESTE && !janelaResposta()) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', '!TESTE && (h < CFG.hIni || h >= CFG.hFim)'.slice(0,80)); return; } // fora da janela: só observa, trata depois
+  if (!TESTE && !janelaResposta(agoraSP(), conv.id)) { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', '!TESTE && (h < CFG.hIni || h >= CFG.hFim)'.slice(0,80)); return; } // fora da janela: só observa, trata depois
   const lim = podeEnviar(conv.id, 'resposta'); if (lim) { log({ ev: 'pulo_' + lim, conversa: conv.id }); return; }
 
   if (!TESTE) await transcrever(msgs);
@@ -1554,6 +1564,7 @@ async function tratar(conv, msgsPre) {
     if (estado.vendas?.[conv.id]?.avisar) { estado.vendas[conv.id].avisar = false; salvar(); } // a resposta já conduziu o início; não repete o pedido
     if (r.case_usado && r.card_numero && !estado.cards[conv.id]) { estado.fila_midia.push({ tipo: 'card', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, r: { case_usado: r.case_usado, card_numero: r.card_numero }, t: Date.now() }); salvar(); }
     if (r.imagem_ia?.pedido && CFG.imagemIA) { estado.fila_midia.push({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: r.imagem_ia, t: Date.now() }); salvar(); }
+    { const fw = fwDoTurno[conv.id]; if (fw && CFG.imagemIA && podeImagemFw(conv.id, fw) && !estado.fila_midia.some(x => x.conv?.id === conv.id && x.ia?.fw === fw)) { estado.fila_midia.unshift({ tipo: 'imagem_ia', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, ia: { tipo: 'framework', fw, legenda: IMG_FW[fw][0], naConversa: true }, t: Date.now() }); salvar(); } } // desenho do framework ensinado nesta resposta vai logo depois do texto
     if (r.audio_texto) estado.fila_midia.push({ tipo: 'audio', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, texto: r.audio_texto, t: Date.now() });
   }
   estado.respondidas[conv.id] = ult.id; salvar();
@@ -1951,9 +1962,10 @@ async function drenarFilaMidia() {
   if (MODO_MANUAL || !estado.fila_midia.length) return; // rodada manual (--simular, --uma) não envia o que está na fila do serviço
   const antes = estado.fila_midia.length; estado.fila_midia = estado.fila_midia.filter(x => Date.now() - (x.t || 0) < (x.tipo === 'audio' ? 3 : 12) * 3600_000); // áudio vencido (3 h) e imagem vencida (12 h) saem: mídia atrasada chega fora de contexto
   if (estado.fila_midia.length !== antes) { log({ ev: 'fila_midia_limpa', descartados: antes - estado.fila_midia.length }); salvar(); }
-  if (!estado.fila_midia.length || !podeEnviarAgora('midia')) return; // mídia tem vez própria: não disputa o teto por hora das mensagens de texto
+  if (!estado.fila_midia.length) return;
   const iImg = estado.fila_midia.findIndex(x => x.tipo !== 'audio' || !audioOcupado); if (iImg < 0) return; // imagem e card na frente quando a voz está ocupada
   const pri = estado.fila_midia.findIndex(x => x.tipo === 'imagem_ia' || x.tipo === 'card' || x.tipo === 'card_agenda'), idx = pri >= 0 ? pri : iImg;
+  if (!podeEnviarAgora('midia', estado.fila_midia[idx]?.conv?.id || estado.fila_midia[idx]?.conversa_id)) return; // mídia tem vez própria; em conversa ativa sai a qualquer hora (framework, imagem, card)
   const item = estado.fila_midia.splice(idx, 1)[0]; salvar();
   try {
     if (item.tipo === 'card') { await enviarCard(item.conv, item.r); }
