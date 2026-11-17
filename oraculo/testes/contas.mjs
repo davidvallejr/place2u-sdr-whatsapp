@@ -1,5 +1,5 @@
 const numBR = t => Number(String(t).replace(/\./g, '').replace(',', '.'));
-const src = (await import('node:fs')).readFileSync('new URL('../oraculo.mjs', import.meta.url)', 'utf8');
+const src = (await import('node:fs')).readFileSync(new URL('../oraculo.mjs', import.meta.url), 'utf8');
 const fn = src.slice(src.indexOf('function contaConfere(txt) {'), src.indexOf('\n}\n', src.indexOf('function contaConfere(txt) {')) + 2);
 const contaConfere = new Function('numBR', fn + '; return contaConfere;')(numBR);
 const casos = [
