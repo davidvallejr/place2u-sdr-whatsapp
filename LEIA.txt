@@ -1,0 +1,1 @@
+Backup cifrado do oraculo/painel Place2u (2026-11-17T11:05:47+00:00). Abrir: gpg -d --batch --passphrase-file SENHA place2u.tgz.gpg | tar xzf - -C /
