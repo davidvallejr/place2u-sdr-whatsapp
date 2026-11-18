@@ -17,7 +17,8 @@ import * as MEROV from './merovingio.mjs';
 import * as SEM from './semantica.mjs';
 import * as VEND from './vendedor.mjs';
 import * as OFV from './ofertas.mjs';
-import * as CADENCIA from './cadencia.mjs'; // cadência D0–D12: dia e toque dos retornos e agendamentos // ofertas de valor (especialista, ajuda prática, concessão) e buracos da agenda do closer
+import * as CADENCIA from './cadencia.mjs';
+import * as CASOS from './cases-oficiais.mjs'; // cases oficiais (planilha do David): prioridade, vídeo e história // cadência D0–D12: dia e toque dos retornos e agendamentos // ofertas de valor (especialista, ajuda prática, concessão) e buracos da agenda do closer
 import * as MENTOR from './mentor.mjs'; // mentor de negociação: plano de fechamento para o vendedor (mensagem, áudio, vídeo bolinha, gatilhos) // ritmo do vendedor (ciclo, reuniões por venda, projeção) e resumo do dia no WhatsApp dele // busca por significado (embeddings): framework e case pelo sentido da conversa // Merovíngio: mede o que funciona (escada de evidência) e devolve o fator que faz o Oráculo evoluir // contas do Place Sprints (estoque, margem, ROAS, caixa) com os números que o lead disse
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -85,6 +86,7 @@ const CFG = {
   inscMin: +env.DISPARO_INSCRITOS_MIN || 5, inscMax: +env.DISPARO_INSCRITOS_MAX || 10, inscDias: +env.DISPARO_INSCRITOS_DIAS || 90, inscGapMin: +env.DISPARO_INSCRITOS_GAP_MIN || 25, inscGapMax: +env.DISPARO_INSCRITOS_GAP_MAX || 75, // disparo diário de inscritos
   riscoEntregaMin: +env.RISCO_ENTREGA_MIN || 10, riscoFrio: +env.RISCO_LIMITE_FRIO || 0.5, riscoTotal: +env.RISCO_LIMITE_TOTAL || 0.8, riscoCooldownMin: +env.RISCO_COOLDOWN_MIN || 60, warmupDias: +env.WARMUP_DIAS || 7,
   boasVindas: (env.BOASVINDAS || 'sim') !== 'nao', bvAtrasoMin: +env.BOASVINDAS_ATRASO_MIN || 3, bvHoraIni: +env.BOASVINDAS_HORA_INI || 6, bvHoraFim: +env.BOASVINDAS_HORA_FIM || 23,
+  casesOficiaisUrl: env.CASES_OFICIAIS_URL ?? 'https://docs.google.com/spreadsheets/d/1G0--CxAYy_uOOMwScs_gmZcnkTowcTJuU-Y9H2hxH6Q/export?format=csv&gid=0', // planilha de cases oficiais (lida 1x por dia)
   cadenciaDias: (env.CADENCIA_DIAS || '1,3,5,8,12').split(',').map(Number).filter(n => n > 0).sort((a, b) => a - b), // follow-up de quem já conversou e sumiu: dias contados do 1º contato (D0)
   followupH: +env.FOLLOWUP_H || 20, maxFollowups: +env.MAX_FOLLOWUPS || 2, followupHumanoH: +env.FOLLOWUP_HUMANO_H || 4, followupLote: +env.FOLLOWUP_LOTE || 3, tickMin: +env.VARREDURA_MIN || 15, bvLote: +env.BOASVINDAS_LOTE || 3,
   // agenda: ordem de prioridade ("+" = mesmo nível, ">" = próximo nível), quem atende fora do horário comercial, bloqueio em volta de cada reunião e WhatsApp de cada vendedor
@@ -127,7 +129,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--saude', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 const salvar = () => { if (MODO_MANUAL) return; fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1)); }; // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
 const LOG = path.join(HERE, 'log');
@@ -211,6 +213,30 @@ const cases = fs.readFileSync(path.join(CONH, 'cases.tsv'), 'utf8').split('\n').
   const [data, cliente, categoria, nicho, canal, tempo, conquista, produto] = l.split('\t');
   return { data, cliente, categoria, nicho, canal, tempo, conquista, produto };
 });
+// Cases oficiais (planilha CASES_OFICIAIS_URL, lida todo dia): entram na frente, com o vídeo (Reels) e a história do que a Place2u fez.
+const CASES_OF_ARQ = path.join(CONH, 'cases-oficiais.json');
+function carregarCasesOficiais() {
+  let l = []; try { l = JSON.parse(fs.readFileSync(CASES_OF_ARQ, 'utf8')).cases || []; } catch { return 0; }
+  for (let i = cases.length - 1; i >= 0; i--) if (cases[i].oficial) cases.splice(i, 1);
+  cases.unshift(...l.map(CASOS.paraBase)); return l.length;
+}
+carregarCasesOficiais();
+/** Uma linha de case para os prompts: oficial vem marcado, com o vídeo e a regra de não inventar nome. */
+const linhaCase = c => c.oficial
+  ? `- [CASE OFICIAL${c.link ? `, vídeo para mandar: ${c.link}` : ''}] ${c.anonimo ? `cliente de ${c.nicho} (${c.canal}); NÃO cite nome, diga "um cliente nosso de ${c.nicho.toLowerCase()} na/no ${c.canal}"` : `${c.cliente} (${c.nicho}, ${c.canal})`} · ${c.produto}: ${c.conquista}`
+  : `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}, ${c.produto || ''}${c.tempo ? ', ' + c.tempo : ''}): ${c.conquista}`;
+async function sincronizarCasesOficiais(forcar = false) { // 1x por dia: baixa a planilha, normaliza, grava e recarrega; alertas novos vão para o David
+  if (!CFG.casesOficiaisUrl || (!forcar && (MODO_MANUAL || estado.cases_oficiais_dia === diaSP(Date.now())))) return null;
+  const r = await fetch(CFG.casesOficiaisUrl, { redirect: 'follow' }); if (!r.ok) throw new Error('planilha de cases ' + r.status);
+  const txt = await r.text(); if (!/^\s*CANAL/i.test(txt)) throw new Error('planilha de cases sem o cabeçalho esperado (CANAL, NICHO, RESULTADO…)');
+  const n = CASOS.normalizar(CASOS.lerCSV(txt));
+  fs.writeFileSync(CASES_OF_ARQ, JSON.stringify({ atualizado: new Date().toISOString(), fonte: CFG.casesOficiaisUrl, cases: n.cases, alertas: n.alertas, descartados: n.todos.filter(c => c.duplicado_de).map(c => ({ linha: c.linha, duplicado_de: c.duplicado_de })) }, null, 1));
+  const k = carregarCasesOficiais(); estado.cases_oficiais_dia = diaSP(Date.now());
+  const chave = crypto.createHash('sha1').update(n.alertas.join('|')).digest('hex');
+  if (n.alertas.length && estado.cases_alertas !== chave && !MODO_MANUAL) await alertar(`📚 Planilha de cases absorvida: ${k} cases oficiais na base do Oráculo.\n\nPara você conferir na planilha:\n${n.alertas.map(a => '• ' + a).join('\n')}`).catch(() => {});
+  estado.cases_alertas = chave; salvar(); log({ ev: 'cases_oficiais', cases: k, alertas: n.alertas.length });
+  return { k, alertas: n.alertas };
+}
 const norm = s => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const GENERICAS = new Set(['mercado', 'livre', 'shopee', 'amazon', 'tiktok', 'venda', 'vendas', 'vende', 'vendo', 'loja', 'conta', 'produto', 'produtos', 'marca', 'propria', 'cliente', 'empresa', 'assessoria', 'consultoria', 'place2u', 'julia', 'david', 'online', 'canal', 'canais', 'anuncio', 'anuncios', 'faturamento', 'resultado', 'crescimento', 'meses', 'muito', 'mais', 'tambem', 'ainda', 'agora', 'hoje', 'para', 'pela', 'pelo', 'esta', 'esse', 'essa', 'isso', 'aqui', 'entao', 'porque', 'como', 'quando', 'tenho', 'tudo', 'gente', 'estou', 'fazer', 'minha', 'meus', 'minhas', 'voce', 'voces']);
 // ponytail: mapa pequeno de sinônimos para casar o que o lead fala com a categoria do case
@@ -228,6 +254,7 @@ const SINONIMOS = {
   automotivo: ['automotivo', 'carro', 'moto', 'motos', 'caminhao', 'bike'],
   papelaria: ['papelaria', 'caderno', 'adesivo', 'etiqueta', 'escolar'],
 };
+const raizP = w => w.replace(/(oes|aes|ais|eis|es|s)$/, '').slice(0, 7); // raiz simples: singular/plural e gênero próximos
 const palavras = s => new Set(norm(s).split(/[^a-z0-9]+/).filter(w => w.length > 2 && !GENERICAS.has(w)));
 function temas(pl) { const t = new Set(); for (const [k, ws] of Object.entries(SINONIMOS)) if (ws.some(w => pl.has(w))) t.add(k); return t; }
 let merovAv = null; try { merovAv = JSON.parse(fs.readFileSync(path.join(HERE, 'merovingio.json'), 'utf8')); } catch { }
@@ -245,16 +272,18 @@ async function prepararSemantica() { // vetores dos frameworks e dos cases (uma 
 }
 const fwSemantico = convId => SEM.melhor(embTurno[convId], semIdx.fw, { minimo: 0.3, excluir: new Set(estado.fw_usados?.[convId] || []) })?.id || null;
 function escolherCases(textoLead, dadosCRM, canalLead, n = 4, vec = null) {
-  const pl = palavras(textoLead), pc = palavras(dadosCRM), tl = temas(new Set([...pl, ...pc])), falaAds = /\bads\b|\broas\b|\bacos\b|campanha|anuncio pago|trafego pago|impress|clique/i.test(norm(String(textoLead || '')));
+  const pl = palavras(textoLead), rl = new Set([...pl].map(raizP)), pc = palavras(dadosCRM), tl = temas(new Set([...pl, ...pc])), falaAds = /\bads\b|\broas\b|\bacos\b|campanha|anuncio pago|trafego pago|impress|clique/i.test(norm(String(textoLead || '')));
   return cases.map(c => {
     let s = 0;
     const pcase = palavras(c.categoria + ' ' + c.nicho);
     for (const w of pcase) { if (pc.has(w)) s += 4; else if (pl.has(w)) s += 2; }
     for (const t of temas(pcase)) if (tl.has(t)) s += 3;
     if (canalLead && norm(c.canal).includes(norm(canalLead))) s += 2;
+    { let m = 0; for (const w of new Set([...palavras(c.conquista)].map(raizP))) if (rl.has(w) && ++m >= 4) break; s += m * 1.5; } // o que o lead falou aparece na história do case (camiseta estampada = camisetas estampadas)
     if (/\d/.test(c.conquista)) s += 1; // case com número vale mais
     if (falaAds && /\broas\b|\bacos\b|\btacos\b|\bads\b/i.test(c.conquista)) s += 3; // lead que fala de Ads: prefere case com resultado de Ads (ROAS, ACOS, TACOS)
     if (vec) { const cv = semIdx.cases.get(c); if (cv) s += Math.max(0, SEM.cos(vec, cv) - 0.2) * 25; } // sentido da conversa: case parecido com o que o lead está vivendo sobe
+    if (c.oficial && s > 0) s *= c.alerta ? 1.15 : 1.3; // case oficial (planilha do David, com vídeo e história) vem antes da vitória solta
     s *= fatorDoCase(c.cliente); // Merovíngio: case que gera reunião/venda acima do ruído sobe; o que derruba desce (0,70 a 1,35)
     return { c, s };
   }).sort((a, b) => b.s - a.s || (b.c.data > a.c.data ? 1 : -1)).slice(0, n).map(x => x.c);
@@ -525,7 +554,7 @@ function montarPrompt(conv, ctx, msgs, extra = '', enxuto = false) { // enxuto (
   const conhTxt = blocoConhecimento(ctx, canal, msgs.filter(m => m.direcao === 'entrada').slice(-3).map(m => m.conteudo || estado.transcricoes[m.id] || '').join(' '), !!estado.agendados[conv.id], conv.id); // só as 3 últimas falas do lead: assunto antigo não fica preso no prompt
   const contasLead = CICLOS.calcular(estado.numeros?.[conv.id]), urg = CICLOS.urgencia(contasLead), contasTxt = CICLOS.texto(contasLead);
   const contasBloco = contasTxt ? `\n\n${contasTxt}${urg ? `\nPRIORIDADE: tem dinheiro na mesa (${urg.risco ? 'R$ ' + Math.round(urg.risco).toLocaleString('pt-BR') + ' de venda em risco' : urg.perdaAds ? 'anúncio dando prejuízo por venda' : 'produto sem margem'}). Se ele está aberto, ofereça o horário MAIS PRÓXIMO da lista: cada dia parado custa dinheiro pra ele.` : ''}\n` : '';
-  return contasBloco + blocoDoTime() + `## Dados do lead (CRM)\n${JSON.stringify(ctx, null, 1)}\n\n## Conversa (mais antiga → mais recente; horário de Brasília)\n${transcript}\n\n## Cases disponíveis para esta conversa (use no máximo 1, no formato situação → ação → número)\n${cs.map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}, ${c.produto || ''}${c.tempo ? ', ' + c.tempo : ''}): ${c.conquista}`).join('\n')}\n\n${enxuto ? '' : `## Horários livres (use os que batem com o que ele pediu; dois no máximo por mensagem; se ele já escolheu um, preencha agendamento). Se os dados do lead trazem reuniao_ja_marcada e ele pede para mudar o horário, é uma REMARCAÇÃO: a lista abaixo já é a agenda livre real dos closers; ofereça até dois horários dela que respeitem o que ele pediu e, quando ele escolher, preencha agendamento (o horário antigo é liberado sozinho para outra pessoa). Nunca confirme horário que não esteja na lista\n${horariosParaPrompt()}\n\n`}## Campos do CRM ainda vazios (preencha pelo bloco crm quando souber; a próxima pergunta deve buscar um deles, em ordem de importância)\n${camposVazios(ctx).map(x => '- ' + x).join('\n') || '- nenhum'}\n\n${bf ? bf + '\n\n' : ''}${direta ? direta.trim() + '\n\n' : ''}${faixaTxt ? faixaTxt.trim() + '\n\n' : ''}${conhTxt}${aprendizadosTxt}\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')} (${['domingo','segunda','terça','quarta','quinta','sexta','sábado'][agoraSP().getDay()]}). Se o lead confirmou dia e hora — inclusive com um simples 'ok', 'pode ser', 'confirmado' ou 👍 a um horário que você ofereceu — preencha agendamento com a data em YYYY-MM-DD (calcule a partir de hoje) e hora HH:MM, e faça uma pergunta de preenchimento na mesma resposta. Preencha o bloco crm com tudo que a conversa já revelou; os campos que destravam o negócio no CRM são DOR, Objetivos e Produto Ideal (com justificativa) — se algum estiver vazio, a sua próxima pergunta deve buscá-lo de forma natural (SPIN), sem interrogatório. ${ancoraUsada ? 'A piada dos 50 mil JÁ foi usada nesta conversa — não repita.' : ''}\n${extra || 'A última mensagem é do LEAD e está sem resposta. Decida a ação e, se for responder, escreva de 1 a 3 mensagens curtas como ' + CFG.remetente + ', sem assinar.'}${conv.viaOutro ? ' AVISO: o número por onde você falava com ele caiu; esta resposta sai de outro número seu. Comece com uma frase curta avisando que está respondendo por este número pra ele não ficar sem retorno.' : ''}${estado.agendados[conv.id] ? ' Reunião JÁ marcada (' + estado.agendados[conv.id] + '): não reagende nem repita confirmação; responda ao que ele disse e, se houver campo vazio importante, faça UMA pergunta natural para preenchê-lo.' : ''} Responda só o JSON.`;
+  return contasBloco + blocoDoTime() + `## Dados do lead (CRM)\n${JSON.stringify(ctx, null, 1)}\n\n## Conversa (mais antiga → mais recente; horário de Brasília)\n${transcript}\n\n## Cases disponíveis para esta conversa (use no máximo 1, no formato situação → ação → número)\n${cs.map(linhaCase).join('\n')}\n(Case oficial: pode mandar o link do vídeo junto, como prova, e explicar o que a Place2u fez. Use só os números escritos.)\n\n${enxuto ? '' : `## Horários livres (use os que batem com o que ele pediu; dois no máximo por mensagem; se ele já escolheu um, preencha agendamento). Se os dados do lead trazem reuniao_ja_marcada e ele pede para mudar o horário, é uma REMARCAÇÃO: a lista abaixo já é a agenda livre real dos closers; ofereça até dois horários dela que respeitem o que ele pediu e, quando ele escolher, preencha agendamento (o horário antigo é liberado sozinho para outra pessoa). Nunca confirme horário que não esteja na lista\n${horariosParaPrompt()}\n\n`}## Campos do CRM ainda vazios (preencha pelo bloco crm quando souber; a próxima pergunta deve buscar um deles, em ordem de importância)\n${camposVazios(ctx).map(x => '- ' + x).join('\n') || '- nenhum'}\n\n${bf ? bf + '\n\n' : ''}${direta ? direta.trim() + '\n\n' : ''}${faixaTxt ? faixaTxt.trim() + '\n\n' : ''}${conhTxt}${aprendizadosTxt}\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')} (${['domingo','segunda','terça','quarta','quinta','sexta','sábado'][agoraSP().getDay()]}). Se o lead confirmou dia e hora — inclusive com um simples 'ok', 'pode ser', 'confirmado' ou 👍 a um horário que você ofereceu — preencha agendamento com a data em YYYY-MM-DD (calcule a partir de hoje) e hora HH:MM, e faça uma pergunta de preenchimento na mesma resposta. Preencha o bloco crm com tudo que a conversa já revelou; os campos que destravam o negócio no CRM são DOR, Objetivos e Produto Ideal (com justificativa) — se algum estiver vazio, a sua próxima pergunta deve buscá-lo de forma natural (SPIN), sem interrogatório. ${ancoraUsada ? 'A piada dos 50 mil JÁ foi usada nesta conversa — não repita.' : ''}\n${extra || 'A última mensagem é do LEAD e está sem resposta. Decida a ação e, se for responder, escreva de 1 a 3 mensagens curtas como ' + CFG.remetente + ', sem assinar.'}${conv.viaOutro ? ' AVISO: o número por onde você falava com ele caiu; esta resposta sai de outro número seu. Comece com uma frase curta avisando que está respondendo por este número pra ele não ficar sem retorno.' : ''}${estado.agendados[conv.id] ? ' Reunião JÁ marcada (' + estado.agendados[conv.id] + '): não reagende nem repita confirmação; responda ao que ele disse e, se houver campo vazio importante, faça UMA pergunta natural para preenchê-lo.' : ''} Responda só o JSON.`;
 }
 // custo de IA por dia (todas as chamadas: respostas, lembretes, ensino, e-mail…): estado.custos[AAAA-MM-DD] = { usd, chamadas }. O painel mostra custo por dia e por reunião
 function contarCusto(out) { try { const usd = Number(out?.total_cost_usd); if (!Number.isFinite(usd)) return; const d = diaSP(Date.now()); estado.custos ||= {}; const c = (estado.custos[d] ||= { usd: 0, chamadas: 0 }); c.usd = Math.round((c.usd + usd) * 10000) / 10000; c.chamadas++; for (const k of Object.keys(estado.custos)) if (Date.now() - Date.parse(k + 'T12:00:00-03:00') > 90 * 864e5) delete estado.custos[k]; } catch {} }
@@ -584,7 +613,7 @@ const RECORTES = path.join(HERE, 'recortes'); fs.mkdirSync(RECORTES, { recursive
 async function enviarCard(conv, r) {
   if (!r.case_usado || !r.card_numero || estado.cards[conv.id]) return;
   const c = cases.find(x => norm(x.cliente) === norm(r.case_usado)) || cases.find(x => norm(x.cliente).includes(norm(r.case_usado)));
-  if (!c) return;
+  if (!c || c.anonimo) return; // case oficial sem nome: o vídeo é a prova (não monta card com rótulo interno)
   const arq = path.join(RECORTES, norm(c.cliente).replace(/[^a-z0-9]+/g, '-') + '-' + Date.now() + '.png');
   const sub = [c.categoria, c.canal, c.produto, c.tempo].map(x => (x || '').replace(/^'+/, '').trim()).filter(x => x && x !== "'").join(' · ');
   const texto = (c.conquista || '').replace(/\[link\].*$/, '').replace(/\(editado\).*$/, '').slice(0, 220).trim();
@@ -1038,6 +1067,14 @@ function autotesteConhecimento() { // node oraculo.mjs --autoteste-conhecimento 
   const b = blocoConhecimento({ campos: { 'Faturamento mensal?': 'R$ 7 Mil a R$ 40 Mil' } }, 'Shopee', 'uso o Tiny');
   ok(typeof b === 'string' && (b.match(/^## Referência para este assunto/gm) || []).length <= 1 && !/Divergências das fontes|Valor mediano/.test(b) && b.length <= TETO_RESUMO + 3000, `10. bloco real com os arquivos do disco: no máximo 1 resumo, sem divergências nem valores (${b.length} caracteres)`);
   ok(blocoConhecimento({}, '', 'oi') === '', '11. sem perfil e sem assunto: bloco vazio');
+  if (cases.some(c => c.oficial)) { // cases oficiais (planilha): vêm na frente quando servem, com vídeo e sem nome inventado
+    const [c1] = escolherCases('vendo camiseta estampada na shopee e as vendas estão paradas', 'moda camisetas', 'Shopee', 4);
+    ok(c1.oficial && /^moda$/i.test(c1.nicho) && /shopee/i.test(c1.canal) && /estampad/i.test(c1.conquista) && /instagram\.com\/reel/.test(c1.link || ''), `camiseta estampada na Shopee recebe o case oficial das estampadas, com vídeo (${c1.resultado})`);
+    const [c2] = escolherCases('vendo suplemento encapsulado no mercado livre', 'suplementos encapsulados', 'Mercado Livre', 4);
+    ok(c2.oficial && c2.cliente === 'Nutriage', `suplemento no Mercado Livre recebe a Nutriage oficial (${c2.resultado})`);
+    const l = linhaCase(c1); ok(/CASE OFICIAL/.test(l) && /NÃO cite nome/.test(l) && !/\(case \d+\)/.test(l), 'case oficial anônimo vai ao prompt sem o rótulo interno e com a regra de não inventar nome');
+    const div = cases.find(c => c.oficial && c.alerta); ok(!div || !/800/.test(div.conquista), 'case com divergência não leva o número em dúvida');
+  }
   console.log(`\nAUTOTESTE DO CONHECIMENTO: ${n} verificações passaram, nenhuma falhou.`);
 }
 
@@ -4315,6 +4352,7 @@ async function rodada() {
   try { await buracosRodada(); } catch (e) { log({ ev: 'erro_buracos', erro: String(e).slice(0, 150) }); }
   try { await planilhaOfertas(); } catch (e) { log({ ev: 'erro_planilha_ofertas', erro: String(e).slice(0, 150) }); }
   try { await cadenciaRodada(); } catch (e) { log({ ev: 'erro_cadencia', erro: String(e).slice(0, 150) }); }
+  try { await sincronizarCasesOficiais(); } catch (e) { log({ ev: 'erro_cases_oficiais', erro: String(e).slice(0, 150) }); }
   try { if (estado.ofertas_medidas_dia !== diaSP(Date.now())) { estado.ofertas_medidas_dia = diaSP(Date.now()); await medirOfertas(); } } catch (e) { log({ ev: 'erro_medir_ofertas', erro: String(e).slice(0, 150) }); }
   try { await discordConfirmacoes(); } catch (e) { log({ ev: 'erro_discord', erro: String(e).slice(0, 150) }); }
   if (fs.existsSync(PEDIDO_AUDIO_CONF) && !audioConfOcupado) { fs.unlinkSync(PEDIDO_AUDIO_CONF); audioConfirmarTodos(false, false, 'perguntar', { todos: true }).catch(e => log({ ev: 'erro_audio_conf_todos', erro: String(e).slice(0, 200) })); } // pedido do David (todos com reunião hoje): roda em segundo plano, dentro do serviço (um só processo envia)
@@ -4378,6 +4416,7 @@ async function rodada() {
     return; }
   if (flag('--crm-get')) { const pth = process.argv[process.argv.indexOf('--crm-get') + 1]; try { console.log(JSON.stringify(await GET(pth), null, 1).slice(0, 6000)); } catch (e) { console.log('ERRO', String(e).slice(0, 300)); } return; } // diagnóstico: só leitura
   if (flag('--status-conversas')) { const l = await GETTodos(`whatsapp_conversas?select=status,aguardando_resposta_desde&ultima_mensagem_em=gte.${new Date(Date.now() - 13 * 864e5).toISOString()}`); const c = {}; for (const x of l) { const k = `${x.status} · ${x.aguardando_resposta_desde ? 'aguardando nós' : 'sem pendência'}`; c[k] = (c[k] || 0) + 1; } console.log(c); return; }
+  if (flag('--cases-oficiais')) { const r = await sincronizarCasesOficiais(true); console.log(`${r.k} cases oficiais absorvidos`); r.alertas.forEach(a => console.log('⚠', a)); return; }
   if (flag('--cadencia')) { const i = process.argv.indexOf('--cadencia'), dias = +process.argv[i + 1] || 60; const { A, texto } = await analisarCadencia(dias); console.log(texto); if (flag('--planilha')) { await planilhaCadencia(A); console.log('\naba CADÊNCIA D0–D12 atualizada'); } return; }
   if (flag('--planilha-ofertas')) { await planilhaOfertas(true); console.log('planilha atualizada:', (estado.ofertas_sugeridas || []).length, 'sugestões'); return; }
   if (flag('--jogadas')) { const nome = process.argv[process.argv.indexOf('--jogadas') + 1], dv = await dadosDoVendedor(nome), jog = await jogadasDoDia(dv, { registrar: flag('--enviar'), origem: 'enviado à mão' }); // jogadas estratégicas sob demanda (--enviar manda ao vendedor)
