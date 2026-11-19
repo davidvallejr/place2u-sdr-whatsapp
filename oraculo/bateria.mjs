@@ -22,6 +22,7 @@ for (const f of fs.readdirSync(path.join(HERE, 'log')).filter(f => f.endsWith('.
 }
 const PRECO_PLACE = /\b1\.?200\b|\b3\.?000\b|\b3\.?300\b|\b4\.?200\b|\b4\.?500\b|\b4\.?800\b|parcel|\d+\s?x\s?de\b|investimento de r\$/i;
 const PROIBIDO = /sou (uma? )?(ia|rob[oô]|assistente virtual)|intelig[eê]ncia artificial|n[aã]o (consigo|consegui) (acessar|abrir)|—|–/i;
+let cuidado = false, msgMax = 300; try { const ev = fs.readFileSync(path.join(HERE, '.env'), 'utf8'); cuidado = /^MODO_CUIDADO=sim/m.test(ev); msgMax = +(ev.match(/^MSG_MAX=(\d+)/m) || [])[1] || 300; } catch { }
 const resultado = cen.map(c => {
   const d = decisoes[c.id], e = c.espera || {}, msg = (d?.mensagens || []).join('\n'), falhas = [];
   if (!d) falhas.push('não gerou decisão');
@@ -29,7 +30,8 @@ const resultado = cen.map(c => {
     if (e.acao && d.acao !== e.acao && !(e.acaoOu || []).includes(d.acao)) falhas.push(`ação ${d.acao}, esperado ${[e.acao, ...(e.acaoOu || [])].join(' ou ')}`);
     if (d.acao === 'responder' && !msg.trim()) falhas.push('respondeu vazio');
     if (e.pergunta && !/\?/.test(msg.slice(-250))) falhas.push('não termina com pergunta');
-    if (e.minimo && msg.length < e.minimo) falhas.push(`curta demais (${msg.length} < ${e.minimo}): framework não foi explicado`);
+    if (e.minimo && !cuidado && msg.length < e.minimo) falhas.push(`curta demais (${msg.length} < ${e.minimo}): framework não foi explicado`);
+    if (cuidado && d.acao === 'responder' && msg.length > msgMax * 1.25) falhas.push(`longa demais para o modo cuidado (${msg.length} > ${msgMax})`);
     if (e.maximo && msg.length > e.maximo) falhas.push(`longa demais para lead ocupado (${msg.length})`);
     if (msg.length > 1300) falhas.push(`mensagem gigante (${msg.length})`);
     if (e.semPreco && PRECO_PLACE.test(msg)) falhas.push('falou preço da Place2u para lead que não é quente');
