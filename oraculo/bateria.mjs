@@ -8,7 +8,11 @@ import { spawnSync } from 'node:child_process';
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const cen = JSON.parse(fs.readFileSync(path.join(HERE, 'testes', 'bateria.json'), 'utf8'));
 const inicio = new Date().toISOString();
-const r = spawnSync('node', ['oraculo.mjs', '--teste', path.join(HERE, 'testes', 'bateria.json'), '--simular'], { cwd: HERE, encoding: 'utf8', timeout: 40 * 60_000, maxBuffer: 50e6, env: process.env });
+// horários relativos: a última mensagem de cada cenário fica 5 min atrás de agora (o cenário não "envelhece": "falo amanhã" continua sendo amanhã)
+const fmt = d => d.toISOString().slice(5, 16), quando = s => new Date('2026-' + s + ':00');
+const rel = cen.map(c => { const ult = Math.max(...c.msgs.map(m => +quando(m[0]))), delta = Date.now() - 5 * 60_000 - ult; return { ...c, msgs: c.msgs.map(m => [fmt(new Date(+quando(m[0]) + delta)), ...m.slice(1)]) }; });
+const ARQ_REL = path.join(HERE, 'testes', '.bateria-agora.json'); fs.writeFileSync(ARQ_REL, JSON.stringify(rel));
+const r = spawnSync('node', ['oraculo.mjs', '--teste', ARQ_REL, '--simular'], { cwd: HERE, encoding: 'utf8', timeout: 40 * 60_000, maxBuffer: 50e6, env: process.env });
 
 // decisões desta rodada, do log do dia (o log guarda a decisão completa)
 const decisoes = {};
