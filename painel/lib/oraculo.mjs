@@ -101,6 +101,8 @@ export const diasDeLog = () => { try { return fs.readdirSync(path.join(ORACULO_D
 // ---------- arquivos soltos ----------
 /** aprendizados.json (objeto) ou null. */
 export const aprendizados = () => json(path.join(ORACULO_DIR, 'aprendizados.json'));
+/** Participação do Oráculo por lead: { 'c:<contact_id>' | 't:<telefone>': { contact_id, telefone, primeiro, ultimo, tipos: { tipo: n } } }. */
+export const participacao = () => json(path.join(ORACULO_DIR, 'participacao.json'), {}) || {};
 /** Texto de aprendizados.md, agendamentos.md e risco.md ('' se não existe). */
 export const aprendizadosTexto = () => texto(path.join(ORACULO_DIR, 'aprendizados.md'));
 export const agendamentos = () => texto(path.join(ORACULO_DIR, 'agendamentos.md'));

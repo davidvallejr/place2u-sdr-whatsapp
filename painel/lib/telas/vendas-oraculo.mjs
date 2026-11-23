@@ -3,13 +3,14 @@
 // e, se o closer abriu outro negócio para o mesmo contato depois da reunião ser marcada, esse também conta.
 import * as crm from '../crm.mjs';
 import * as dados from '../dados.mjs';
+import * as oraculo from '../oraculo.mjs';
 
 const DIA = 864e5;
 export const JANELA_DIAS = 180; // reuniões do Oráculo marcadas para os últimos 180 dias em diante
 
 /** Função pura. reunioes: saída de dados.reunioes().todas; negocios: [{ id, title, value, status, responsible, contact_id, created_at, won_at, updated_at }].
  *  Devolve { reunioes, vendas, abertas, perdidas, semNegocio, porCloser, totais }. */
-export function atribuir(reunioes, negocios, produtosPorNegocio = {}, agora = Date.now()) {
+export function atribuir(reunioes, negocios, produtosPorNegocio = {}, agora = Date.now(), participacao = {}) {
   const doOraculo = reunioes.filter(r => r.doOraculo && r.resultado?.tipo !== 'cancelada');
   const porId = new Map(negocios.map(d => [d.id, d]));
   const porContato = new Map(); for (const d of negocios) if (d.contact_id) (porContato.get(d.contact_id) || porContato.set(d.contact_id, []).get(d.contact_id)).push(d);
@@ -46,13 +47,21 @@ export function atribuir(reunioes, negocios, produtosPorNegocio = {}, agora = Da
   const mediana = a => { const x = a.filter(v => v != null).sort((p, q) => p - q); if (!x.length) return null; const m = x.length >> 1; return x.length % 2 ? x[m] : Math.round((x[m - 1] + x[m]) / 2); };
   const ponderado = abertas.reduce((t, l) => t + l.valor * (l.prob || 0) / 100, 0);
   const ranking = arr => { const m = {}; for (const l of arr) for (const nome of (l.produtos.length ? l.produtos : ['(sem produto no negócio)'])) { const o = (m[nome] ||= { nome, n: 0, valor: 0 }); o.n++; o.valor += l.valor / Math.max(1, l.produtos.length); } return Object.values(m).sort((a, b) => b.n - a.n || b.valor - a.valor); };
-  const rankVendas = ranking(vendas), rankAbertas = ranking(abertas);
+  // Participação: venda GANHA de um contato que o Oráculo tocou (mensagem, follow-up, agendamento, nota, plano do mentor) antes do ganho, mesmo sem reunião marcada por ele
+  const partPorContato = new Map(Object.values(participacao || {}).filter(p => p.contact_id).map(p => [p.contact_id, p]));
+  const vendasParticipacao = negocios.filter(d => d.status === 'won' && !visto.has(d.id) && partPorContato.has(d.contact_id)).map(d => {
+    const p = partPorContato.get(d.contact_id), ganhoEm = d.won_at || d.updated_at; if (new Date(p.primeiro).getTime() > new Date(ganhoEm).getTime() + DIA) return null; // tocou só depois do ganho: não conta
+    const prods = produtosPorNegocio[d.id] || [], somaProd = prods.reduce((t, x) => t + (Number(x.valor) || 0), 0);
+    return { negocioId: d.id, titulo: d.title || '', valor: Number(d.value || 0) || somaProd, status: 'won', closer: d.responsible || '(sem dono)', ganhoEm, primeiroToque: p.primeiro, participacao: Object.entries(p.tipos || {}).sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t}${n > 1 ? ' ×' + n : ''}`), produtos: prods.map(x => x.nome) };
+  }).filter(Boolean).sort((a, b) => new Date(b.ganhoEm) - new Date(a.ganhoEm));
+  const rankVendas = ranking([...vendas, ...vendasParticipacao]), rankAbertas = ranking(abertas);
   return {
-    reunioes: doOraculo, vendas, abertas, perdidas, semNegocio, rankVendas, rankAbertas,
+    reunioes: doOraculo, vendas, vendasParticipacao, abertas, perdidas, semNegocio, rankVendas, rankAbertas,
     produtoTop: rankVendas.find(x => !x.nome.startsWith('(')) ? { ...rankVendas.find(x => !x.nome.startsWith('(')), fonte: 'ganhos' } : rankAbertas.find(x => !x.nome.startsWith('(')) ? { ...rankAbertas.find(x => !x.nome.startsWith('(')), fonte: 'em negociação' } : null,
     porCloser: Object.values(porCloser).sort((a, b) => b.valor - a.valor || b.vendas - a.vendas || b.reunioes - a.reunioes),
     totais: {
       reunioes: doOraculo.length, realizadas: realizadas.length, noShow: doOraculo.filter(r => r.resultado?.tipo === 'no_show').length, futuras: doOraculo.filter(r => r.resultado?.tipo === 'por_acontecer').length,
+      vendasParticipacao: vendasParticipacao.length, valorParticipacao: soma(vendasParticipacao), vendasTotal: vendas.length + vendasParticipacao.length, valorTotal: soma(vendas) + soma(vendasParticipacao),
       vendas: vendas.length, valor: soma(vendas), ticket: vendas.length ? soma(vendas) / vendas.length : 0, emNegociacao: soma(abertas), ponderado, estimado: soma(vendas) + ponderado, semProb: abertas.filter(l => !l.prob).length, diasMediana: mediana(vendas.map(v => v.diasAteVenda)),
       conversao: realizadas.length ? vendas.length / realizadas.length : 0,
     },
@@ -68,7 +77,9 @@ export async function carregar(agora = Date.now()) {
     crm.porIds('deals', sel, 'id', doOraculo.map(r => r.negocioId), { ttl: 180 }),
     crm.porIds('deals', sel, 'contact_id', doOraculo.map(r => r.contatoId), { ttl: 180 }),
   ]);
-  const negocios = [...new Map([...porNeg, ...porCont].map(d => [d.id, d])).values()];
+  const part = oraculo.participacao(), contatosPart = Object.values(part).map(p => p.contact_id).filter(Boolean);
+  const porPart = contatosPart.length ? await crm.porIds('deals', sel, 'contact_id', contatosPart, { ttl: 180 }).catch(() => []) : [];
+  const negocios = [...new Map([...porNeg, ...porCont, ...porPart].map(d => [d.id, d])).values()];
   const ids = negocios.filter(d => d.status !== 'lost').map(d => d.id);
   const produtosPorNegocio = {};
   if (ids.length) {
@@ -77,5 +88,5 @@ export async function carregar(agora = Date.now()) {
     const nome = Object.fromEntries(nomes.map(p => [p.id, String(p.name || '').trim()]));
     for (const x of dp) (produtosPorNegocio[x.deal_id] ||= []).push({ nome: nome[x.product_id] || 'produto', valor: Number(x.final_value ?? (x.unit_value || 0) * (x.quantity || 1)) || 0 });
   }
-  return atribuir(R.todas, negocios, produtosPorNegocio, agora);
+  return atribuir(R.todas, negocios, produtosPorNegocio, agora, part);
 }

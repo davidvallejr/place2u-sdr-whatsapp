@@ -71,11 +71,20 @@ export function kpisResultadoIA(A, { compacto = false } = {}) {
   const T = A.totais, top = A.produtoTop, reais = n => 'R$ ' + Math.round(n || 0).toLocaleString('pt-BR');
   const itens = [
     ui.kpi({ rotulo: 'Ganhos pelo Oráculo', valor: reais(T.valor), como: 'soma do valor dos negócios GANHOS no CRM que vieram de reunião marcada pelo SDR David (nota "Agendado por…"): o negócio da reunião ou um negócio novo do mesmo contato aberto depois de marcada. Valor = valor do negócio ou, se vazio, a soma dos produtos.', icone: 'dinheiro', destaque: true, sub: `${ui.num(T.vendas)} venda(s) · ticket ${ui.brl(T.ticket)}` }),
+    ui.kpi({ rotulo: 'Com participação do Oráculo', valor: reais(T.valorParticipacao || 0), como: 'vendas GANHAS no CRM de contatos que o Oráculo tocou ANTES do ganho (mensagem, resposta, follow-up, agendamento, nota no negócio, plano do mentor ao closer), mesmo sem reunião marcada por ele. Não repete as vendas do card ao lado.', icone: 'grafico', sub: `${ui.num(T.vendasParticipacao || 0)} venda(s) · total com o Oráculo: ${ui.brl(T.valorTotal || T.valor)}` }),
     ui.kpi({ rotulo: 'Faturamento previsto', valor: reais(T.estimado), como: `ganhos + negócios em aberto do SDR IA ponderados pela probabilidade do CRM (valor × probabilidade). Em aberto sem probabilidade preenchida (${ui.num(T.semProb)}) entram como zero.`, icone: 'grafico', sub: `${ui.brl(T.ponderado)} previstos dos abertos` }),
     ui.kpi({ rotulo: 'Em negociação', valor: reais(T.emNegociacao), como: 'valor cheio dos negócios ainda abertos que vieram de reunião do SDR IA (sem ponderar).', icone: 'funil', sub: `${ui.num(A.abertas.length)} negócio(s) · conversão reunião → venda ${ui.pct(T.vendas, T.realizadas)}` }),
     ui.kpi({ rotulo: top?.fonte === 'ganhos' ? 'Produto que mais vende' : 'Produto mais negociado', valor: top ? top.nome : '—', como: top?.fonte === 'ganhos' ? 'produto que mais aparece nos negócios ganhos do SDR IA (tabela de produtos do negócio no CRM).' : 'ainda não há venda com produto registrado; mostra o produto que mais aparece nos negócios em aberto do SDR IA.', icone: 'alvo', sub: top ? `${ui.num(top.n)} negócio(s) · ${ui.brl(top.valor)}` : 'sem produto nos negócios' }),
   ];
-  return compacto ? ui.grade(4, itens) : ui.h`${ui.grade(4, itens)}${ui.cartao('Produtos do Oráculo', ui.tabela([
+  const tabelaPart = ui.cartao('Vendas com participação do Oráculo', ui.tabela([
+    { rotulo: 'Negócio', valor: x => ui.h`<b>${x.titulo}</b>` },
+    { rotulo: 'Closer', valor: x => x.closer },
+    { rotulo: 'Valor', valor: x => ui.brl(x.valor), classe: 'direita' },
+    { rotulo: 'Ganho em', valor: x => new Date(x.ganhoEm).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) },
+    { rotulo: '1º toque do Oráculo', valor: x => new Date(x.primeiroToque).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) },
+    { rotulo: 'Como participou', valor: x => x.participacao.join(', ') },
+  ], A.vendasParticipacao || [], { vazio: 'Nenhuma venda com participação do Oráculo fora das reuniões marcadas por ele.' }), { sub: 'o Oráculo tocou o lead antes do ganho, mesmo sem ter marcado a reunião' });
+  return compacto ? ui.grade(5, itens) : ui.h`${ui.grade(5, itens)}${tabelaPart}${ui.cartao('Produtos do Oráculo', ui.tabela([
     { rotulo: 'Produto', valor: x => ui.h`<b>${x.nome}</b>` },
     { rotulo: 'Vendidos', valor: x => ui.num(A.rankVendas.find(v => v.nome === x.nome)?.n || 0), classe: 'direita' },
     { rotulo: 'Faturado', valor: x => ui.brl(A.rankVendas.find(v => v.nome === x.nome)?.valor || 0), classe: 'direita' },

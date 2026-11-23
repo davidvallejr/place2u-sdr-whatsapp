@@ -30,3 +30,12 @@ ok(ric.vendas === 1 && ric.valor === 18000 && ric.reunioes === 1, 'por closer Ri
 ok(A.vendas.find(v => v.negocioId === 'd1').diasAteVenda === 1, 'dias até a venda');
 ok(A.totais.ponderado === 3000 && A.totais.estimado === 24600, 'estimado = ganhos 21600 + aberto ponderado 5000×60% = 24600: ' + A.totais.estimado);
 ok(A.produtoTop?.nome === 'Consultoria' && A.produtoTop.fonte === 'ganhos', 'produto campeão vem dos ganhos: ' + JSON.stringify(A.produtoTop));
+
+// participação: venda ganha de contato que o Oráculo tocou antes (sem reunião marcada por ele) entra à parte; tocou só depois do ganho, não
+{
+  const negs = [{ id: 'p1', title: 'Loja P', value: 2000, status: 'won', responsible: 'Amanda Augusto', contact_id: 'cP', created_at: '2026-11-01T10:00:00Z', won_at: '2026-11-10T10:00:00Z' },
+    { id: 'p2', title: 'Loja Q', value: 900, status: 'won', responsible: 'Luis Fernando', contact_id: 'cQ', created_at: '2026-11-01T10:00:00Z', won_at: '2026-11-05T10:00:00Z' }];
+  const part = { 'c:cP': { contact_id: 'cP', primeiro: '2026-11-03T10:00:00Z', tipos: { 'follow-up': 2, resposta: 1 } }, 'c:cQ': { contact_id: 'cQ', primeiro: '2026-11-20T10:00:00Z', tipos: { resposta: 1 } } };
+  const B = atribuir([], negs, {}, Date.parse('2026-11-23T12:00:00Z'), part);
+  ok(B.vendasParticipacao.length === 1 && B.vendasParticipacao[0].negocioId === 'p1' && B.totais.valorParticipacao === 2000 && /follow-up ×2/.test(B.vendasParticipacao[0].participacao.join(',')), 'participação conta a venda tocada antes do ganho (e não a tocada depois)');
+}

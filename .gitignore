@@ -70,3 +70,5 @@ oraculo/bateria-resultado.json
 oraculo/conhecimento-pendente.jsonl
 oraculo/conhecimento-time.jsonl
 oraculo/testes/.bateria-agora.json
+oraculo/clientes-nao-contatar.csv
+oraculo/participacao.json
