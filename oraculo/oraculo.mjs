@@ -2297,7 +2297,8 @@ async function tratar(conv, msgsPre) {
   if (!TESTE) await transcrever(msgs);
   if (!TESTE && !conv.contact_id) await garantirContato(conv, null, false).catch(e => log({ ev: 'erro_contato', conversa: conv.id, erro: String(e).slice(0, 150) })); // conversa sem vínculo: se o contato já existe (pelo telefone), entra no contexto; criar fica para a hora do envio
   const ctx = TESTE ? { nome: conv.nome_contato, telefone: conv.telefone } : await contextoLead(conv);
-  const catLead = TESTE ? 'sdr' : categoriaLead(ctx);
+  let catLead = TESTE ? 'sdr' : categoriaLead(ctx);
+  if (catLead === 'nutrir') { try { if (JSON.parse(fs.readFileSync(REMARCAR_ARQ, 'utf8')).some(x => x.contact_id === conv.contact_id && x.estado === 'enviado')) catLead = 'sdr'; } catch { } } // recebeu o pedido de remarcação: pode reagendar
   if (catLead === 'cliente' || catLead === 'fechamento') { const ultL = msgs[msgs.length - 1]; if (ultL) { estado.respondidas[conv.id] = ultL.id; salvar(); } log({ ev: 'nao_fala_' + catLead, conversa: conv.id, nome: conv.nome_contato, etapa: ctx.negocio?.etapa, closer: ctx.negocio?.closer }); return; } // já fechou ou está fechando: quem fala é o closer
   if (sem.ativo && semIdx.pronto) { try { const txtL = msgs.filter(m => m.direcao === 'entrada').slice(-3).map(m => m.conteudo || estado.transcricoes[m.id] || '').join(' ').trim(); if (txtL) embTurno[conv.id] = await sem.vetor(txtL); } catch { } } // sentido das últimas falas do lead
   const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '') + (catLead === 'nutrir' ? NOTA_NUTRIR(ctx) : ''); // as contas já conhecidas entram pelo montarPrompt
