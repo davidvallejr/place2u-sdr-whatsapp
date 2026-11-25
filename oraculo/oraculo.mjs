@@ -2028,6 +2028,26 @@ async function calcularPesosClosers(forcar = false) {
   estado.pesos_closers = { dia: diaSP(Date.now()), t: Date.now(), p, det }; salvar(); log({ ev: 'pesos_closers', pesos: Object.fromEntries(Object.values(det).map(d => [d.nome, d.peso])) });
   return estado.pesos_closers;
 }
+// Remarcação das reuniões que não aconteceram (fila em pedidos/remarcar-perdidas.json): modelo fixo, sem IA, com 2 horários livres reais.
+// Sai uma mensagem a cada ~2,5 min, seg–sex no horário de envio, só com número aberto. Quem respondeu com horário segue no fluxo normal de agenda.
+const REMARCAR_ARQ = path.join(HERE, 'pedidos', 'remarcar-perdidas.json');
+async function remarcarPerdidas(previa = false) {
+  let fila; try { fila = JSON.parse(fs.readFileSync(REMARCAR_ARQ, 'utf8')); } catch { return; }
+  const item = fila.find(x => x.estado === 'pendente'); if (!item) return;
+  if (!previa) { if (MODO_MANUAL || estado.risco?.nivel || !janelaFunil(agoraSP()) || Date.now() - (estado.remarcar_ultimo || 0) < 150_000 || !podeEnviarAgora('proativo')) return; }
+  const [conv] = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status&contact_id=eq.${item.contact_id}&order=ultima_mensagem_em.desc&limit=1`);
+  const marcar = (e, extra = {}) => { const f = JSON.parse(fs.readFileSync(REMARCAR_ARQ, 'utf8')); const it = f.find(x => x.id === item.id); Object.assign(it, { estado: e, t: new Date().toISOString(), ...extra }); fs.writeFileSync(REMARCAR_ARQ, JSON.stringify(f, null, 1)); };
+  if (!conv) { if (!previa) marcar('sem_conversa'); return; }
+  const [fut] = await GET(`activities?select=id&contact_id=eq.${item.contact_id}&type=eq.meeting&status=eq.pending&date_time=gte.${new Date().toISOString()}&limit=1`); if (fut) { if (!previa) marcar('ja_reagendado'); return; }
+  const slots = await proximosSlotsLivres(2); if (slots.length < 2) return;
+  const dia = new Date(item.quando).toLocaleString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit' });
+  const nm = primeiroNomeDe(item.nome), nome = /^[A-Za-zÀ-ú]{2,15}$/.test(nm) ? nm : '';
+  const txt = `Oi${nome ? ', ' + nome : ''}! Aqui é o ${CFG.remetente.split(',')[0]}, da Place2u. Nosso sistema de agenda travou nesses últimos dias e só agora apareceu que a nossa conversa de ${dia} acabou não acontecendo. Peço desculpas! Conseguimos reagendar? Tenho ${slots[0].texto} ou ${slots[1].texto} com o nosso especialista. Qual fica melhor pra você?`;
+  if (previa) { console.log(`— ${item.nome} (${item.closer}):\n  ${txt}`); return txt; }
+  estado.remarcar_ultimo = Date.now(); salvar();
+  try { await enviar({ ...conv, nome_contato: conv.nome_contato || item.nome }, [txt], 'proativo'); marcar('enviado', { texto: txt }); anotar(conv, `Remarcação pedida pelo Oráculo (reunião de ${dia} não aconteceu): "${txt}"`, { chave: `remarcar|${item.id}`, deal: item.deal_id }); log({ ev: 'remarcacao_enviada', nome: item.nome, closer: item.closer, atividade: item.id }); }
+  catch (e) { if (!e.ritmo) { marcar('erro', { erro: String(e).slice(0, 150) }); log({ ev: 'erro_remarcacao', nome: item.nome, erro: String(e).slice(0, 150) }); } }
+}
 // Aviso no buraco: quando abre um horário livre de 1 h ou mais (seg–sex), o closer recebe as jogadas para usar AGORA. No máximo 2 por dia.
 async function buracosRodada() {
   if (env.BURACOS_AVISO === 'nao') return; // menos mensagens para o time
@@ -4579,6 +4599,7 @@ async function rodada() {
   try { await buracosRodada(); } catch (e) { log({ ev: 'erro_buracos', erro: String(e).slice(0, 150) }); }
   try { await mutiraoAgenda(); } catch (e) { log({ ev: 'erro_mutirao', erro: String(e).slice(0, 150) }); }
   try { await calcularPesosClosers(); } catch (e) { log({ ev: 'erro_pesos', erro: String(e).slice(0, 150) }); }
+  try { await remarcarPerdidas(); } catch (e) { log({ ev: 'erro_remarcacao', erro: String(e).slice(0, 150) }); }
   try { await planilhaOfertas(); } catch (e) { log({ ev: 'erro_planilha_ofertas', erro: String(e).slice(0, 150) }); }
   try { await cadenciaRodada(); } catch (e) { log({ ev: 'erro_cadencia', erro: String(e).slice(0, 150) }); }
   try { await sincronizarCasesOficiais(); } catch (e) { log({ ev: 'erro_cases_oficiais', erro: String(e).slice(0, 150) }); }
@@ -4643,7 +4664,7 @@ async function rodada() {
     if (!flag('--confirmar') || !waba || !tok) { for (const m of modelos) console.log(`\n— ${m.name} (${m.category}) · ${m.quando}\n${OF.preencherModelo(m, m.components.find(c => c.type === 'BODY').example?.body_text?.[0] || [])}`); console.log(`\n${modelos.length} modelos válidos. Para enviar à Meta: META_WABA_ID e META_TOKEN no .env e rode com --confirmar.`); return; }
     for (const m of modelos) { const { quando, uso, ...corpo } = m; const r = await fetch(`https://graph.facebook.com/v21.0/${waba}/message_templates`, { method: 'POST', headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) }); const j = await r.json().catch(() => ({})); console.log(r.ok ? `✓ ${m.name} enviado (status ${j.status || '?'})` : `✗ ${m.name}: ${j.error?.message || r.status}`); }
     return; }
-  if (flag('--crm-get')) { const pth = process.argv[process.argv.indexOf('--crm-get') + 1]; try { console.log(JSON.stringify(await GET(pth), null, 1).slice(0, 6000)); } catch (e) { console.log('ERRO', String(e).slice(0, 300)); } return; } // diagnóstico: só leitura
+  if (flag('--crm-get')) { const pth = process.argv[process.argv.indexOf('--crm-get') + 1]; try { const dados = await GETTodos(pth); const sai = arg('--saida', ''); if (sai) { fs.writeFileSync(sai, JSON.stringify(dados)); console.log(`${dados.length} linhas em ${sai}`); } else console.log(JSON.stringify(dados, null, 1).slice(0, 6000)); } catch (e) { console.log('ERRO', String(e).slice(0, 300)); } return; } // diagnóstico: só leitura
   if (flag('--status-conversas')) { const l = await GETTodos(`whatsapp_conversas?select=status,aguardando_resposta_desde&ultima_mensagem_em=gte.${new Date(Date.now() - 13 * 864e5).toISOString()}`); const c = {}; for (const x of l) { const k = `${x.status} · ${x.aguardando_resposta_desde ? 'aguardando nós' : 'sem pendência'}`; c[k] = (c[k] || 0) + 1; } console.log(c); return; }
   if (flag('--apagar-reuniao')) { // node oraculo.mjs --apagar-reuniao <atividade_id>: apaga a reunião no CRM e o evento na Google Agenda do responsável
     const id = process.argv[process.argv.indexOf('--apagar-reuniao') + 1]; const [atv] = await GET(`activities?select=id,title,type,date_time,responsible,google_event_id&id=eq.${id}`);
@@ -4651,6 +4672,7 @@ async function rodada() {
     if (atv.google_event_id) { const cl = await carregarClosers(), u = cl.todos.find(x => normNome(x.name) === normNome(atv.responsible)); try { if (u?.email) { await FN('google-calendar-sync', { action: 'delete', responsibleEmail: u.email, externalEventId: atv.google_event_id }); console.log('evento da Google Agenda apagado'); } } catch (e) { console.log('Google Agenda:', String(e).slice(0, 120)); } }
     const r = await fetch(`${CFG.url}/rest/v1/activities?id=eq.${id}`, { method: 'DELETE', headers: { ...(await hdr()), Prefer: 'return=representation' } });
     const j = await r.json().catch(() => []); console.log(r.ok && j.length ? `apagada: ${atv.title} (${atv.date_time})` : `não apagou: ${r.status} ${JSON.stringify(j).slice(0, 200)}`); log({ ev: 'reuniao_apagada', atividade: id, titulo: atv.title }); return; }
+  if (flag('--remarcar-previa')) { await remarcarPerdidas(true); let f = []; try { f = JSON.parse(fs.readFileSync(REMARCAR_ARQ, 'utf8')); } catch { } const c = {}; for (const x of f) c[x.estado] = (c[x.estado] || 0) + 1; console.log('fila:', c); return; }
   if (flag('--pesos-closers')) { const r = await calcularPesosClosers(true); for (const d of Object.values(r.det)) console.log(`${d.nome}: ${d.porVenda ? d.porVenda.toFixed(1) + ' reuniões por venda' : 'sem histórico'} · meta ${d.feito ?? '?'} de ${d.meta ?? '?'} · peso ${d.peso}`); return; }
   if (flag('--mutirao-previa')) { await mutiraoAgenda(3); return; }
   if (flag('--participacao-reconstruir')) { console.log(await reconstruirParticipacao()); return; }
