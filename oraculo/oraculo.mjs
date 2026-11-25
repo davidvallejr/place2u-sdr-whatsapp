@@ -136,7 +136,7 @@ estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome,
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
 const MODO_MANUAL = ['--clientes', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 if (!estado.regua_pausas_v1 && !MODO_MANUAL) { estado.followups = {}; estado.regua_pausas_v1 = new Date().toISOString(); } // régua nova (pausas 1-2-3): a contagem da régua antiga não vale
-const salvar = () => { if (MODO_MANUAL) return; fs.writeFileSync(ESTADO, JSON.stringify(estado, null, 1)); }; // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
+const salvar = () => { if (MODO_MANUAL) return; try { fs.writeFileSync(ESTADO + '.tmp', JSON.stringify(estado, null, 1)); fs.renameSync(ESTADO + '.tmp', ESTADO); } catch (e) { try { fs.rmSync(ESTADO + '.tmp', { force: true }); } catch { } console.error('[estado] não gravou (o arquivo anterior fica intacto):', String(e?.message || e).slice(0, 120)); } }; // grava atômico: disco cheio nunca deixa o estado vazio // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
 const LOG = path.join(HERE, 'log');
 const log = (obj) => {
@@ -319,12 +319,13 @@ function semReuniao(oc, nome, quando) { // cópia da agenda sem UMA reunião (a 
   const t = +new Date(quando), l = [...(oc[nome] || [])], i = l.indexOf(t); if (i > -1) l.splice(i, 1); return { ...oc, [nome]: l };
 }
 // quem recebe: o primeiro nível que tiver alguém livre. Dentro do nível: menos reuniões no dia, depois em ±3 dias, depois no total; no empate, quem recebeu reunião há mais tempo. Vazio = ninguém livre
-function escolherVendedores(quando, oc, niveis, { bloqueioMin, indisp = [], excluir = [], ultima = {} }) {
+function escolherVendedores(quando, oc, niveis, { bloqueioMin, indisp = [], excluir = [], ultima = {}, pesos = {} }) {
   const t = +new Date(quando), dia = diaSP(t), l = n => oc[n] || [];
   const noDia = n => l(n).filter(x => diaSP(x) === dia).length, naSemana = n => l(n).filter(x => Math.abs(x - t) <= 3 * 864e5).length;
   for (const nivel of niveis) {
     const livres = nivel.filter(n => !excluir.includes(n) && !ocupado(n, t, oc, { bloqueioMin, indisp }));
-    if (livres.length) return livres.sort((a, b) => (noDia(a) - noDia(b)) || (naSemana(a) - naSemana(b)) || (l(a).length - l(b).length) || ((ultima[a] || 0) - (ultima[b] || 0)));
+    const pz = n => pesos[n] || 1; // peso proporcional (conversão e meta): quem fecha mais e está mais longe da meta recebe proporcionalmente mais
+    if (livres.length) return livres.sort((a, b) => (noDia(a) / pz(a) - noDia(b) / pz(b)) || (naSemana(a) / pz(a) - naSemana(b) / pz(b)) || (l(a).length / pz(a) - l(b).length / pz(b)) || ((ultima[a] || 0) - (ultima[b] || 0)));
   }
   return [];
 }
@@ -377,7 +378,7 @@ function indisponiveis() { // CLOSERS_INDISPONIVEIS é relida do .env no máximo
   if (!AUTOTESTE && Date.now() - indispCache.t > 30_000) { try { indispCache = { t: Date.now(), lista: lerIndisponiveis(lerEnv().CLOSERS_INDISPONIVEIS) }; } catch { indispCache.t = Date.now(); } }
   return indispCache.lista;
 }
-const regraAgenda = () => ({ bloqueioMin: CFG.bloqueioMin, indisp: indisponiveis(), ultima: agendaCache.ultima });
+const regraAgenda = () => ({ bloqueioMin: CFG.bloqueioMin, indisp: indisponiveis(), ultima: agendaCache.ultima, pesos: (typeof estado !== 'undefined' && estado.pesos_closers?.p) || {} });
 const poolDoHorario = quando => { const l = new Date(quando.toLocaleString('en-US', { timeZone: TZ })); const dow = l.getDay(), hm = l.getHours() * 60 + l.getMinutes(); return { comercial: dow >= 1 && dow <= 5 && hm >= GRADE_INI && hm < COMERCIAL_FIM }; };
 function livresNoSlot(quando, oc, nomes) { const r = regraAgenda(); return nomes.filter(n => !ocupado(n, quando, oc, r)); }
 let nomesClosers = { t: 0, comercial: [], fora: [], todos: [] }; // nomes como estão no CRM (list-users)
@@ -470,8 +471,8 @@ async function contextoLead(conv) {
     if (c?.organization_id) { const [o] = await GET(`organizations?select=name,segment,website,instagram,estimated_revenue,employee_count&id=eq.${c.organization_id}`); if (o) ctx.empresa = o; }
     if (deals.length) { // aberto primeiro; sem aberto, o mais recente (como antes): nunca move um negócio ganho só porque é mais antigo que um perdido
       const d = deals.find(x => x.status === 'open') || deals[0]; ctx.negocio_id = d.id; ctx.negocio = { titulo: d.title, status: d.status, closer: d.responsible, criado: d.created_at?.slice(0, 10), notas: d.notes };
-      ctx.outros_negocios = deals.filter(x => x.id !== d.id && (x.status === 'won' || x.status === 'open')).length;
-      const [st] = await GET(`funnel_stages?select=name&id=eq.${d.stage_id}`); if (st) ctx.negocio.etapa = st.name;
+      ctx.outros_negocios = deals.filter(x => x.id !== d.id && (x.status === 'won' || x.status === 'open')).length; ctx.ja_cliente = deals.some(x => x.status === 'won');
+      const [st] = await GET(`funnel_stages?select=name,funnels(name)&id=eq.${d.stage_id}`); if (st) { ctx.negocio.etapa = st.name; ctx.negocio.funil = st.funnels?.name || ''; }
       try { const [a] = await GET(`activities?select=id,date_time,responsible&contact_id=eq.${conv.contact_id}&type=eq.meeting&status=eq.pending&date_time=gte.${new Date().toISOString()}&order=date_time.asc&limit=1`); if (a) ctx.reuniao_ja_marcada = { quando: quandoTxt(a.date_time), com: a.responsible, atividade_id: a.id }; } catch {} // o modelo sabe que ele já tem reunião (marcada por qualquer SDR)
       const cfv = await GET(`custom_field_values?select=field_id,value,custom_fields(name)&entity_id=eq.${d.id}`).catch(() => []);
       ctx.campos_raw = cfv; ctx.campos = {};
@@ -1510,7 +1511,7 @@ async function agendarNoCRM(conv, ctx, ag, resumo, opts = {}) {
   // escolhe o vendedor ANTES de mexer na reunião antiga: sem vaga lança CONFLITO e a antiga continua de pé. A própria antiga sai da conta, para o lead poder ir a um horário vizinho com o mesmo vendedor
   const oc = await agendaOcupada(true);
   let livresC; try { livresC = await closersDisponiveis(quando, { oc: antiga?.atividade ? semReuniao(oc, antiga.closer, antiga.quando) : oc }); }
-  catch (e) { if (e.conflito && !antiga && !opts.closerFixo && await abrirVagaPorPrioridade(conv, ctx, ag, resumo, quando).catch(() => false)) { const e2 = new Error('PRIORIDADE: abrindo vaga em ' + chaveSlot(quando)); e2.conflito = true; e2.prioridade = true; throw e2; } throw e; }
+  catch (e) { if (e.conflito && !antiga && !opts.closerFixo && env.ABRIR_VAGA === 'sim' && await abrirVagaPorPrioridade(conv, ctx, ag, resumo, quando).catch(() => false)) { const e2 = new Error('PRIORIDADE: abrindo vaga em ' + chaveSlot(quando)); e2.conflito = true; e2.prioridade = true; throw e2; } throw e; }
   const candidatos = opts.closerFixo ? livresC.filter(c => c.name === opts.closerFixo) : livresC; // com OK de um closer, a reunião é dele e de mais ninguém
   const nome = ctx.nome || conv.nome_contato || conv.telefone;
   const motivoReag = opts.motivo || ag.motivo_remarcacao || (antiga ? 'o lead pediu para mudar o horário' : ''), reag = !!antiga;
@@ -1999,7 +2000,7 @@ async function mutiraoAgenda(previa = 0) {
     const msgs = (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=40`)).reverse();
     const ult = msgs[msgs.length - 1]; if (!ult || ult.direcao !== 'saida' || Date.now() - Date.parse(ult.enviada_em) < 6 * 3600_000) continue; // conversa parada há pelo menos 6 h, última fala nossa
     if (!msgs.some(m => m.direcao === 'entrada')) continue;
-    const ctx = await contextoLead(conv); if (faixaDoLead(ctx) === 'direta') continue; // abaixo de 7 mil: fica na venda direta
+    const ctx = await contextoLead(conv); if (faixaDoLead(ctx) === 'direta' || categoriaLead(ctx) !== 'sdr') continue; // abaixo de 7 mil: venda direta; lead do closer/cliente: não é convite de agenda
     const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx;
     if (!previa) { estado.mutirao[conv.id] = { dia, t: Date.now(), status: 'gerando' }; estado.mutirao_ultimo = Date.now(); salvar(); }
     const extra = 'MUTIRÃO DE AGENDA (UM convite, curto): retome a dor que ELE contou, dê UMA dica prática do primeiro passo, cite UM case real do mesmo nicho/canal com número concreto e convide para 15 min com o especialista em UM dos 2 horários livres mais próximos (hoje à tarde ou amanhã), dizendo que a agenda dele está concorrida. Se ele nunca deu sinal de interesse, acao = aguardar.';
@@ -2013,6 +2014,19 @@ async function mutiraoAgenda(previa = 0) {
     catch (e) { estado.mutirao[conv.id].status = e.ritmo ? 'ritmo' : 'erro'; salvar(); }
     return; // um por rodada
   }
+}
+// Pesos da agenda (1x por dia): conversão (1 ÷ reuniões por venda) e distância proporcional da meta do CRM. Média 1; limites 0,5 a 2.
+async function calcularPesosClosers(forcar = false) {
+  if (!forcar && estado.pesos_closers?.dia === diaSP(Date.now())) return estado.pesos_closers;
+  const cl = await carregarClosers(), nomes = [...new Set(CFG.ordem.flat())], det = {};
+  for (const n of nomes) { const u = cl.todos.find(x => normNome(x.name) === n); if (!u) continue;
+    let rit = null, meta = null; try { rit = await ritmoDoVendedor(u.name); } catch { } try { meta = await metaDoCRM(u.name); } catch { }
+    det[n] = { nome: u.name, porVenda: rit?.porVenda || null, conv: rit?.porVenda ? 1 / rit.porVenda : null, meta: meta?.vendas || null, feito: meta?.feito ?? null }; }
+  const convs = Object.values(det).map(d => d.conv).filter(Boolean), mediaConv = convs.length ? convs.reduce((a, b) => a + b, 0) / convs.length : 1;
+  const p = {}; for (const [n, d] of Object.entries(det)) { const c = (d.conv || mediaConv) / mediaConv, falta = d.meta ? Math.max(0, d.meta - (d.feito || 0)) / d.meta : 0.5;
+    p[n] = Math.round(Math.max(0.5, Math.min(2, Math.pow(c, 0.7) * (0.75 + 0.5 * falta))) * 100) / 100; d.peso = p[n]; }
+  estado.pesos_closers = { dia: diaSP(Date.now()), t: Date.now(), p, det }; salvar(); log({ ev: 'pesos_closers', pesos: Object.fromEntries(Object.values(det).map(d => [d.nome, d.peso])) });
+  return estado.pesos_closers;
 }
 // Aviso no buraco: quando abre um horário livre de 1 h ou mais (seg–sex), o closer recebe as jogadas para usar AGORA. No máximo 2 por dia.
 async function buracosRodada() {
@@ -2219,6 +2233,16 @@ async function discordConfirmacoes(forcar = false) {
 }
 
 // ---------- uma conversa ----------
+/** Com quem o Oráculo pode falar e como: cliente (já fechou) e fechamento (aceite/pagamento) = nunca; nutrir (apresentação/negociação do closer) = só valor, sem agendar; sdr = qualificar e agendar. */
+function categoriaLead(ctx) {
+  if (ctx?.ja_cliente) return 'cliente';
+  const n = ctx?.negocio; if (!n || n.status !== 'open') return 'sdr';
+  const closer = /closer/i.test(n.funil || '') || (!n.funil && /apresenta|negocia|aceite|pagamento|proposta/i.test(n.etapa || ''));
+  if (closer && /aceite|pagamento/i.test(n.etapa || '')) return 'fechamento';
+  if (closer && /apresenta|negocia|proposta/i.test(n.etapa || '')) return 'nutrir';
+  return 'sdr';
+}
+const NOTA_NUTRIR = ctx => `\n## MODO NUTRIÇÃO (lead do especialista ${primeiroNome(ctx.negocio?.closer) || 'da Place2u'}, etapa ${ctx.negocio?.etapa})\nEle já está com o especialista. NÃO ofereça reunião nem horário, NÃO fale de preço, NÃO gere link, NÃO peça ligação. Responda curto e com valor (um case real do nicho, uma novidade útil ou a resposta à dúvida) e deixe a condução com o especialista. Nada de insistir.`;
 async function tratar(conv, msgsPre) {
   if (estado.arquivados?.[conv.id]) { delete estado.arquivados[conv.id]; delete estado.followups?.[conv.id]; salvar(); log({ ev: 'lead_desarquivado', conversa: conv.id }); } // escreveu de novo: volta ao atendimento
   { const pessoa = pessoaDoTime(conv.telefone); if (pessoa || ehFoneCloser(conv.telefone)) return tratarTime(conv, msgsPre, pessoa); } // conversa com alguém do time: nunca como SDR; o mentor responde (SIM/NÃO da reunião segue no fluxo de aceite)
@@ -2253,8 +2277,10 @@ async function tratar(conv, msgsPre) {
   if (!TESTE) await transcrever(msgs);
   if (!TESTE && !conv.contact_id) await garantirContato(conv, null, false).catch(e => log({ ev: 'erro_contato', conversa: conv.id, erro: String(e).slice(0, 150) })); // conversa sem vínculo: se o contato já existe (pelo telefone), entra no contexto; criar fica para a hora do envio
   const ctx = TESTE ? { nome: conv.nome_contato, telefone: conv.telefone } : await contextoLead(conv);
+  const catLead = TESTE ? 'sdr' : categoriaLead(ctx);
+  if (catLead === 'cliente' || catLead === 'fechamento') { const ultL = msgs[msgs.length - 1]; if (ultL) { estado.respondidas[conv.id] = ultL.id; salvar(); } log({ ev: 'nao_fala_' + catLead, conversa: conv.id, nome: conv.nome_contato, etapa: ctx.negocio?.etapa, closer: ctx.negocio?.closer }); return; } // já fechou ou está fechando: quem fala é o closer
   if (sem.ativo && semIdx.pronto) { try { const txtL = msgs.filter(m => m.direcao === 'entrada').slice(-3).map(m => m.conteudo || estado.transcricoes[m.id] || '').join(' ').trim(); if (txtL) embTurno[conv.id] = await sem.vetor(txtL); } catch { } } // sentido das últimas falas do lead
-  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : ''); // as contas já conhecidas entram pelo montarPrompt
+  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '') + (catLead === 'nutrir' ? NOTA_NUTRIR(ctx) : ''); // as contas já conhecidas entram pelo montarPrompt
   const daFila = leadDaFila(conv.telefone);
   if (daFila && !SIMULAR) await planilha({ tipo: 'resposta', telefone: conv.telefone, id_crm: daFila['ID CRM'], nome: daFila.Nome, empresa: daFila.Empresa, mensagem: (ult.conteudo || estado.transcricoes[ult.id] || '[' + ult.tipo + ']').slice(0, 500), quem: 'lead', status: 'recebido' });
   const textoConv = msgs.map(m => m.conteudo || '').join(' ') + ' ' + (ctx.campos?.['Link da loja'] || '');
@@ -2283,6 +2309,7 @@ async function tratar(conv, msgsPre) {
     log({ ev: 'agendamento_segurado', conversa: conv.id, motivo: !r.qualificacao ? 'sem qualificação' : r.qualificacao.temperatura === 'baixa' ? 'temperatura baixa' : 'sem decisor' });
     try { const r2 = await gerarA(prompt + ' REGRA ABSOLUTA: NÃO confirme reunião ainda. Antes, faça UMA pergunta curta para qualificar o que falta (quem decide junto, quando quer começar se fizer sentido, ou o compromisso: "se o especialista te mostrar um caminho que faça sentido, tu tem condição de começar ainda este mês?"). agendamento = null.', { schema: SCHEMA }); if (r2?.mensagens?.[0]) r = { ...r2, agendamento: null }; else r = { ...r, agendamento: null }; } catch { r = { ...r, agendamento: null }; } }
   if (r.classificacao && r.classificacao !== 'indefinido') { (estado.temp ||= {})[conv.id] = { c: r.classificacao, q: r.qualificacao?.temperatura || null, t: Date.now() }; }
+  if (catLead === 'nutrir') r = { ...r, agendamento: null, venda: null, ligacao: null }; // nutrição: o especialista conduz
   if (r.pausa && r.acao === 'aguardar' && (r.mensagens || [])[0]?.trim()) r = { ...r, acao: 'responder' }; // pediu pausa e a frase de combinar a volta está pronta: envia
   { const fala = (ult?.tipo === 'audio' ? estado.transcricoes?.[ult.id] : ult?.conteudo) || '';
     if (!r.ligacao && r.acao !== 'humano' && /\b(me liga|me ligue|pode(m)? (me )?ligar|liga(r)? pra mim|prefiro (falar|conversar) por (liga[cç][aã]o|telefone)|por (liga[cç][aã]o|telefone)|por mensagem n[aã]o (consigo|d[aá])|n[aã]o consigo explicar por (mensagem|aqui)|uma liga[cç][aã]o)\b/i.test(fala))
@@ -3069,7 +3096,7 @@ async function followups() {
       { const en = estado.ensino?.[conv.id]; if (en && !en.pulo && Date.now() - en.t < 3 * 864e5) continue; } // recebeu micro-aula há menos de 3 dias: a aula é o toque do período
       const lim = podeEnviar(conv.id); if (lim) { log({ ev: 'pulo_' + lim, conversa: conv.id }); continue; }
       const horas = Math.round((Date.now() - new Date(ult.enviada_em)) / 3600_000);
-      const ctx = await contextoLead(conv);
+      const ctx = await contextoLead(conv); if (categoriaLead(ctx) !== 'sdr') { log({ ev: 'regua_pulada', conversa: conv.id, categoria: categoriaLead(ctx) }); continue; }
       const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx;
       const ultimoPasso = stepN === CFG.cadenciaIntervalos.length - 1;
       const extra = `${PAUSA_PASSO[ultimoPasso ? 'fim' : stepN] || ''}\nMODO FOLLOW-UP (${diaD} dia(s) de silêncio, toque ${f.n + 1} de ${CFG.cadenciaIntervalos.length}): a última mensagem é ${minha ? 'SUA' : 'do time (humano, aparece como PLACE2U)'} e o lead está em silêncio há ${horas}h, sem reunião marcada. Escreva 1 mensagem curta (no máximo 2) retomando o ponto onde a conversa parou — sem repetir o que você já disse, sem cobrar — e ofereça os dois horários acima para ele escolher. ${f.n + 1 >= CFG.maxFollowups ? 'Este é o último follow-up: deixe a porta aberta com leveza ("se não for o momento, sem problema; fico por aqui") e ainda assim dê os horários.' : ''} Use acao "responder". Não preencha agendamento.`;
@@ -3963,7 +3990,7 @@ async function reengajar(nivelRisco = null) {
 // ---------- retomarFunil: retoma, na conversa que já existe, os negócios abertos parados no funil do closer (Pagamento > Aceite verbal > Negociação) ----------
 // Desligada por padrão (FUNIL_ATIVO=sim liga). Régua por negócio em estado.funil[dealId] = { n, t, conversa_id, etapa, status, resp, nome, aviso }: toque 1 e, 7 dias depois e só em silêncio, toque 2. Nunca mais que 2.
 // Regras puras (sem rede; quem testa é --autoteste-funil):
-const FUNIL_ETAPAS = [/pagamento/i, /aceite/i, /negocia/i]; // ordem de prioridade; os ids vêm de funnel_stages pelo nome
+const FUNIL_ETAPAS = [/pagamento/i, /aceite/i, /negocia/i, /apresenta/i]; // 0 e 1 (pagamento/aceite) ficam FORA da régua: quem fala é o closer // ordem de prioridade; os ids vêm de funnel_stages pelo nome
 const ordemEtapa = nome => FUNIL_ETAPAS.findIndex(re => re.test(nome || '')); // -1 = etapa fora da régua
 const ordenarFunil = ds => [...ds].sort((a, b) => a.ordem - b.ordem || Date.parse(a.updated_at) - Date.parse(b.updated_at)); // dentro da etapa, o parado há mais tempo primeiro
 const janelaFunil = (d, c = CFG) => d.getDay() >= 1 && d.getDay() <= 5 && d.getHours() >= 6 && d.getHours() < 18 && janelaEm(d, c); // d: horário de São Paulo
@@ -3985,6 +4012,7 @@ function motivoFunil(x, agora = Date.now(), est = estado) { // por que este neg�
   if (x.deal.status !== 'open') return 'ganho_ou_perdido';
   if (!x.naEtapa) return 'saiu_da_etapa';
   if (x.cliente) return 'cliente'; // já comprou: não recebe régua de venda
+  if (x.ordem === 0 || x.ordem === 1) return 'etapa_fechamento'; // aceite verbal e pagamento: o Oráculo não fala
   if (x.deal.updated_at && agora - Date.parse(x.deal.updated_at) < D3) return 'closer_mexeu'; // o closer mexeu há pouco, por fora do inbox
   if (!TEL_BR.test(x.tel || '')) return 'sem_celular';
   if (x.interno) return 'interno';
@@ -4008,7 +4036,7 @@ function motivoFunil(x, agora = Date.now(), est = estado) { // por que este neg�
 }
 function extraFunil(ordem, n, resp, dias) { // instrução do texto por etapa e toque
   const esp = primeiroNome(resp) || 'o especialista';
-  const corpo = ordem === 2
+  const corpo = ordem >= 2 ? `NUTRIÇÃO (etapa ${ordem === 3 ? 'Apresentação' : 'Negociação'}, o especialista ${esp} conduz): mande UMA coisa de valor, curta: um case real do mesmo nicho/canal ou uma novidade útil do marketplace dele, sem pedir decisão, sem horário, sem preço e sem cobrança. Termine com uma pergunta leve sobre o negócio dele (não sobre a proposta).` : ordem === 2
     ? (n === 1 ? `Retome o ponto exato em que a conversa parou e pergunte se ficou alguma dúvida do que o especialista (${esp}) apresentou.` : 'Este é o segundo e último toque: pergunte, com leveza, qual foi a decisão, e deixe a porta aberta (se não for o momento, sem problema).')
     : `Ele JÁ disse sim (etapa ${ordem === 0 ? 'Pagamento' : 'Aceite verbal'}). Faça UMA pergunta só: o que falta para concluir. Não diga que você resolve valor ou condição: quem resolve é o ${esp}. Não use as palavras etapa, funil ou parado.${n === 2 ? ' Este é o segundo e último toque: deixe a porta aberta com leveza.' : ''} Não mande link novo e não invente valor.`;
   const gatilho = n === 1 ? 'GATILHO deste toque: reciprocidade e empatia. Reconheça o momento dele (decidir investimento não é simples), ofereça algo útil sem pedir nada em troca (por exemplo, te mandar a conta do que ficou em aberto) e termine com UMA pergunta concreta de escolha entre 2 ou 3 opções, não aberta (por exemplo: o que pesa mais hoje pra decidir, o investimento, o prazo ou a segurança do resultado?).' : 'GATILHO deste toque: aversão à perda real e compromisso pequeno. Mostre, sem número e sem pressão, o que ele segue perdendo enquanto o ponto fica em aberto (a vitrine parada, o concorrente na frente) e peça um sim ou não curto sobre o próximo passo. Escassez só se for verdade: a agenda do especialista é limitada, nunca invente vaga ou prazo.';
@@ -4181,6 +4209,7 @@ async function funilLigacoes() {
 // Negócios em Negociação, parados há 5+ dias, sem atividade futura e sem conversa no CRM (o closer falou por outro canal). 1 toque, até FUNIL_NOVAS_DIA por dia, só seg–sex 9–18h. O responsável é avisado no WhatsApp para poder vetar.
 estado.funil_novas ||= {}; // negócio -> { t, nome }
 async function funilSemConversa(previa = false) {
+  if (env.FUNIL_NOVAS === 'nao' && !previa) return; // não abre conversa nova em negócio do closer
   if (!CFG.funilAtivo || (!previa && (SIMULAR || MODO_MANUAL || estado.risco.nivel || estado.funil_pausado))) return;
   if (!previa && (!janelaFunil(agoraSP()) || Date.now() < (estado.funil_novas_proximo || 0))) return;
   const hoje = diaSP(Date.now()); if (!previa && Object.values(estado.funil_novas).filter(v => diaSP(v.t) === hoje).length >= CFG.funilNovasDia) return;
@@ -4549,6 +4578,7 @@ async function rodada() {
   try { await mentorRodada(); } catch (e) { log({ ev: 'erro_mentor', erro: String(e).slice(0, 150) }); }
   try { await buracosRodada(); } catch (e) { log({ ev: 'erro_buracos', erro: String(e).slice(0, 150) }); }
   try { await mutiraoAgenda(); } catch (e) { log({ ev: 'erro_mutirao', erro: String(e).slice(0, 150) }); }
+  try { await calcularPesosClosers(); } catch (e) { log({ ev: 'erro_pesos', erro: String(e).slice(0, 150) }); }
   try { await planilhaOfertas(); } catch (e) { log({ ev: 'erro_planilha_ofertas', erro: String(e).slice(0, 150) }); }
   try { await cadenciaRodada(); } catch (e) { log({ ev: 'erro_cadencia', erro: String(e).slice(0, 150) }); }
   try { await sincronizarCasesOficiais(); } catch (e) { log({ ev: 'erro_cases_oficiais', erro: String(e).slice(0, 150) }); }
@@ -4615,6 +4645,7 @@ async function rodada() {
     return; }
   if (flag('--crm-get')) { const pth = process.argv[process.argv.indexOf('--crm-get') + 1]; try { console.log(JSON.stringify(await GET(pth), null, 1).slice(0, 6000)); } catch (e) { console.log('ERRO', String(e).slice(0, 300)); } return; } // diagnóstico: só leitura
   if (flag('--status-conversas')) { const l = await GETTodos(`whatsapp_conversas?select=status,aguardando_resposta_desde&ultima_mensagem_em=gte.${new Date(Date.now() - 13 * 864e5).toISOString()}`); const c = {}; for (const x of l) { const k = `${x.status} · ${x.aguardando_resposta_desde ? 'aguardando nós' : 'sem pendência'}`; c[k] = (c[k] || 0) + 1; } console.log(c); return; }
+  if (flag('--pesos-closers')) { const r = await calcularPesosClosers(true); for (const d of Object.values(r.det)) console.log(`${d.nome}: ${d.porVenda ? d.porVenda.toFixed(1) + ' reuniões por venda' : 'sem histórico'} · meta ${d.feito ?? '?'} de ${d.meta ?? '?'} · peso ${d.peso}`); return; }
   if (flag('--mutirao-previa')) { await mutiraoAgenda(3); return; }
   if (flag('--participacao-reconstruir')) { console.log(await reconstruirParticipacao()); return; }
   if (flag('--cases-oficiais')) { const r = await sincronizarCasesOficiais(true); console.log(`${r.k} cases oficiais absorvidos`); r.alertas.forEach(a => console.log('⚠', a)); return; }
