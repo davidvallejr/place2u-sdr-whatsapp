@@ -4645,6 +4645,12 @@ async function rodada() {
     return; }
   if (flag('--crm-get')) { const pth = process.argv[process.argv.indexOf('--crm-get') + 1]; try { console.log(JSON.stringify(await GET(pth), null, 1).slice(0, 6000)); } catch (e) { console.log('ERRO', String(e).slice(0, 300)); } return; } // diagnóstico: só leitura
   if (flag('--status-conversas')) { const l = await GETTodos(`whatsapp_conversas?select=status,aguardando_resposta_desde&ultima_mensagem_em=gte.${new Date(Date.now() - 13 * 864e5).toISOString()}`); const c = {}; for (const x of l) { const k = `${x.status} · ${x.aguardando_resposta_desde ? 'aguardando nós' : 'sem pendência'}`; c[k] = (c[k] || 0) + 1; } console.log(c); return; }
+  if (flag('--apagar-reuniao')) { // node oraculo.mjs --apagar-reuniao <atividade_id>: apaga a reunião no CRM e o evento na Google Agenda do responsável
+    const id = process.argv[process.argv.indexOf('--apagar-reuniao') + 1]; const [atv] = await GET(`activities?select=id,title,type,date_time,responsible,google_event_id&id=eq.${id}`);
+    if (!atv || atv.type !== 'meeting') { console.log('reunião não encontrada'); return; }
+    if (atv.google_event_id) { const cl = await carregarClosers(), u = cl.todos.find(x => normNome(x.name) === normNome(atv.responsible)); try { if (u?.email) { await FN('google-calendar-sync', { action: 'delete', responsibleEmail: u.email, externalEventId: atv.google_event_id }); console.log('evento da Google Agenda apagado'); } } catch (e) { console.log('Google Agenda:', String(e).slice(0, 120)); } }
+    const r = await fetch(`${CFG.url}/rest/v1/activities?id=eq.${id}`, { method: 'DELETE', headers: { ...(await hdr()), Prefer: 'return=representation' } });
+    const j = await r.json().catch(() => []); console.log(r.ok && j.length ? `apagada: ${atv.title} (${atv.date_time})` : `não apagou: ${r.status} ${JSON.stringify(j).slice(0, 200)}`); log({ ev: 'reuniao_apagada', atividade: id, titulo: atv.title }); return; }
   if (flag('--pesos-closers')) { const r = await calcularPesosClosers(true); for (const d of Object.values(r.det)) console.log(`${d.nome}: ${d.porVenda ? d.porVenda.toFixed(1) + ' reuniões por venda' : 'sem histórico'} · meta ${d.feito ?? '?'} de ${d.meta ?? '?'} · peso ${d.peso}`); return; }
   if (flag('--mutirao-previa')) { await mutiraoAgenda(3); return; }
   if (flag('--participacao-reconstruir')) { console.log(await reconstruirParticipacao()); return; }
