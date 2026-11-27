@@ -2873,7 +2873,7 @@ function dadosDasNotas(notas) { // "Nicho: X | Faturamento: Y | Marketplaces: Z 
 // Boas-vindas: texto padrão (dias úteis) e o de fim de semana (sábado e domingo). Fim de semana: fala do negócio, deseja bom domingo e avisa que retorna amanhã de manhã; não puxa venda e não marca horário.
 // quando a mensagem sai: domingo → amanhã; sábado → segunda; dia útil cedo (cadastro de fim de semana enviado na segunda) → hoje
 const QUANDO_FDS = () => { const d = agoraSP(); if (d.getDay() === 0) return 'amanhã de manhã'; if (d.getDay() === 6) return 'na segunda-feira de manhã'; return d.getHours() < 12 ? 'hoje de manhã' : 'amanhã de manhã'; };
-const DESEJO_FDS = () => { const d = agoraSP(); if (d.getDay() === 0) return 'deseje um excelente domingo'; if (d.getDay() === 6) return 'deseje um excelente fim de semana'; return 'deseje um excelente começo de semana'; };
+const DESEJO_FDS = () => { const w = agoraSP().getDay(); return ['deseje um excelente domingo', 'deseje um ótimo começo de semana', 'deseje uma ótima terça', 'deseje uma ótima quarta', 'deseje uma ótima quinta', 'deseje uma ótima sexta e um bom fim de semana', 'deseje um excelente fim de semana'][w]; }; // o cumprimento acompanha o dia de verdade
 const BV_PADRAO = `Escreva 1 ou 2 mensagens curtas, como ${CFG.remetente}: cumprimente pelo nome, mostre que leu o que ele preencheu (empresa, nicho, faturamento, onde vende), sem "bem-vindo" nem enrolação — direto ao ponto: diga em uma frase o que a Place2u faz por alguém nesse cenário e feche SEMPRE convidando para 15 minutos com o especialista, já com os dois horários disponíveis (ele não precisa decidir nada agora, é só entender o cenário e dizer o que faz sentido); se o lead preferir conversar antes por aqui, aceite e faça a pergunta de diagnóstico (SPIN) na resposta dele. Nada de preço. Use acao "responder". Não preencha agendamento.`;
 const BV_B = `Escreva 1 ou 2 mensagens curtas, como ${CFG.remetente}: cumprimente pelo nome, mostre que leu o que ele preencheu (empresa, nicho, faturamento, onde vende), sem "bem-vindo" nem enrolação — direto ao ponto: diga em uma frase o que a Place2u faz por alguém nesse cenário e feche com UMA pergunta de diagnóstico (SPIN: situação ou problema) sobre o cenário dele. Não ofereça horário ainda. Nada de preço. Use acao "responder". Não preencha agendamento.`;
 const BV_DOMINGO = () => `É FIM DE SEMANA. Escreva 1 mensagem curta, como ${CFG.remetente}: (1) cumprimente pelo nome e agradeça o contato; (2) fale um pouco do negócio dele no marketplace (empresa, nicho, onde vende), mostrando que você leu, sem fazer diagnóstico nem pergunta de venda; (3) fale em uma frase sobre a Place2u, sem prometer resultado; (4) ${DESEJO_FDS()}; (5) diga que o especialista chama ${QUANDO_FDS()}, e só isso. Se ele quiser falar hoje, pode dizer que a conversa continua amanhã cedo. Não ofereça horário, não pergunte nada que exija resposta agora, não cite preço nem Black Friday. Use acao "responder". Não preencha agendamento.`;
@@ -2881,7 +2881,7 @@ async function boasVindas() {
   const teste = flag('--boasvindas-teste');
   if (!CFG.boasVindas || (estado.risco.nivel === 'total' && !teste)) return;
   const h = agoraSP().getHours(); if (!teste && (h < CFG.bvHoraIni || h >= CFG.bvHoraFim)) return;
-  const leads = await GET(`lead_inbox?select=id,title,notes,responsible,contact_id,organization_id,created_at,origin_id&status=eq.new&created_at=gte.${estado.boasvindas_desde}&order=created_at.asc&limit=50`);
+  const leads = await GET(`lead_inbox?select=id,title,notes,responsible,contact_id,organization_id,created_at,origin_id&status=eq.new&created_at=gte.${[estado.boasvindas_desde, new Date(Date.now() - (+env.BOASVINDAS_MAX_H || 48) * 3600_000).toISOString()].sort().pop()}&order=created_at.asc&limit=50`);
   const numero = leads.length ? await numeroParaNova() : null; let enviadosBV = 0;
   for (const lead of leads) {
     if (estado.boasvindas[lead.id]) continue;
@@ -3094,6 +3094,8 @@ async function followups() {
   const corteHumano = new Date(Date.now() - CFG.followupHumanoH * 3600_000).toISOString();
   const convs = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem_em,aguardando_resposta_desde&status=in.(aberta,aguardando)&aguardando_resposta_desde=is.null&ultima_mensagem_em=lte.${corteHumano}&ultima_mensagem_em=gte.${new Date(Date.now() - 13 * 864e5).toISOString()}&order=ultima_mensagem_em.desc&limit=300`);
   let enviados = 0; estado.ultimo_followup = Date.now(); salvar();
+  if (!SIMULAR && Date.now() - (estado.ultimo_followup_envio || 0) < (+env.FOLLOWUP_GAP_MIN || 20) * 60_000) return; // espaçado: um follow-up a cada FOLLOWUP_GAP_MIN minutos
+  estado.followup_espera ||= {}; for (const [k, t] of Object.entries(estado.followup_espera)) if (t < Date.now()) delete estado.followup_espera[k];
   const telsRodada = new Set(); // a mesma pessoa em duas conversas (números nossos diferentes) recebe um follow-up só
   for (const conv of convs) {
     try {
@@ -3102,6 +3104,7 @@ async function followups() {
       if (estado.agendados[conv.id] || estado.vendas?.[conv.id]) continue; // já tem reunião marcada ou venda em curso/paga
       if (optOutado(conv.telefone)) continue; // pediu para parar
       if (estado.pausas?.[conv.id]) continue; // pediu para falar depois: volta no prazo combinado (retomarPausadas)
+      if (estado.followup_espera?.[conv.id]) continue; // o ritmo segurou há pouco: tenta de novo mais tarde
       let f = estado.followups[conv.id] || { n: 0, t: 0 };
       if (f.n >= CFG.cadenciaIntervalos.length || Date.now() - f.t < CFG.followupH * 3600_000) continue; // régua de pausas (CADENCIA_INTERVALOS=1,2,3)
       const msgs = (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=40`)).reverse();
@@ -3137,13 +3140,13 @@ async function followups() {
       log({ ev: 'followup', n: f.n + 1, dia: diaD, conversa: conv.id, nome: conv.nome_contato, horas, acao: r.acao, mensagens: r.mensagens, simulado: SIMULAR });
       if (SIMULAR) { console.log(`\n=== FOLLOW-UP ${f.n + 1} ${conv.nome_contato} (${conv.telefone}, ${horas}h em silêncio)\n` + r.mensagens.map(m => '  » ' + m).join('\n')); continue; }
       if (r.acao !== 'responder' || !r.mensagens?.length) continue;
-      await enviar(conv, r.mensagens.map(x => x.trim()).filter(Boolean).slice(0, 1), 'proativo'); enviados++; enfileirarAudio(conv, r.mensagens[0], r);
+      await enviar(conv, r.mensagens.map(x => x.trim()).filter(Boolean).slice(0, 1), 'proativo'); enviados++; estado.ultimo_followup_envio = Date.now(); enfileirarAudio(conv, r.mensagens[0], r);
       estado.followups[conv.id] = { n: stepN + 1, t: Date.now(), dia: diaD, tel: normTel(conv.telefone) }; salvar();
       if (ultimoPasso) { (estado.arquivados ||= {})[conv.id] = { t: Date.now(), motivo: 'régua de pausas concluída sem resposta' }; salvar(); try { await PATCH(`whatsapp_conversas?id=eq.${conv.id}`, { status: 'encerrada' }); } catch (e) { log({ ev: 'erro_arquivar', conversa: conv.id, erro: String(e).slice(0, 150) }); }
         anotar(conv, 'Conversa arquivada pelo Oráculo: 3 toques sem resposta (pausas de 1, 2 e 3 dias). Se o lead escrever, ela volta sozinha.', { chave: `arquivo|${conv.id}|${Date.now()}` }); log({ ev: 'lead_arquivado', conversa: conv.id, nome: conv.nome_contato }); }
       await planilha({ tipo: 'conversa', nome: conv.nome_contato, telefone: conv.telefone, conversa_id: conv.id, acao: `follow-up D${diaD} (${stepN + 1}º da régua)`, case: r.case_usado, linhas: r.mensagens.slice(0, 2).map(t => ({ quando: new Date().toISOString(), quem: CFG.remetente.split(',')[0], texto: t })) });
       const lf = leadDaFila(conv.telefone); if (lf) await planilha({ tipo: 'toque', toque: f.n + 2, telefone: conv.telefone, id_crm: lf['ID CRM'], nome: lf.Nome, empresa: lf.Empresa, mensagem: r.mensagens.slice(0, 2).join('\n'), quem: CFG.remetente.split(',')[0] });
-    } catch (e) { log({ ev: 'erro_followup', conversa: conv.id, erro: String(e) }); }
+    } catch (e) { if (e.ritmo) { estado.followup_espera[conv.id] = Date.now() + 2 * 3600_000; salvar(); } log({ ev: 'erro_followup', conversa: conv.id, erro: String(e) }); }
   }
 }
 
