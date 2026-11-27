@@ -473,7 +473,7 @@ async function contextoLead(conv) {
       const d = deals.find(x => x.status === 'open') || deals[0]; ctx.negocio_id = d.id; ctx.negocio = { titulo: d.title, status: d.status, closer: d.responsible, criado: d.created_at?.slice(0, 10), notas: d.notes };
       ctx.outros_negocios = deals.filter(x => x.id !== d.id && (x.status === 'won' || x.status === 'open')).length; ctx.ja_cliente = deals.some(x => x.status === 'won');
       const [st] = await GET(`funnel_stages?select=name,funnels(name)&id=eq.${d.stage_id}`); if (st) { ctx.negocio.etapa = st.name; ctx.negocio.funil = st.funnels?.name || ''; }
-      try { const [a] = await GET(`activities?select=id,date_time,responsible&contact_id=eq.${conv.contact_id}&type=eq.meeting&status=eq.pending&date_time=gte.${new Date().toISOString()}&order=date_time.asc&limit=1`); if (a) ctx.reuniao_ja_marcada = { quando: quandoTxt(a.date_time), com: a.responsible, atividade_id: a.id }; } catch {} // o modelo sabe que ele já tem reunião (marcada por qualquer SDR)
+      try { const [a] = await GET(`activities?select=id,date_time,responsible&contact_id=eq.${conv.contact_id}&type=eq.meeting&status=eq.pending&date_time=gte.${new Date().toISOString()}&order=date_time.asc&limit=1`); if (a) ctx.reuniao_ja_marcada = { quando: quandoTxt(a.date_time), quando_iso: a.date_time, com: a.responsible, atividade_id: a.id }; } catch {} // o modelo sabe que ele já tem reunião (marcada por qualquer SDR)
       const cfv = await GET(`custom_field_values?select=field_id,value,custom_fields(name)&entity_id=eq.${d.id}`).catch(() => []);
       ctx.campos_raw = cfv; ctx.campos = {};
       for (const v of cfv) if (v.value && v.custom_fields?.name) ctx.campos[v.custom_fields.name] = v.value;
@@ -2350,6 +2350,17 @@ async function tratar(conv, msgsPre) {
   if (r.venda?.oferta && vendaPermitida(ctx, r) && !estado.vendas?.[conv.id] && MODO_MANUAL) { log({ ev: 'venda_so_pelo_servico', conversa: conv.id }); await alertar(`⚠️ ${conv.nome_contato} (${conv.telefone}) fechou consultoria direta, mas o Oráculo foi rodado à mão (--uma). Deixe o serviço responder ou gere o link no CRM: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); anotar(conv, 'Lead quis fechar numa rodada manual do Oráculo: link de pagamento não gerado. Gerar pelo serviço ou no CRM.', { chave: 'venda_manual|' + diaSP() }); return r; }
   if (r.venda?.oferta && vendaPermitida(ctx, r) && !estado.vendas?.[conv.id]) { try { linkTxt = await venderConsultoria(conv, ctx, r); vendaAgora = !!estado.vendas?.[conv.id]; } catch (e) { log({ ev: 'erro_venda', conversa: conv.id, erro: String(e).slice(0, 300) }); await alertar(`⚠️ Venda direta de ${conv.nome_contato} (${conv.telefone}) falhou ao gerar o link: ${String(e).slice(0, 120)}. Deal: ${CFG.url}/deal/${ctx.negocio_id || '?'}`); anotar(conv, `Falha ao gerar o link de pagamento (${String(e).slice(0, 120)}). Gerar manualmente.`, { chave: 'venda_falha|' + diaSP() }); } }
   { const v = estado.vendas?.[conv.id]; if (!linkTxt && v && !v.enviado && v.status === 'pending' && CFG.mpProducao && !MODO_MANUAL && Date.now() - v.t < 8 * 86400e3) linkTxt = textoLink(v); } // link gerado numa rodada em que o envio falhou: vai na resposta seguinte
+  let closerDaRemarcacao = null;
+  if (r.agendamento?.data) { // já tem reunião marcada: confirmar não é remarcar; só remarca se ELE pediu para mudar, e com o mesmo closer
+    const ex = estado.reunioes?.[conv.id], exT = ex?.quando ? Date.parse(ex.quando) : (ctx.reuniao_ja_marcada?.quando_iso ? Date.parse(ctx.reuniao_ja_marcada.quando_iso) : 0);
+    if (exT > Date.now() - 3600_000) {
+      const novoT = Date.parse(`${r.agendamento.data}T${String(r.agendamento.hora).slice(0, 5)}:00-03:00`), falaL = (ult?.tipo === 'audio' ? estado.transcricoes?.[ult.id] : ult?.conteudo) || '';
+      const pediuMudar = /remarc|reagend|mudar|trocar|outro (hor[aá]rio|dia)|adiar|n[aã]o (vou|vai|consigo|posso|d[aá]) (conseguir|mais|participar|ir|nesse|hoje|amanh)|imprevisto|desmarc|cancel/i.test(falaL);
+      if (!Number.isFinite(novoT) || Math.abs(novoT - exT) < 30 * 60_000) { log({ ev: 'agendamento_repetido_ignorado', conversa: conv.id }); estado.agendados[conv.id] = r.agendamento.data + ' ' + r.agendamento.hora; salvar(); r = { ...r, agendamento: null }; }
+      else if (!pediuMudar) { log({ ev: 'remarcacao_sem_pedido_ignorada', conversa: conv.id, de: new Date(exT).toISOString(), para: new Date(novoT).toISOString() }); r = { ...r, agendamento: null }; }
+      else closerDaRemarcacao = ex?.closer || ctx.reuniao_ja_marcada?.com || null;
+    }
+  }
   if (r.agendamento?.data && estado.agendados[conv.id] !== r.agendamento.data + ' ' + r.agendamento.hora) { // reunião fora do expediente: só com faturamento acima de 7 mil e OK do closer; a resposta ao lead é a do gate
     const q = ajustarGrade(new Date(`${r.agendamento.data}T${r.agendamento.hora}:00-03:00`));
     if (!isNaN(q) && precisaAprovacao(q)) { const g = await gateAprovacao(conv, ctx, r, q); if (g) { r.mensagens = [g.mensagem]; r.agendamento = null; r.acao = 'responder'; } }
@@ -2400,7 +2411,7 @@ async function tratar(conv, msgsPre) {
     estado.agendados[conv.id] = r.agendamento.data + ' ' + r.agendamento.hora; salvar();
     let info = '';
     participou(conv, 'agendamento');
-    try { const q = r.qualificacao, resumoQ = (r.resumo || '') + (q ? `\n\n🎯 QUALIFICAÇÃO (para o especialista)\nDor: ${q.dor}\nQuem decide: ${q.decisor}\nMomento: ${q.momento}\nCompromisso: ${q.compromisso}\nTemperatura: ${q.temperatura}` : ''); const a = await agendarNoCRM(conv, ctx, r.agendamento, resumoQ); info = `${a.closer.name}${a.atividade?.google_synced ? ', já na agenda do Google' : ' (sem Google Agenda — confira)'}`;
+    try { const q = r.qualificacao, resumoQ = (r.resumo || '') + (q ? `\n\n🎯 QUALIFICAÇÃO (para o especialista)\nDor: ${q.dor}\nQuem decide: ${q.decisor}\nMomento: ${q.momento}\nCompromisso: ${q.compromisso}\nTemperatura: ${q.temperatura}` : ''); let a; if (closerDaRemarcacao) { try { a = await agendarNoCRM(conv, ctx, r.agendamento, resumoQ, { closerFixo: closerDaRemarcacao }); } catch (e1) { if (!e1.conflito) throw e1; log({ ev: 'remarcacao_closer_ocupado', conversa: conv.id, closer: closerDaRemarcacao }); a = await agendarNoCRM(conv, ctx, r.agendamento, resumoQ); } } else a = await agendarNoCRM(conv, ctx, r.agendamento, resumoQ); // remarcação: o mesmo closer, se estiver livre info = `${a.closer.name}${a.atividade?.google_synced ? ', já na agenda do Google' : ' (sem Google Agenda — confira)'}`;
       // a reunião existe daqui em diante: os lembretes (estado.reunioes) não dependem da confirmação; o status 'Confirmada' sai só quando a confirmação sai
       const primeiro = (ctx.nome || conv.nome_contato || '').split(' ')[0];
       const quando = new Date(a.quando).toLocaleString('pt-BR', { timeZone: TZ, weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
