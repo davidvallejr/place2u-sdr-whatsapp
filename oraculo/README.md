@@ -53,6 +53,7 @@ Comandos:
 - `node oraculo.mjs --agendar <conversa_id> 2026-11-17 15:00 "terça 17/11 às 15h" --resumo "..."`: grava `pedidos/agendar-<conversa>.json`; quem marca é o serviço, na rodada seguinte (resultado em `.feito.json`).
 - `node oraculo.mjs --lembretes-teste`: só simula os lembretes, não envia e não grava.
 - `node oraculo.mjs --autoteste-agenda`: teste offline das regras acima (sem rede, sem `.env`, sem `estado.json`).
+- `node --test oraculo/guardas.test.mjs`: teste offline das guardas por regras na resposta do modelo (`guardas.mjs`: no máximo 1 emoji por mensagem, aplicado em `gerar` e `gerarA` junto com o `semTravessao`).
 
 ## Retroalimentação, recortes e abordagem ativa (13/11)
 - `aprender()` (a cada hora; manual `--aprender`): cruza as decisões do log com o CRM (lead respondeu? reunião marcada?) e escreve `aprendizados.md` (cases/perfis/objeções com uso → resposta → reunião), injetado em todo prompt como viés.
