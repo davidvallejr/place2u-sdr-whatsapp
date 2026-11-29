@@ -18,6 +18,7 @@ import * as SEM from './semantica.mjs';
 import * as VEND from './vendedor.mjs';
 import * as OFV from './ofertas.mjs';
 import * as CADENCIA from './cadencia.mjs';
+import { umEmoji } from './guardas.mjs'; // guardas por regras na saída do modelo (funções puras; teste: node --test oraculo/guardas.test.mjs)
 import * as CASOS from './cases-oficiais.mjs'; // cases oficiais (planilha do David): prioridade, vídeo e história // cadência D0–D12: dia e toque dos retornos e agendamentos // ofertas de valor (especialista, ajuda prática, concessão) e buracos da agenda do closer
 import * as MENTOR from './mentor.mjs'; // mentor de negociação: plano de fechamento para o vendedor (mensagem, áudio, vídeo bolinha, gatilhos) // ritmo do vendedor (ciclo, reuniões por venda, projeção) e resumo do dia no WhatsApp dele // busca por significado (embeddings): framework e case pelo sentido da conversa // Merovíngio: mede o que funciona (escada de evidência) e devolve o fator que faz o Oráculo evoluir // contas do Place Sprints (estoque, margem, ROAS, caixa) com os números que o lead disse
 
@@ -605,6 +606,7 @@ function gerarComBusca(prompt) { // mesma persona, com WebSearch liberado: só p
 }
 const SCHEMA_NUTRICAO = JSON.stringify({ type: 'object', additionalProperties: false, properties: { mensagens: { type: 'array', items: { type: 'string' }, maxItems: 1 }, fonte: { type: ['string', 'null'], description: 'URL da fonte do fato citado, ou null se a mensagem não cita fato de mercado' }, fato: { type: ['string', 'null'] } }, required: ['mensagens', 'fonte', 'fato'] });
 const semTravessao = t => String(t || '').replace(/\s*[—–]\s*/g, ', ').replace(/(\S)\s+-\s+(\S)/g, '$1, $2').replace(/^[-–—]\s+/gm, '').replace(/,\s*,/g, ',').replace(/\s{2,}/g, ' '); // ponytail: a casa não usa travessão/hífen separador
+const polir = t => umEmoji(semTravessao(t)); // resposta do modelo para o lead (gerar e gerarA): sem travessão e no máximo 1 emoji por mensagem, como pede a persona
 function gerarA(prompt, opts = {}) { // igual a gerar(), sem travar o processo: várias conversas pensam ao mesmo tempo
   if (process.env.MOSTRAR_PROMPT) return Promise.resolve(gerar(prompt, opts));
   const ferramentas = opts.web ? ['--tools', 'WebFetch', 'WebSearch', '--allowedTools', 'WebFetch', 'WebSearch'] : ['--tools', ''];
@@ -612,7 +614,7 @@ function gerarA(prompt, opts = {}) { // igual a gerar(), sem travar o processo: 
     const f = spawnIA(['-p', '--model', CFG.modelo, '--output-format', 'json', '--no-session-persistence', ...ferramentas, '--json-schema', opts.schema || SCHEMA, '--system-prompt-file', SYSTEM_FILE, prompt], { cwd: HERE }); let so = '', se = '';
     const t = setTimeout(() => { f.kill(); falha(new Error('claude -p timeout')); }, opts.web ? 360_000 : 240_000);
     f.stdout.on('data', d => { so += d; }); f.stderr.on('data', d => { se += d; }); f.on('error', e => { clearTimeout(t); falha(e); });
-    f.on('close', () => { clearTimeout(t); try { const out = JSON.parse(so); contarCusto(out); if (out.is_error) throw new Error('claude -p: ' + out.result); const j = out.structured_output || (typeof out.result === 'string' ? JSON.parse(out.result.replace(/^```json|```$/g, '')) : out.result); if (j && typeof j.case_usado === 'string') j.case_usado = j.case_usado.split(' (')[0].trim() || null; if (j && Array.isArray(j.mensagens)) j.mensagens = j.mensagens.map(semTravessao); ok({ ...j, custo: out.total_cost_usd, ms: out.duration_ms }); } catch (e) { falha(new Error('claude -p sem JSON: ' + (se || so).slice(0, 200) + ' ' + e.message)); } });
+    f.on('close', () => { clearTimeout(t); try { const out = JSON.parse(so); contarCusto(out); if (out.is_error) throw new Error('claude -p: ' + out.result); const j = out.structured_output || (typeof out.result === 'string' ? JSON.parse(out.result.replace(/^```json|```$/g, '')) : out.result); if (j && typeof j.case_usado === 'string') j.case_usado = j.case_usado.split(' (')[0].trim() || null; if (j && Array.isArray(j.mensagens)) j.mensagens = j.mensagens.map(polir); ok({ ...j, custo: out.total_cost_usd, ms: out.duration_ms }); } catch (e) { falha(new Error('claude -p sem JSON: ' + (se || so).slice(0, 200) + ' ' + e.message)); } });
   });
 }
 function gerar(prompt, opts = {}) {
@@ -623,7 +625,7 @@ function gerar(prompt, opts = {}) {
   if (out.is_error) throw new Error('claude -p: ' + out.result);
   const j = out.structured_output || (typeof out.result === 'string' ? JSON.parse(out.result.replace(/^```json|```$/g, '')) : out.result);
   if (j && typeof j.case_usado === 'string') j.case_usado = j.case_usado.split(' (')[0].trim() || null;
-  if (j && Array.isArray(j.mensagens)) j.mensagens = j.mensagens.map(semTravessao);
+  if (j && Array.isArray(j.mensagens)) j.mensagens = j.mensagens.map(polir);
   return { ...j, custo: out.total_cost_usd, ms: out.duration_ms };
 }
 
