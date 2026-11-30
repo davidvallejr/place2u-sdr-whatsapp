@@ -138,7 +138,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--clientes', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--clientes', '--bx-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 if (!estado.regua_pausas_v1 && !MODO_MANUAL) { estado.followups = {}; estado.regua_pausas_v1 = new Date().toISOString(); } // régua nova (pausas 1-2-3): a contagem da régua antiga não vale
 const salvar = () => { if (MODO_MANUAL) return; try { fs.writeFileSync(ESTADO + '.tmp', JSON.stringify(estado, null, 1)); fs.renameSync(ESTADO + '.tmp', ESTADO); } catch (e) { try { fs.rmSync(ESTADO + '.tmp', { force: true }); } catch { } console.error('[estado] não gravou (o arquivo anterior fica intacto):', String(e?.message || e).slice(0, 120)); } }; // grava atômico: disco cheio nunca deixa o estado vazio // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
@@ -2155,7 +2155,50 @@ function blocoBlackXmas() {
   return `\n## BLACK CHRISTMAS (válida até ${BX.br(ate)}): a oferta de fim de novembro para estruturar o Natal
 A condição (cite com estas palavras e estes números, sem inventar outros): ${BX.textoCondicao({ total, entrada: ent, ate })}
 Por que é diferente: quase ninguém no mercado faz assim, porque parcelar no Pix sem cartão, com o último pagamento antes de terminar o serviço, é a gente assumindo o risco junto com ele; e o bônus de Liderança e Gestão Empresarial cuida de quem toca o negócio, não só da conta.
-Como usar: depois de entender a dor (SPIN), apresente como a forma de entrar no Natal estruturado sem apertar o caixa. Urgência real: o prazo de ${BX.br(ate)} e o tempo que anúncio e estoque levam até o Natal. Quando ele quiser fechar, diga que já monta o pagamento pelo VallePay e acao = humano (o link sai pela Giovanna/David). Nunca invente data de corte do Mercado Livre nem promessa de resultado.`;
+Quem está nesta conversa foi perdido por falta de dinheiro: a condição foi feita para isso. Apresente cedo (na 1ª ou 2ª resposta), ligada à dor dele, com os números acima; a arte com a condição é enviada automaticamente, não descreva imagem. Como usar: depois de entender a dor (SPIN), apresente como a forma de entrar no Natal estruturado sem apertar o caixa. Urgência real: o prazo de ${BX.br(ate)} e o tempo que anúncio e estoque levam até o Natal. Quando ele quiser fechar, diga que já monta o pagamento pelo VallePay e acao = humano (o link sai pela Giovanna/David). Nunca invente data de corte do Mercado Livre nem promessa de resultado.`;
+}
+// ---------- Black Christmas: arte e envio aos perdidos sem grana (só Giovanna e número pessoal do David) ----------
+function bxAtiva() { const ate = env.BLACK_XMAS_ATE; return !!ate && Date.now() <= Date.parse(ate + 'T23:59:59-03:00') && +env.BLACK_XMAS_TOTAL > 0 && +env.BLACK_XMAS_ENTRADA > 0; }
+function bxCalendario() { return BX.calendarioPix({ total: +env.BLACK_XMAS_TOTAL, entrada: +env.BLACK_XMAS_ENTRADA, pix: +env.BLACK_XMAS_PIX || 8 }); }
+function arteBlackXmas() {
+  const total = +env.BLACK_XMAS_TOTAL, ent = +env.BLACK_XMAS_ENTRADA, c = bxCalendario(), sem00 = v => BX.reaisCurto(v).replace(/,00$/, '');
+  const dados = { entrada: sem00(c.datas[0].valor), entrada_pct: ent < 1 ? Math.round(ent * 100) : null, parcelas: c.datas.length - 1, parcela: BX.reaisCurto(c.datas[1].valor), intervalo: c.passo, ate: BX.br(env.BLACK_XMAS_ATE), total: sem00(total), abaixo600: c.datas.slice(1).every(d => d.valor < 600) };
+  const dir = path.join(HERE, 'imagens-ia'); fs.mkdirSync(dir, { recursive: true });
+  const arq = path.join(dir, `black-christmas-${[total, ent, c.datas.length, c.passo, env.BLACK_XMAS_ATE].join('-').replace(/[^0-9a-z-]/gi, '_')}.png`);
+  if (fs.existsSync(arq)) return arq;
+  const tmp = arq + '.json'; fs.writeFileSync(tmp, JSON.stringify(dados));
+  const r = spawnSync(PY, ['-I', path.join(HERE, 'black-christmas-arte.py'), arq, tmp], { encoding: 'utf8', timeout: 60_000 });
+  if (r.status !== 0 || !fs.existsSync(arq)) { log({ ev: 'erro_arte_bx', erro: (r.stderr || '').slice(-200) }); return null; }
+  return arq;
+}
+function legendaBX(nome, quem) {
+  const c = bxCalendario(), ent = +env.BLACK_XMAS_ENTRADA, pn = primeiroNomeDe(nome || ''), ok = /^[A-Za-zÀ-ú]{2,15}$/.test(pn), n = ok ? pn[0].toUpperCase() + pn.slice(1).toLowerCase() + ', ' : '';
+  const eu = quem === 'gio' ? 'aqui é a Giovanna, especialista de Mercado Livre da Place2u' : 'aqui é o David, da Place2u';
+  return `${n}${eu}. Sei que na época o investimento pesou, e montei a Black Christmas pensando nisso: ${ent < 1 ? Math.round(ent * 100) + '%' : 'R$ ' + BX.reaisCurto(ent)} de entrada e o resto em ${c.datas.length - 1}x no Pix de R$ ${BX.reaisCurto(c.datas[1].valor)}, sem cartão. Vale até ${BX.br(env.BLACK_XMAS_ATE)}. Faz sentido pra ti entrar no Natal estruturado?`;
+}
+let bxAlvosCache = { t: 0, set: null };
+/** Quem recebeu o "Oi, nome?" (Giovanna ou David) e não respondeu em BLACK_XMAS_APOS_H horas recebe uma vez a arte com a condição. Só perdidos sem grana (2 meses). */
+async function bxSemResposta(previa = false) {
+  if (!bxAtiva() || (!previa && (env.BLACK_XMAS_ENVIO !== 'sim' || MODO_MANUAL || estado.risco?.nivel || !janelaFunil(agoraSP())))) return;
+  if (!previa && Date.now() - (estado.bx_ultimo || 0) < (+env.BLACK_XMAS_GAP_MIN || 8) * 60_000) return;
+  if (!bxAlvosCache.set || Date.now() - bxAlvosCache.t > 30 * 60_000) bxAlvosCache = { t: Date.now(), set: new Set((await alvosGiovanna()).filter(x => x.tipo === 'perdido').map(x => x.contact_id)) };
+  estado.bx_arte ||= {}; const gio = await numeroGiovanna(), davId = await numeroDavidId();
+  const fila = [...Object.entries(estado.giovanna || {}).map(([c, x]) => ({ c, x, num: gio?.id, quem: 'gio' })), ...Object.entries(estado.perdidos_david || {}).map(([c, x]) => ({ c, x, num: davId, quem: 'dav' }))]
+    .filter(o => o.num && o.x.status === 'enviado' && !o.x.bx && bxAlvosCache.set.has(o.c) && Date.now() - o.x.t > (+env.BLACK_XMAS_APOS_H || 20) * 3600_000).sort((a, b) => a.x.t - b.x.t);
+  if (previa) { console.log(`Black Christmas: ${fila.length} sem resposta aptos à arte agora (a checagem de resposta é feita na hora)`); return fila; }
+  for (const o of fila) {
+    const [conv] = await GET(`whatsapp_conversas?select=id,telefone,numero_id,nome_contato,contact_id&contact_id=eq.${o.c}&numero_id=eq.${o.num}&order=ultima_mensagem_em.desc&limit=1`).catch(() => []);
+    if (!conv) { o.x.bx = 'sem_conversa'; salvar(); continue; }
+    if (estado.bx_arte[conv.id]) { o.x.bx = 'ja'; salvar(); continue; }
+    const resp = await GET(`whatsapp_mensagens?select=id&direcao=eq.entrada&conversa_id=eq.${conv.id}&enviada_em=gt.${new Date(o.x.t).toISOString()}&limit=1`).catch(() => null);
+    if (resp === null) continue; if (resp.length) { o.x.bx = 'respondeu'; salvar(); continue; } // respondeu: a IA conduz e a arte vai na conversa
+    const tel = normTel(conv.telefone || ''); if (!tel || ignorado(tel) || optOutado(tel) || await numeroNosso(tel) || ehCliente({ contact_id: o.c, telefone: tel })) { o.x.bx = 'bloqueado'; salvar(); continue; }
+    const arq = arteBlackXmas(); if (!arq) return;
+    estado.bx_ultimo = Date.now(); o.x.bx = 'enviando'; estado.bx_arte[conv.id] = Date.now(); salvar();
+    try { await enviarMidia(conv.id, arq, legendaBX(conv.nome_contato, o.quem)); o.x.bx = 'enviado'; participou({ contact_id: o.c, telefone: tel }, 'Black Christmas (' + (o.quem === 'gio' ? 'Giovanna' : 'David') + ')'); log({ ev: 'bx_arte_enviada', contato: o.c, quem: o.quem }); }
+    catch (e) { o.x.bx = 'erro'; log({ ev: 'erro_bx_arte', contato: o.c, erro: String(e).slice(0, 150) }); }
+    salvar(); return; // um por rodada
+  }
 }
 // Aviso no buraco: quando abre um horário livre de 1 h ou mais (seg–sex), o closer recebe as jogadas para usar AGORA. No máximo 2 por dia.
 async function buracosRodada() {
@@ -2493,6 +2536,7 @@ async function tratar(conv, msgsPre) {
     if (linkTxt) txts[0] = (txts[0] || '') + linkTxt;
     if (txts.some(t => /50 mil/i.test(t))) estado.ancora[conv.id] = true;
     try { await enviar(conv, txts); } catch (e) { (estado.retentar ||= {})[conv.id] = Date.now(); salvar(); throw e; }
+    if (!MODO_MANUAL && bxAtiva() && !estado.bx_arte?.[conv.id] && /black christmas|vallepay|no pix|de entrada/i.test(txts.join(' ')) && (catLead === 'giovanna' || conv.numero_id === await numeroDavidId())) { (estado.bx_arte ||= {})[conv.id] = Date.now(); estado.fila_midia.unshift({ tipo: 'bx', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, t: Date.now() }); salvar(); } // a arte da condição acompanha a 1ª vez que a oferta aparece
     if (linkTxt && estado.vendas?.[conv.id]) { estado.vendas[conv.id].enviado = true; salvar(); log({ ev: 'venda_link_enviado', conversa: conv.id }); }
     if (estado.vendas?.[conv.id]?.avisar) { estado.vendas[conv.id].avisar = false; salvar(); } // a resposta já conduziu o início; não repete o pedido
     if (r.case_usado && r.card_numero && !estado.cards[conv.id]) { estado.fila_midia.push({ tipo: 'card', conv: { id: conv.id, telefone: conv.telefone, numero_id: conv.numero_id, nome_contato: conv.nome_contato }, r: { case_usado: r.case_usado, card_numero: r.card_numero }, t: Date.now() }); salvar(); }
@@ -2914,6 +2958,7 @@ async function drenarFilaMidia() {
     else if (item.tipo === 'carrossel') { await enviarCarrossel(item.conv, item.fw); }
     else if (item.tipo === 'imagem_ia') { await enviarImagemIA(item.conv, item.ia); }
     else if (item.tipo === 'card_agenda') { await enviarCardAgenda(item); }
+    else if (item.tipo === 'bx') { const a = arteBlackXmas(); if (a) await enviarMidia(item.conv.id, a, ''); }
   } catch (e) { log({ ev: 'erro_fila_midia', conversa: item.conv.id, erro: String(e).slice(0, 200) }); }
 }
 
@@ -4735,6 +4780,7 @@ async function rodada() {
   try { await remarcarPerdidas(); } catch (e) { log({ ev: 'erro_remarcacao', erro: String(e).slice(0, 150) }); }
   try { await campanhaGiovanna(); } catch (e) { log({ ev: 'erro_giovanna', erro: String(e).slice(0, 150) }); }
   try { await campanhaPerdidosDavid(); } catch (e) { log({ ev: 'erro_perdido_david', erro: String(e).slice(0, 150) }); }
+  try { await bxSemResposta(); } catch (e) { log({ ev: 'erro_bx_arte', erro: String(e).slice(0, 150) }); }
   try { await planilhaOfertas(); } catch (e) { log({ ev: 'erro_planilha_ofertas', erro: String(e).slice(0, 150) }); }
   try { await cadenciaRodada(); } catch (e) { log({ ev: 'erro_cadencia', erro: String(e).slice(0, 150) }); }
   try { await sincronizarCasesOficiais(); } catch (e) { log({ ev: 'erro_cases_oficiais', erro: String(e).slice(0, 150) }); }
@@ -4819,6 +4865,7 @@ async function rodada() {
   if (flag('--jogadas')) { const nome = process.argv[process.argv.indexOf('--jogadas') + 1], dv = await dadosDoVendedor(nome), jog = await jogadasDoDia(dv, { registrar: flag('--enviar'), origem: 'enviado à mão' }); // jogadas estratégicas sob demanda (--enviar manda ao vendedor)
     const txt = `🧭 ${String(dv.nome).split(' ')[0]}, separei ideias pra fazer teus clientes avançarem:\n\n${jog}\n\nQual dessas tu topa testar hoje? Me conta aqui que a gente monta junto.\n\nAbrir no CRM: ${CFG.url}`;
     console.log(txt); if (flag('--enviar') && jog) { const tel = foneDoTime(dv.nome); const ok = tel ? await alertar(txt, [tel]) : null; log({ ev: 'jogadas_enviadas', vendedor: dv.nome, enviado: !!ok }); console.log('enviado:', !!ok); } return; }
+  if (flag('--bx-previa')) { console.log('arte:', bxAtiva() ? arteBlackXmas() : '(Black Christmas desligada)'); if (bxAtiva()) { console.log('legenda Giovanna:', legendaBX('Robson Areco', 'gio')); console.log('legenda David:', legendaBX('Vinícius', 'dav')); console.log('prompt:', blocoBlackXmas().slice(0, 900)); await bxSemResposta(true); } return; }
   if (flag('--redesenhar-carrosseis')) { console.log('redesenhados:', await redesenharCarrosseis()); return; }
   if (flag('--carrosseis')) { const fws = fs.readdirSync(path.join(CONH, 'digest')).filter(f => /^fw.*\.md$/.test(f)); for (const fw of fws) { try { const l = await imagensCarrossel(fw, flag('--forcar')); console.log(fw, '→', l.length, 'imagens'); } catch (e) { console.log(fw, 'ERRO', String(e).slice(0, 120)); } } return; } // gera os carrosséis de todos os frameworks (pula os prontos; --forcar refaz)
   if (flag('--carrossel')) { const fw = arg('--carrossel', ''); console.log((await imagensCarrossel(fw.endsWith('.md') ? fw : fw + '.md', true)).join('\n')); return; }

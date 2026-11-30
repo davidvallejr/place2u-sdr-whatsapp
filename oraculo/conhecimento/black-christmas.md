@@ -54,7 +54,12 @@ Nunca inventar data de corte do Mercado Livre, percentual de crescimento do Nata
 - **Fechamento:** quando o cliente quer fechar, a IA passa para a Giovanna/David, que geram o pagamento no VallePay. A IA não gera link.
 - Calendário dos Pix calculado pelo sistema (`black-christmas.mjs`): ex.: R$ 4.800 com 25% de entrada = R$ 1.200 hoje + 6 Pix de R$ 600 a cada 15 dias.
 
-## O que ainda falta definir (o David decide)
-1. O valor do pacote de 4 meses (BLACK_XMAS_TOTAL) e a entrada (BLACK_XMAS_ENTRADA: 25% ou R$ 250?).
-2. A data final da oferta (BLACK_XMAS_ATE).
-3. Se há limite de vagas real.
+## Valores no ar (definidos pelo David em 30/11)
+- Total R$ 4.800 (mesmo do pacote de 4 meses no cartão, 7x de R$ 685,71), sem juros.
+- **Entrada de 20% (R$ 960) + 7 Pix de R$ 548,57 a cada 15 dias**, parcela abaixo de R$ 600; o último antes do último encontro.
+- Vale até 05/12 (BLACK_XMAS_ATE). Arte gerada por `black-christmas-arte.py`.
+
+## Como chega no cliente
+1. "Oi, nome?" pela Giovanna ou pelo número do David (só perdidos sem grana dos últimos 2 meses, 15 por dia em cada número).
+2. Respondeu: a IA apresenta a condição cedo e a arte vai junto, uma vez.
+3. Não respondeu em 20 h: vai a arte com uma legenda curta ("sei que na época o investimento pesou…"), uma vez. Depois disso, ninguém insiste.
