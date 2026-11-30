@@ -2254,8 +2254,7 @@ async function bxDisparo(previa = 0) {
       const tel = normTel(ct.phone); if (!TEL_BR.test(tel) || ignorado(tel) || await numeroNosso(tel) || optOutado(tel) || ehCliente({ contact_id: ct.id, telefone: tel, email: ct.email })) continue;
       const convs = await GET(`whatsapp_conversas?select=id,numero_id,ultima_mensagem_em&contact_id=eq.${ct.id}&order=ultima_mensagem_em.desc&limit=5`).catch(() => null); if (convs === null) continue;
       if (convs.some(c => c.ultima_mensagem_em && Date.now() - Date.parse(c.ultima_mensagem_em) < 3 * 864e5)) continue; // conversa recente: não atravessa
-      const daCasa = convs.find(c => ns.some(n => n.id === c.numero_id)); // quem já falou com ele continua falando
-      const n = daCasa ? ns.find(x => x.id === daCasa.numero_id) : ns[rr++ % ns.length];
+      const n = ns[rr++ % ns.length], daCasa = convs.find(c => c.numero_id === n.id); // rodízio entre os números (pedido do David: dividir por todos); reaproveita a conversa se já existir
       const leg = legendaDisparoBX(ct.name, quemDe(n), d.sg);
       if (previa) { console.log(`— ${ct.name} (${d.title}) · ${d.sg ? 'SEM GRANA' : 'perdido'} em ${d.updated_at.slice(0, 10)} · por ${n.nome}${daCasa ? ' (já conversou)' : ''}\n  » ${leg}`); if (++mostrados >= previa) return; continue; }
       const esperar = (ultimoNum[n.id] || 0) + gapNum - Date.now(); if (esperar > 0) await new Promise(r => setTimeout(r, esperar));
