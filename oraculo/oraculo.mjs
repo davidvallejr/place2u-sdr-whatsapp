@@ -85,6 +85,7 @@ const CFG = {
   audio: (env.AUDIO_VOZ || 'nao') === 'sim', audioMaxDia: +env.AUDIO_MAX_CONVERSA_DIA || 2,
   modelo: env.MODELO || 'opus', intervaloS: +env.INTERVALO_S || 30, loginExclusivo: (env.LOGIN_EXCLUSIVO || 'sim') !== 'nao',
   fila40kLote: +env.FILA40K_LOTE || 5, fila40kIntervaloMin: +env.FILA40K_INTERVALO_MIN || 15, fila40kDiasSemContato: +env.FILA40K_DIAS_SEM_CONTATO || 14,
+  numerosIgnorar: (env.NUMEROS_IGNORAR || '5513997559198,5513991692731').split(',').map(x => x.replace(/\D/g, '')).filter(Boolean).map(x => x.length <= 11 ? '55' + x : x), // números do David: o SDR nunca agenda, responde nem faz follow-up
   numerosTimeAuto: env.NUMEROS_TIME_AUTO !== 'nao', // número novo conectado no CRM (ex.: das SDRs) entra no rodízio sozinho
   numeroReserva: (env.NUMERO_RESERVA || '').split(',').map(x => x.trim()).filter(Boolean), numeroFrioReserva: (env.NUMERO_FRIO_RESERVA || '').split(',').map(x => x.trim()).filter(Boolean), // reserva: assume quando o principal sai de 'open'
   numeroFrio: env.NUMERO_FRIO || '', disparoHora: +env.DISPARO_POR_HORA || 0, disparoDia: +env.DISPARO_MAX_DIA || 20, disparoLote: +env.DISPARO_LOTE || 1, disparoIntervaloMin: +env.DISPARO_INTERVALO_MIN || 5, numeroNome: env.NUMERO_NOME || 'Conexao 2 - sdr',
@@ -991,6 +992,7 @@ async function reconstruirParticipacao() { // histórico: o que o Oráculo (e o 
   return { antes, depois: Object.keys(participacao).length, mensagens: nMsg, conversas: nConv, disparos: nDisp, atividades: acts.length, notas: notas.length };
 }
 async function enviar(conv, textos, tipo = 'resposta') {
+  if (ignorado(conv?.telefone)) { log({ ev: 'envio_bloqueado_numero_david', conversa: conv?.id }); return; } // nunca manda mensagem de lead para os números do David
   if (nomeValido(conv?.nome_contato)) textos = textos.map(t => corrigirSaudacao(t, conv.nome_contato));
   if (!podeEnviarAgora(tipo, conv?.id)) { const e = new Error('ritmo: aguardando a vez'); e.ritmo = true; throw e; }
   if (!conv.contact_id) await garantirContato(conv).catch(e => log({ ev: 'erro_contato', conversa: conv.id, erro: String(e).slice(0, 150) }));
@@ -1959,7 +1961,7 @@ function registrarUsoOferta(pessoa, u) {
 // ---------- Cadência D0–D12: em que dia/toque os leads respondem e agendam (CRM) → relatório + aba da planilha ----------
 async function analisarCadencia(dias = 60) {
   const desde = Date.now() - dias * 864e5, desdeIso = new Date(desde - 2 * 864e5).toISOString();
-  const internos = new Set([...Object.values(CFG.closerFones || {}), ...Object.values(CFG.timeFones || {}), ...(await GET('whatsapp_numeros?select=telefone').catch(() => [])).map(n => n.telefone)].flatMap(t => variantesTel(normTel(t || ''))));
+  const internos = new Set([...CFG.numerosIgnorar, ...Object.values(CFG.closerFones || {}), ...Object.values(CFG.timeFones || {}), ...(await GET('whatsapp_numeros?select=telefone').catch(() => [])).map(n => n.telefone)].flatMap(t => variantesTel(normTel(t || ''))));
   const convs = (await GETTodos(`whatsapp_conversas?select=id,telefone,contact_id,created_at&created_at=gte.${desdeIso}`)).filter(c => c.telefone && !String(c.telefone).includes('@g.us') && !variantesTel(normTel(c.telefone)).some(v => internos.has(v)));
   const u = await FN('list-users', {}).catch(() => []), usuarios = Object.fromEntries((Array.isArray(u) ? u : (u.users || u.data || [])).map(x => [x.id, x.name]));
   const porConv = {};
@@ -2266,6 +2268,7 @@ function categoriaLead(ctx) {
 }
 const NOTA_NUTRIR = ctx => `\n## MODO NUTRIÇÃO (lead do especialista ${primeiroNome(ctx.negocio?.closer) || 'da Place2u'}, etapa ${ctx.negocio?.etapa})\nEle já está com o especialista. NÃO ofereça reunião nem horário, NÃO fale de preço, NÃO gere link, NÃO peça ligação. Responda curto e com valor (um case real do nicho, uma novidade útil ou a resposta à dúvida) e deixe a condução com o especialista. Nada de insistir.`;
 async function tratar(conv, msgsPre) {
+  if (ignorado(conv.telefone)) { const mm = msgsPre || []; if (mm.length) { estado.respondidas[conv.id] = mm[mm.length - 1].id; salvar(); } return; } // número do David: o SDR não fala
   if (estado.arquivados?.[conv.id]) { delete estado.arquivados[conv.id]; delete estado.followups?.[conv.id]; salvar(); log({ ev: 'lead_desarquivado', conversa: conv.id }); } // escreveu de novo: volta ao atendimento
   { const pessoa = pessoaDoTime(conv.telefone); if (pessoa || ehFoneCloser(conv.telefone)) return tratarTime(conv, msgsPre, pessoa); } // conversa com alguém do time: nunca como SDR; o mentor responde (SIM/NÃO da reunião segue no fluxo de aceite)
   const idade = (Date.now() - new Date(conv.aguardando_resposta_desde)) / 1000;
@@ -2598,7 +2601,8 @@ const reservaInscritos = () => { const d = estado.disparo_inscritos[diaSP()]; re
 const frioRestante = () => tetoFrioDia() - enviosFrioHoje() - reservaInscritos();
 
 const PARAR = /(^\W*(spam|pare|parar|stop|sair|descadastrar)\W*$)|\b(pare de (me )?(mandar|enviar|chamar|procurar|ligar)|para de (me )?(mandar|enviar|chamar|procurar|ligar)|parar de (me )?(mandar|enviar|chamar|procurar|receber)|descadastr\w*|sair (da|dessa|desta) lista|me (remova|remove|tira|tire|exclui|exclua) (da|dessa|desta|do|desse) (lista|grupo|cadastro|contato)|n[aã]o quero (mais )?(receber|mensagens?|contato)|n[aã]o me (mande|mandem|chame|chamem|procure|procurem|envie|enviem)|isso [eé] spam)/i; // pedido de saída explícito na mensagem do lead (ponytail: 'parar' solto dentro de frase não conta, para não calar lead que diz 'quero parar de perder venda')
-const optOutado = tel => variantesTel(normTel(tel)).some(v => !!estado.optout[v]); // pediu para parar: nenhum envio proativo
+const ignorado = tel => { const vs = variantesTel(normTel(tel || '')); return CFG.numerosIgnorar.some(n => variantesTel(n).some(v => vs.includes(v))); }; // números do David: fora de tudo
+const optOutado = tel => ignorado(tel) || variantesTel(normTel(tel)).some(v => !!estado.optout[v]); // pediu para parar: nenhum envio proativo
 const registrarOptOut = (tel, texto) => { const k = normTel(tel); if (estado.optout[k]) return false; estado.optout[k] = { t: new Date().toISOString(), texto: String(texto).slice(0, 120) }; salvar(); log({ ev: 'optout', telefone: k, texto: String(texto).slice(0, 120) }); return true; };
 // checagem na hora do envio: o plano é da manhã e o lead pode ter respondido, virado negócio, pedido para sair ou perdido o status 'new'
 async function reverificarInscrito(lead) {
@@ -4101,7 +4105,7 @@ async function montarFunil(soDeal = null) {
   }
   const ativ = await GET(`activities?select=contact_id,deal_id&type=in.(meeting,call,follow_up)&status=eq.pending&date_time=gte.${new Date(agora).toISOString()}&limit=2000`); // reunião, ligação ou follow-up pendente no futuro
   const comAtiv = new Set(ativ.flatMap(a => [a.contact_id, a.deal_id]).filter(Boolean));
-  const internos = new Set([...Object.values(CFG.closerFones || {}), CFG.alerta, ...CFG.alertaPago].filter(Boolean).flatMap(variantesTel));
+  const internos = new Set([...Object.values(CFG.closerFones || {}), CFG.alerta, ...CFG.alertaPago, ...CFG.numerosIgnorar].filter(Boolean).flatMap(variantesTel));
   const fila = [], fora = {}, todos = [], vistos = new Set();
   for (const d of deals) {
     const c = contatos[d.contact_id], tel = normTel(c?.phone), vs = variantesTel(tel);
