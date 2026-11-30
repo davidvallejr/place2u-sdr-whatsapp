@@ -85,6 +85,7 @@ const CFG = {
   audio: (env.AUDIO_VOZ || 'nao') === 'sim', audioMaxDia: +env.AUDIO_MAX_CONVERSA_DIA || 2,
   modelo: env.MODELO || 'opus', intervaloS: +env.INTERVALO_S || 30, loginExclusivo: (env.LOGIN_EXCLUSIVO || 'sim') !== 'nao',
   fila40kLote: +env.FILA40K_LOTE || 5, fila40kIntervaloMin: +env.FILA40K_INTERVALO_MIN || 15, fila40kDiasSemContato: +env.FILA40K_DIAS_SEM_CONTATO || 14,
+  silenciarTime: env.SILENCIAR_TIME !== 'nao', // nenhuma mensagem de WhatsApp para closers/SDRs (CRM e Discord continuam)
   numerosIgnorar: (env.NUMEROS_IGNORAR || '5513997559198,5513991692731').split(',').map(x => x.replace(/\D/g, '')).filter(Boolean).map(x => x.length <= 11 ? '55' + x : x), // números do David: o SDR nunca agenda, responde nem faz follow-up
   numerosTimeAuto: env.NUMEROS_TIME_AUTO !== 'nao', // número novo conectado no CRM (ex.: das SDRs) entra no rodízio sozinho
   numeroReserva: (env.NUMERO_RESERVA || '').split(',').map(x => x.trim()).filter(Boolean), numeroFrioReserva: (env.NUMERO_FRIO_RESERVA || '').split(',').map(x => x.trim()).filter(Boolean), // reserva: assume quando o principal sai de 'open'
@@ -472,7 +473,7 @@ async function contextoLead(conv) {
     const deals = await GET(`deals?select=id,title,value,status,responsible,stage_id,notes,created_at&contact_id=eq.${conv.contact_id}&order=updated_at.desc&limit=20`);
     if (c?.organization_id) { const [o] = await GET(`organizations?select=name,segment,website,instagram,estimated_revenue,employee_count&id=eq.${c.organization_id}`); if (o) ctx.empresa = o; }
     if (deals.length) { // aberto primeiro; sem aberto, o mais recente (como antes): nunca move um negócio ganho só porque é mais antigo que um perdido
-      const d = deals.find(x => x.status === 'open') || deals[0]; ctx.negocio_id = d.id; ctx.negocio = { titulo: d.title, status: d.status, closer: d.responsible, criado: d.created_at?.slice(0, 10), notas: d.notes };
+      const d = deals.find(x => x.status === 'open') || deals[0]; ctx.negocio_id = d.id; ctx.negocio = { titulo: d.title, status: d.status, closer: d.responsible, criado: d.created_at?.slice(0, 10), notas: d.notes, stage_id: d.stage_id };
       ctx.outros_negocios = deals.filter(x => x.id !== d.id && (x.status === 'won' || x.status === 'open')).length; ctx.ja_cliente = deals.some(x => x.status === 'won');
       const [st] = await GET(`funnel_stages?select=name,funnels(name)&id=eq.${d.stage_id}`); if (st) { ctx.negocio.etapa = st.name; ctx.negocio.funil = st.funnels?.name || ''; }
       try { const [a] = await GET(`activities?select=id,date_time,responsible&contact_id=eq.${conv.contact_id}&type=eq.meeting&status=eq.pending&date_time=gte.${new Date().toISOString()}&order=date_time.asc&limit=1`); if (a) ctx.reuniao_ja_marcada = { quando: quandoTxt(a.date_time), quando_iso: a.date_time, com: a.responsible, atividade_id: a.id }; } catch {} // o modelo sabe que ele já tem reunião (marcada por qualquer SDR)
@@ -1027,7 +1028,8 @@ async function enviarMidia(conversaId, arquivo, legenda = '') {
   }
   throw ultimoErro;
 }
-async function alertar(texto, telefones = [CFG.alerta]) { // avisos internos (David, vendedores; pagamento também vai pro Ricardo). Devolve quantos saíram
+async function alertar(texto, telefones = [CFG.alerta]) {
+  if (CFG.silenciarTime) { const doTime = new Set([...Object.values(CFG.closerFones || {}), ...Object.values(CFG.closerFonesAlt || {}), ...Object.values(CFG.timeFones || {})].filter(Boolean).flatMap(t => variantesTel(normTel(t)))); const antes = telefones.length; telefones = telefones.filter(t => t && !variantesTel(normTel(t)).some(v => doTime.has(v)) || variantesTel(normTel(t || '')).some(v => variantesTel(normTel(CFG.alerta || '')).includes(v))); if (antes && !telefones.length) { log({ ev: 'mensagem_time_silenciada', trecho: String(texto).slice(0, 80) }); return 0; } } // o Oráculo não manda WhatsApp para closers e SDRs // avisos internos (David, vendedores; pagamento também vai pro Ricardo). Devolve quantos saíram
   if (SIMULAR) return 0;
   let ok = 0;
   try {
@@ -1269,7 +1271,7 @@ async function venderPacote(conv, ctx, r) { // assessoria (7 a 40 mil) e consult
   if (existentes.some(x => x.product_id !== prod.id)) throw new Error('negócio já tem outros produtos (proposta do closer?): venda manual');
   for (const dp of existentes) { const d = await fetch(`${CFG.url}/rest/v1/deal_products?id=eq.${dp.id}`, { method: 'DELETE', headers: await hdr() }); if (!d.ok) throw new Error('não consegui limpar deal_products: ' + d.status); }
   await POST('deal_products', { deal_id: dealId, product_id: prod.id, quantity: 1, unit_value: total, final_value: total, position: 0 });
-  await PATCH(`deals?id=eq.${dealId}`, { value: total, ...(ctx.negocio?.status === 'lost' ? { status: 'open' } : {}) });
+  if (ctx.negocio?.status === 'open') await PATCH(`deals?id=eq.${dealId}`, { value: total }); // negócio perdido continua perdido
   const campos = [['produto_ideal', 'Consultoria'], ['justificativa_produto', `${prod.name.trim()}, ${meses} meses, ${contas} conta(s), R$ ${brl(mensal)} por mês, total R$ ${brl(total)}${parcelas > 1 ? ` em ${parcelas}x sem juros` : ''}. Fechado por ${CFG.assinatura}.`], ['proximos_passos', 'Aguardando pagamento do link; ao pagar, iniciar o onboarding (CS chama).'], ['forma_pagamento', forma]];
   await POST('custom_field_values?on_conflict=entity_id,field_id', campos.filter(([k]) => CRM.campos[k]).map(([k, val]) => ({ user_id: sessao.user_id, entity: 'deal', entity_id: dealId, field_id: CRM.campos[k], value: val })), 'resolution=merge-duplicates,return=minimal').catch(e => log({ ev: 'erro_venda_campos', erro: String(e).slice(0, 150) }));
   const res = await FN('mp-payment-link', { action: 'create', dealId, maxInstallments: parcelas, expiresInDays: 7 });
@@ -1293,7 +1295,7 @@ async function venderConsultoria(conv, ctx, r) { // devolve o texto do link para
   if (existentes.some(x => x.product_id !== prod.id)) throw new Error('negócio já tem outros produtos (proposta do closer?): venda manual');
   for (const dp of existentes) { const d = await fetch(`${CFG.url}/rest/v1/deal_products?id=eq.${dp.id}`, { method: 'DELETE', headers: await hdr() }); if (!d.ok) throw new Error('não consegui limpar deal_products: ' + d.status); }
   await POST('deal_products', { deal_id: dealId, product_id: prod.id, variation_id: vari?.id || null, quantity: 1, unit_value: tabela, final_value: total, position: 0 });
-  await PATCH(`deals?id=eq.${dealId}`, { value: total, ...(ctx.negocio?.status === 'lost' ? { status: 'open' } : {}) });
+  if (ctx.negocio?.status === 'open') await PATCH(`deals?id=eq.${dealId}`, { value: total }); // negócio perdido continua perdido
   const campos = [['produto_ideal', 'Consultoria'], ['justificativa_produto', `Consultoria direta (Black): ${o.nome}, ${prod.name.trim()}, total R$ ${brl(total)} em 7x de R$ ${brl(o.parcela)} no cartão. Fechado por ${CFG.assinatura}.`], ['proximos_passos', 'Aguardando pagamento do link; ao pagar, iniciar o onboarding (CS chama).']];
   campos.push(['forma_pagamento', forma]);
   await POST('custom_field_values?on_conflict=entity_id,field_id', campos.filter(([k]) => CRM.campos[k]).map(([k, val]) => ({ user_id: sessao.user_id, entity: 'deal', entity_id: dealId, field_id: CRM.campos[k], value: val })), 'resolution=merge-duplicates,return=minimal').catch(e => log({ ev: 'erro_venda_campos', erro: String(e).slice(0, 150) }));
@@ -1467,12 +1469,17 @@ async function atualizarCRM(conv, ctx, r) {
   const dealId = await garantirNegocio(conv, ctx);
   // não apaga o que já está preenchido com algo mais completo
   const atuais = {}; for (const v of (ctx.campos_raw || [])) atuais[v.field_id] = v.value;
-  const upsert = valores.filter(v => !(atuais[v.field_id] && String(atuais[v.field_id]).length > v.value.length && !['status_reuniao'].includes(v.field_id))).map(v => ({ ...v, entity_id: dealId }));
+  const igual = (a, b) => String(a ?? '').trim().toLowerCase() === String(b ?? '').trim().toLowerCase();
+  let upsert = valores.filter(v => !igual(atuais[v.field_id], v.value) && !(atuais[v.field_id] && String(atuais[v.field_id]).length > v.value.length && !['status_reuniao'].includes(v.field_id))).map(v => ({ ...v, entity_id: dealId })); // só o que mudou: regravar igual dispara a regra do CRM que troca o SDR
+  estado.crm_ultima_escrita ||= {}; if (!r.agendamento?.data && Date.now() - (estado.crm_ultima_escrita[dealId] || 0) < 30 * 60_000) upsert = []; // no máximo 1 atualização do mesmo negócio a cada 30 min
+  if (upsert.length) { estado.crm_ultima_escrita[dealId] = Date.now(); salvar(); }
   if (upsert.length) await POST('custom_field_values?on_conflict=entity_id,field_id', upsert, 'resolution=merge-duplicates,return=minimal');
   const temObrig = ['dor', 'objetivos', 'produto_ideal'].every(k => (c[k] && String(c[k]).trim()) || atuais[CRM.campos[k]]);
   let etapa = null;
   if (r.agendamento?.data) etapa = CRM.etapaReuniao; else if (temObrig && ctx.negocio?.etapa === 'Contato Estabelecido') etapa = CRM.etapaQualificacao;
-  if (etapa) { const body = { stage_id: etapa }; if (ctx.negocio?.status === 'lost') body.status = 'open'; await PATCH(`deals?id=eq.${dealId}`, body); }
+  const ordemSdr = e => [CRM.etapaContato, CRM.etapaQualificacao, CRM.etapaReuniao].indexOf(e), etapaAtualId = ctx.negocio?.stage_id || null;
+  if (etapa && (ctx.negocio?.status !== 'open' || /closer/i.test(ctx.negocio?.funil || '') || (etapaAtualId && ordemSdr(etapaAtualId) >= ordemSdr(etapa)) || (etapaAtualId && ordemSdr(etapaAtualId) < 0))) etapa = null; // só avança no funil SDR; negócio do closer, perdido ou ganho: não mexe
+  if (etapa) await PATCH(`deals?id=eq.${dealId}`, { stage_id: etapa });
   log({ ev: 'crm_atualizado', conversa: conv.id, deal: dealId, campos: upsert.map(v => Object.entries(CRM.campos).find(([, id]) => id === v.field_id)?.[0]), etapa: etapa ? (etapa === CRM.etapaReuniao ? 'Reunião Confirmada' : 'Qualificação') : null });
 }
 
@@ -2184,6 +2191,7 @@ Case possível: ${cs ? `${cs.cliente} (${cs.nicho}, ${cs.canal}): ${curto(cs.con
   return blocos.filter(Boolean).join('\n\n');
 }
 async function tratarTime(conv, msgsPre, pessoa) {
+  if (CFG.silenciarTime) return; // não conversa com o time pelo WhatsApp
   if (!CFG.mentorTime || !pessoa) return;
   const msgs = msgsPre || (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=24`)).reverse();
   if (SIMULAR && MSG_FAKE && conv.id === SO_UMA) msgs.push({ id: 'fake-' + Date.now(), direcao: 'entrada', tipo: 'texto', conteudo: MSG_FAKE, enviada_em: new Date(Date.now() - 600_000).toISOString() }); // simulação: mensagem fingida do vendedor
@@ -2268,6 +2276,7 @@ function categoriaLead(ctx) {
 }
 const NOTA_NUTRIR = ctx => `\n## MODO NUTRIÇÃO (lead do especialista ${primeiroNome(ctx.negocio?.closer) || 'da Place2u'}, etapa ${ctx.negocio?.etapa})\nEle já está com o especialista. NÃO ofereça reunião nem horário, NÃO fale de preço, NÃO gere link, NÃO peça ligação. Responda curto e com valor (um case real do nicho, uma novidade útil ou a resposta à dúvida) e deixe a condução com o especialista. Nada de insistir.`;
 async function tratar(conv, msgsPre) {
+  if (await numeroNosso(conv.telefone)) { const mm = msgsPre || []; if (mm.length) { estado.respondidas[conv.id] = mm[mm.length - 1].id; salvar(); } log({ ev: 'pulo_numero_nosso', conversa: conv.id }); return; } // conversa entre números da Place2u: nunca é lead
   if (ignorado(conv.telefone)) { const mm = msgsPre || []; if (mm.length) { estado.respondidas[conv.id] = mm[mm.length - 1].id; salvar(); } return; } // número do David: o SDR não fala
   if (estado.arquivados?.[conv.id]) { delete estado.arquivados[conv.id]; delete estado.followups?.[conv.id]; salvar(); log({ ev: 'lead_desarquivado', conversa: conv.id }); } // escreveu de novo: volta ao atendimento
   { const pessoa = pessoaDoTime(conv.telefone); if (pessoa || ehFoneCloser(conv.telefone)) return tratarTime(conv, msgsPre, pessoa); } // conversa com alguém do time: nunca como SDR; o mentor responde (SIM/NÃO da reunião segue no fluxo de aceite)
@@ -2601,6 +2610,8 @@ const reservaInscritos = () => { const d = estado.disparo_inscritos[diaSP()]; re
 const frioRestante = () => tetoFrioDia() - enviosFrioHoje() - reservaInscritos();
 
 const PARAR = /(^\W*(spam|pare|parar|stop|sair|descadastrar)\W*$)|\b(pare de (me )?(mandar|enviar|chamar|procurar|ligar)|para de (me )?(mandar|enviar|chamar|procurar|ligar)|parar de (me )?(mandar|enviar|chamar|procurar|receber)|descadastr\w*|sair (da|dessa|desta) lista|me (remova|remove|tira|tire|exclui|exclua) (da|dessa|desta|do|desse) (lista|grupo|cadastro|contato)|n[aã]o quero (mais )?(receber|mensagens?|contato)|n[aã]o me (mande|mandem|chame|chamem|procure|procurem|envie|enviem)|isso [eé] spam)/i; // pedido de saída explícito na mensagem do lead (ponytail: 'parar' solto dentro de frase não conta, para não calar lead que diz 'quero parar de perder venda')
+let nossosCache = { t: 0, set: new Set() };
+async function numeroNosso(tel) { if (Date.now() - nossosCache.t > 10 * 60_000) { try { const ns = await GET('whatsapp_numeros?select=telefone'); nossosCache = { t: Date.now(), set: new Set(ns.flatMap(n => variantesTel(normTel(n.telefone || '')))) }; } catch { } } return variantesTel(normTel(tel || '')).some(v => nossosCache.set.has(v)); }
 const ignorado = tel => { const vs = variantesTel(normTel(tel || '')); return CFG.numerosIgnorar.some(n => variantesTel(n).some(v => vs.includes(v))); }; // números do David: fora de tudo
 const optOutado = tel => ignorado(tel) || variantesTel(normTel(tel)).some(v => !!estado.optout[v]); // pediu para parar: nenhum envio proativo
 const registrarOptOut = (tel, texto) => { const k = normTel(tel); if (estado.optout[k]) return false; estado.optout[k] = { t: new Date().toISOString(), texto: String(texto).slice(0, 120) }; salvar(); log({ ev: 'optout', telefone: k, texto: String(texto).slice(0, 120) }); return true; };
@@ -3397,7 +3408,7 @@ async function etapaApresentacao() { // etapa "Apresentação comercial" do funi
 async function registrarConfirmacaoDoLead(conv, ctx) { // devolve true se registrou
   const rm = ctx.reuniao_ja_marcada; if (!rm?.atividade_id || estado.confirmou[rm.atividade_id]) return false;
   estado.confirmou[rm.atividade_id] = { t: Date.now(), conversa: conv.id }; salvar();
-  try { if (ctx.negocio_id) { await marcarConfirmada(ctx.negocio_id); const et = await etapaApresentacao(); if (et) await PATCH(`deals?id=eq.${ctx.negocio_id}`, { stage_id: et, status: 'open' }); } }
+  try { if (ctx.negocio_id) await marcarConfirmada(ctx.negocio_id); } // só o campo 'Status Confirmação da reunião': a etapa é do closer
   catch (e) { log({ ev: 'erro_confirmacao_crm', conversa: conv.id, erro: String(e).slice(0, 150) }); }
   log({ ev: 'reuniao_confirmada_pelo_lead', conversa: conv.id, nome: conv.nome_contato, atividade: rm.atividade_id, negocio: ctx.negocio_id, etapa: 'Apresentação comercial' });
   const tel = CFG.closerFones[normNome(rm.com)]; if (tel) alertar(`✅ *${conv.nome_contato || 'O lead'}* confirmou a reunião de ${rm.quando}. O negócio foi para Apresentação comercial no seu funil. Manda o link da reunião pelo teu WhatsApp: eu já avisei que tu vai chamar por outro número.`, [tel]).catch(() => {});
