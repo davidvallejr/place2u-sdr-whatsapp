@@ -85,7 +85,7 @@ const CFG = {
   audio: (env.AUDIO_VOZ || 'nao') === 'sim', audioMaxDia: +env.AUDIO_MAX_CONVERSA_DIA || 2,
   modelo: env.MODELO || 'opus', intervaloS: +env.INTERVALO_S || 30, loginExclusivo: (env.LOGIN_EXCLUSIVO || 'sim') !== 'nao',
   fila40kLote: +env.FILA40K_LOTE || 5, fila40kIntervaloMin: +env.FILA40K_INTERVALO_MIN || 15, fila40kDiasSemContato: +env.FILA40K_DIAS_SEM_CONTATO || 14,
-  silenciarTime: env.SILENCIAR_TIME !== 'nao', // nenhuma mensagem de WhatsApp para closers/SDRs (CRM e Discord continuam)
+  silenciarTime: env.SILENCIAR_TIME === 'sim', // nenhuma mensagem de WhatsApp para closers/SDRs (CRM e Discord continuam)
   numerosIgnorar: (env.NUMEROS_IGNORAR || '5513997559198,5513991692731').split(',').map(x => x.replace(/\D/g, '')).filter(Boolean).map(x => x.length <= 11 ? '55' + x : x), // números do David: o SDR nunca agenda, responde nem faz follow-up
   numerosTimeAuto: env.NUMEROS_TIME_AUTO !== 'nao', // número novo conectado no CRM (ex.: das SDRs) entra no rodízio sozinho
   numeroReserva: (env.NUMERO_RESERVA || '').split(',').map(x => x.trim()).filter(Boolean), numeroFrioReserva: (env.NUMERO_FRIO_RESERVA || '').split(',').map(x => x.trim()).filter(Boolean), // reserva: assume quando o principal sai de 'open'
