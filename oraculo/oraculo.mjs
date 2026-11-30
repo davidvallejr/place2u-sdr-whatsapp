@@ -138,7 +138,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--clientes', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--clientes', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 if (!estado.regua_pausas_v1 && !MODO_MANUAL) { estado.followups = {}; estado.regua_pausas_v1 = new Date().toISOString(); } // régua nova (pausas 1-2-3): a contagem da régua antiga não vale
 const salvar = () => { if (MODO_MANUAL) return; try { fs.writeFileSync(ESTADO + '.tmp', JSON.stringify(estado, null, 1)); fs.renameSync(ESTADO + '.tmp', ESTADO); } catch (e) { try { fs.rmSync(ESTADO + '.tmp', { force: true }); } catch { } console.error('[estado] não gravou (o arquivo anterior fica intacto):', String(e?.message || e).slice(0, 120)); } }; // grava atômico: disco cheio nunca deixa o estado vazio // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
@@ -2240,8 +2240,17 @@ let bxDisparoRodando = false;
 function legendaDisparoBX(nome, quem, sg) { // SPIN primeiro (pedido do David): abre com Situação/Problema; a oferta só vem depois que ele responder
   const pn = primeiroNomeDe(nome || ''), ok = /^[A-Za-zÀ-ú]{2,15}$/.test(pn), n = ok ? pn[0].toUpperCase() + pn.slice(1).toLowerCase() + ', ' : '';
   const eu = quem === 'gio' ? 'aqui é a Giovanna, especialista de Mercado Livre da Place2u' : 'aqui é o David, da Place2u';
-  const perguntas = ['como foi a tua Black Friday? Vendeu o que tu esperava ou ficou abaixo?', 'como ficou tua Black Friday no Mercado Livre? O que mais travou: anúncio, estoque, preço ou Ads?', 'a Black Friday passou: como foi pra ti? Bateu a meta ou ficou dinheiro na mesa?'];
-  return `${n}${eu}. Rapidinho: ${perguntas[Math.abs([...String(nome || '')].reduce((h, c) => h * 31 + c.charCodeAt(0) | 0, 7)) % perguntas.length]}`;
+  return `${n}${eu}. Rapidinho: ${ABERTURAS_BX[varianteBX()]}`;
+}
+const ABERTURAS_BX = ['como foi a tua Black Friday? Vendeu o que tu esperava ou ficou abaixo?', 'como ficou tua Black Friday no Mercado Livre? O que mais travou: anúncio, estoque, preço ou Ads?', 'a Black Friday passou: como foi pra ti? Bateu a meta ou ficou dinheiro na mesa?'];
+let ultimaVarianteBX = 0;
+/** Abertura: enquanto alguma variante tem menos de 12 envios, rodízio; depois, 75% na que mais gera resposta (o resto segue testando). */
+function varianteBX() {
+  const st = estado.bx_variantes || {}, usos = i => st[i]?.usos || 0, taxa = i => (st[i]?.respostas || 0) / Math.max(usos(i), 1);
+  const idx = ABERTURAS_BX.map((_, i) => i);
+  if (idx.some(i => usos(i) < 12)) return (ultimaVarianteBX = idx.sort((a, b) => usos(a) - usos(b))[0]);
+  const melhor = idx.sort((a, b) => taxa(b) - taxa(a))[0];
+  return (ultimaVarianteBX = Math.random() < 0.75 ? melhor : idx[Math.floor(Math.random() * idx.length)]);
 }
 async function bxDisparo(previa = 0) {
   if (!previa && (env.BX_DISPARO !== 'sim' || MODO_MANUAL || SIMULAR || bxDisparoRodando || !bxAtiva() || !String(env.BX_DISPARO_DIAS || env.BX_DISPARO_DIA || '').split(',').map(x => x.trim()).includes(diaSP(Date.now())) || agoraSP().getHours() < (+env.BX_DISPARO_DE_H || 8) || agoraSP().getHours() >= (+env.BX_DISPARO_ATE_H || 22) || estado.risco?.nivel)) return;
@@ -2265,7 +2274,7 @@ async function bxDisparo(previa = 0) {
       const leg = legendaDisparoBX(ct.name, quemDe(n), d.sg);
       if (previa) { console.log(`— ${ct.name} (${d.title}) · ${d.sg ? 'SEM GRANA' : 'perdido'} em ${d.updated_at.slice(0, 10)} · por ${n.nome}${daCasa ? ' (já conversou)' : ''}\n  » ${leg}`); if (++mostrados >= previa) return; continue; }
       const esperar = (ultimoNum[n.id] || 0) + gapNum - Date.now(); if (esperar > 0) await new Promise(r => setTimeout(r, esperar));
-      estado.bx_disparo[d.contact_id] = { t: Date.now(), deal: d.id, numero: n.id, sg: d.sg, status: 'enviando' }; salvar();
+      estado.bx_disparo[d.contact_id] = { t: Date.now(), deal: d.id, numero: n.id, sg: d.sg, v: ultimaVarianteBX, status: 'enviando' }; salvar();
       try {
         let convId = daCasa?.id;
         if (!convId) { const res = await crm({ numero_id: n.id, telefone: tel, contact_id: ct.id, texto: leg }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; convId = res?.conversa_id; }
@@ -2729,11 +2738,62 @@ ${top(stat.objecoes).slice(0, 6).map(linha).join('\n') || '- (nenhuma registrada
   if (!MODO_MANUAL) fs.writeFileSync(path.join(HERE, 'merovingio.json'), JSON.stringify(av, null, 1));
   md += '\n' + mdMerov + '\n';
   fs.writeFileSync(APRENDIZADOS, md); fs.writeFileSync(path.join(HERE, 'aprendizados.json'), JSON.stringify({ atualizado: new Date().toISOString(), conversas: nConv, ...stat }, null, 1));
+  try { await falasQueFuncionam(MODO_MANUAL); md += falasTxt; } catch (e) { log({ ev: 'erro_falas', erro: String(e).slice(0, 150) }); }
   aprendizadosTxt = md; log({ ev: 'aprendizado', conversas: nConv, cases: Object.keys(stat.cases).length, vendas: Object.keys(vendas).length });
   const linhas = []; for (const [tipo, o] of [['case', stat.cases], ['perfil', stat.classif], ['objeção', stat.objecoes], ['hora', stat.horas], ['faixa', stat.faixas], ['abertura', stat.variantes], ['diagnóstico', stat.contas]]) for (const [item, v] of top(o)) linhas.push({ tipo, item, ...v });
   const exemplos = [];
   for (const [cid, ds] of Object.entries(porConv)) if (estado.agendados[cid]) for (const d of ds) if (d.mensagens?.length) exemplos.push({ lead: d.nome || cid, quando: d.t.slice(0, 16).replace('T', ' '), mensagem: d.mensagens.join('\n'), resultado: 'reunião ' + estado.agendados[cid] });
   await planilha({ tipo: 'aprendizado', linhas, exemplos: exemplos.slice(-40) });
+}
+
+// ---------- FALAS QUE FUNCIONAM: cada mensagem do Oráculo × o que aconteceu depois (resposta, avanço, fechamento) ----------
+// Sem IA (custo zero). Atualiza a aba "FALAS QUE FUNCIONAM" da planilha do SDR e entra no prompt como viés (o que mais vende primeiro).
+let falasTxt = '';
+const normFala = t => String(t || '').replace(/^[A-ZÀ-Úa-zà-ú]{2,15},\s*/, '{nome}, ').replace(/R\$\s?[\d.,]+/g, 'R$ #').replace(/https?:\S+/g, '{link}').replace(/Place2u/gi, 'Place2U').replace(/(?<![A-Za-z])\d+/g, '#').replace(/\s+/g, ' ').trim();
+function etapaFala(t, primeira) {
+  if (primeira) return 'abertura';
+  if (/R\$|de entrada|\bpix\b|placeprime|parcel|\{link\}|https?:/i.test(t)) return 'oferta';
+  if (/quanto (fica|ficou|perde|custa)|na mesa|se o natal|repetir|deixa(r)? de (vender|ganhar)/i.test(t)) return 'implicação';
+  if (/o que (mais )?(trav|te d|faltou|pega|segur)|dor de cabe|dificuldade|gargalo|problema/i.test(t)) return 'problema';
+  if (/se tu tivesse|o que mudaria|faz sentido|tu prefere|bora|fechamos|te mando/i.test(t)) return 'necessidade/fechamento';
+  if (/\?\s*$/.test(t)) return 'pergunta';
+  return 'conteúdo';
+}
+async function falasQueFuncionam(manual = false) {
+  const desde = Date.now() - 7 * 864e5, convs = new Set(Object.values(estado.bx_disparo || {}).map(x => x.conversa).filter(Boolean));
+  for (const f of fs.readdirSync(LOG).filter(f => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)).sort().slice(-8)) for (const l of fs.readFileSync(path.join(LOG, f), 'utf8').split('\n')) { if (!l.includes('"conversa"')) continue; let d; try { d = JSON.parse(l); } catch { continue; } if (['decisao', 'followup', 'abordagem'].includes(d.ev) && d.conversa && Date.parse(d.t) > desde) convs.add(d.conversa); }
+  const meus = estado.meus_wa || {}, agg = {}, porConvVar = {};
+  for (const [, x] of Object.entries(estado.bx_disparo || {})) if (x.conversa && x.v != null) porConvVar[x.conversa] = x.v;
+  const varSt = {};
+  for (const lote of chunks([...convs], 50)) {
+    const ms = await GETTodos(`whatsapp_mensagens?select=conversa_id,direcao,conteudo,enviada_em,wa_id&conversa_id=in.(${lote.join(',')})&enviada_em=gte.${new Date(desde).toISOString()}&order=enviada_em.asc`).catch(() => []);
+    const porConv = {}; for (const m of ms) (porConv[m.conversa_id] ||= []).push(m);
+    for (const [cid, l] of Object.entries(porConv)) {
+      if (l.some(x => x.direcao === 'entrada' && /^\*[^*\n]{2,40}:\*/.test(String(x.conteudo || '')))) continue; // conversa interna (do outro lado é número nosso, com assinatura): não é lead
+      const avancou = !!(estado.bx_arte?.[cid] || estado.agendados?.[cid] || estado.bx_fechando?.[cid]), fechou = !!(estado.bx_fechando?.[cid] || estado.vendas?.[cid]);
+      let primeira = true;
+      l.forEach((m, i) => {
+        if (m.direcao === 'entrada' || !m.wa_id || !meus[m.wa_id] || !String(m.conteudo || '').trim()) return;
+        const prox = l.slice(i + 1).find(x => x.direcao === 'entrada'), respondeu = !!prox && Date.parse(prox.enviada_em) - Date.parse(m.enviada_em) < 24 * 3600_000 && !l.slice(i + 1, l.indexOf(prox)).some(x => x.direcao !== 'entrada' && meus[x.wa_id]);
+        const etapa = etapaFala(m.conteudo, primeira); primeira && porConvVar[cid] != null && ((varSt[porConvVar[cid]] ||= { usos: 0, respostas: 0 }).usos++, respondeu && varSt[porConvVar[cid]].respostas++); primeira = false;
+        const k = etapa + '|' + normFala(m.conteudo).slice(0, 300), a = (agg[k] ||= { etapa, fala: normFala(m.conteudo).slice(0, 300), usos: 0, respostas: 0, avancou: 0, fechou: 0, exemplo: '' });
+        a.usos++; if (respondeu) { a.respostas++; if (!a.exemplo) a.exemplo = String(prox.conteudo || '').replace(/\s+/g, ' ').slice(0, 160); } if (avancou) a.avancou++; if (fechou) a.fechou++;
+      });
+    }
+  }
+  estado.bx_variantes = varSt; salvar();
+  const score = a => a.fechou * 10 + a.avancou * 3 + a.respostas + a.respostas / Math.max(a.usos, 1);
+  const todas = Object.values(agg), boas = todas.filter(a => a.respostas > 0).sort((a, b) => score(b) - score(a)), mortas = todas.filter(a => a.usos >= 3 && !a.respostas).sort((a, b) => b.usos - a.usos);
+  const pct = a => Math.round(100 * a.respostas / Math.max(a.usos, 1)) + '%';
+  const porEtapa = {}; for (const a of boas) (porEtapa[a.etapa] ||= []).length < 2 && porEtapa[a.etapa].push(a);
+  falasTxt = boas.length ? `\n### Falas que estão funcionando (7 dias, ${todas.reduce((s, a) => s + a.usos, 0)} mensagens medidas). Inspire-se no jeito, não copie palavra por palavra:\n${Object.entries(porEtapa).map(([e, l]) => l.map(a => `- [${e}] "${a.fala.slice(0, 220)}" → ${pct(a)} de resposta${a.avancou ? `, ${a.avancou} avançaram` : ''}${a.fechou ? `, ${a.fechou} fechando` : ''}${a.exemplo ? ` (ex.: "${a.exemplo.slice(0, 90)}")` : ''}`).join('\n')).join('\n')}${mortas.length ? `\n### Falas sem resposta (evite o jeito): ${mortas.slice(0, 3).map(a => `"${a.fala.slice(0, 120)}"`).join(' · ')}` : ''}\n` : '';
+  const cab = ['#', 'Etapa (SPIN)', 'Fala (nome e números trocados por {nome} e #)', 'Usos', 'Respostas', '% resposta', 'Avançou (oferta/reunião)', 'Fechando/venda', 'Exemplo de resposta do lead'];
+  const linhaA = (a, i) => [i + 1, a.etapa, a.fala, a.usos, a.respostas, pct(a), a.avancou, a.fechou, a.exemplo];
+  const varLinhas = ABERTURAS_BX.map((t, i) => ['', 'abertura BX ' + 'ABC'[i], t, varSt[i]?.usos || 0, varSt[i]?.respostas || 0, Math.round(100 * (varSt[i]?.respostas || 0) / Math.max(varSt[i]?.usos || 0, 1)) + '%', '', '', '']);
+  const valores = [[`FALAS QUE FUNCIONAM · atualizado ${agoraSP().toLocaleString('pt-BR')} · últimos 7 dias · ordem: fecha > avança > responde`, '', '', '', '', '', '', '', ''], cab, ...boas.slice(0, 60).map(linhaA), ['', '', '', '', '', '', '', '', ''], ['TESTE DE ABERTURA DA BLACK CHRISTMAS (a que mais responde passa a ir em 75% dos envios)', '', '', '', '', '', '', '', ''], ...varLinhas, ['', '', '', '', '', '', '', '', ''], ['FALAS SEM RESPOSTA (3+ usos)', '', '', '', '', '', '', '', ''], ...mortas.slice(0, 20).map(linhaA)];
+  if (!manual) await planilha({ tipo: 'aba', nome: 'FALAS QUE FUNCIONAM', valores, larguras: [40, 150, 520, 60, 80, 90, 120, 120, 320], congelarLinhas: 2, negritoLinhas: [1, 2] });
+  log({ ev: 'falas_que_funcionam', mensagens: todas.reduce((s, a) => s + a.usos, 0), boas: boas.length, mortas: mortas.length });
+  return { boas, mortas, varSt };
 }
 
 // ---------- abordagem ativa: perdidos da planilha (fila.csv) ----------
@@ -5151,6 +5211,7 @@ async function rodada() {
   }
   if (flag('--disparo-inscritos-simular')) { await simularInscritos(arg('--dia', diaSP())); return; } // node oraculo.mjs --disparo-inscritos-simular [--dia AAAA-MM-DD]
   if (flag('--disparar')) { await disparar(+arg('--disparar', 1)); return; } // node oraculo.mjs --disparar 3 [--simular]
+  if (flag('--falas')) { const r = await falasQueFuncionam(true); console.log(falasTxt || '(sem falas com resposta ainda)'); console.log('variantes:', JSON.stringify(r.varSt)); return; }
   if (flag('--aprender')) { await aprender(); console.log(aprendizadosTxt); return; }
   if (flag('--enviar-midia')) { // node oraculo.mjs --enviar-midia <conversa_id> arquivo.png "legenda"
     const i = process.argv.indexOf('--enviar-midia'); const [cid, arq, legenda] = process.argv.slice(i + 1, i + 4);
