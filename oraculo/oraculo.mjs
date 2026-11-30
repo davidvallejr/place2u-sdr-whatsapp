@@ -994,6 +994,7 @@ async function reconstruirParticipacao() { // histórico: o que o Oráculo (e o 
 }
 async function enviar(conv, textos, tipo = 'resposta') {
   if (ignorado(conv?.telefone)) { log({ ev: 'envio_bloqueado_numero_david', conversa: conv?.id }); return; } // nunca manda mensagem de lead para os números do David
+  if (await numeroNosso(conv?.telefone)) { log({ ev: 'envio_bloqueado_numero_nosso', conversa: conv?.id }); return; } // nem para qualquer número da Place2u (Conexões, oficial)
   if (nomeValido(conv?.nome_contato)) textos = textos.map(t => corrigirSaudacao(t, conv.nome_contato));
   if (!podeEnviarAgora(tipo, conv?.id)) { const e = new Error('ritmo: aguardando a vez'); e.ritmo = true; throw e; }
   if (!conv.contact_id) await garantirContato(conv).catch(e => log({ ev: 'erro_contato', conversa: conv.id, erro: String(e).slice(0, 150) }));
