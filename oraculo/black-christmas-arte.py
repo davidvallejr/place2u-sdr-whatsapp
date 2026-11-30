@@ -23,7 +23,7 @@ d.rectangle([0, 0, W, 16], fill=LARANJA)
 d.text((M, 70), 'BLACK CHRISTMAS · PLACE2U', font=font(32, 'Bold'), fill=LARANJA)
 y = 140
 for l in wrap('O teu Natal se decide agora, não em 20 de dezembro.', font(62, 'Bold'), W - 2 * M): d.text((M, y), l, font=font(62, 'Bold'), fill=CREME); y += 74
-y += 10; d.text((M, y), '4 meses de consultoria em Mercado Livre', font=font(36), fill=CINZA); y += 70
+y += 10; d.text((M, y), 'Consultoria PlacePrime · 4 meses', font=font(36), fill=CINZA); y += 70
 d.line([M, y, W - M, y], fill=LINHA, width=2); y += 40
 # bloco do pagamento
 d.rounded_rectangle([M, y, W - M, y + 400], radius=28, fill='#241E19', outline=LARANJA, width=3)

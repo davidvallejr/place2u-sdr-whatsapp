@@ -2155,7 +2155,7 @@ function blocoBlackXmas() {
   return `\n## BLACK CHRISTMAS (válida até ${BX.br(ate)}): a oferta de fim de novembro para estruturar o Natal
 A condição (cite com estas palavras e estes números, sem inventar outros): ${BX.textoCondicao({ total, entrada: ent, ate })}
 Por que é diferente: quase ninguém no mercado faz assim, porque parcelar no Pix sem cartão, com o último pagamento antes de terminar o serviço, é a gente assumindo o risco junto com ele; e o bônus de Liderança e Gestão Empresarial cuida de quem toca o negócio, não só da conta.
-Quem está nesta conversa foi perdido por falta de dinheiro: a condição foi feita para isso. Apresente cedo (na 1ª ou 2ª resposta), ligada à dor dele, com os números acima; a arte com a condição é enviada automaticamente, não descreva imagem. Como usar: depois de entender a dor (SPIN), apresente como a forma de entrar no Natal estruturado sem apertar o caixa. Urgência real: o prazo de ${BX.br(ate)} e o tempo que anúncio e estoque levam até o Natal. Quando ele quiser fechar, diga que já monta o pagamento pelo VallePay e acao = humano (o link sai pela Giovanna/David). Nunca invente data de corte do Mercado Livre nem promessa de resultado.`;
+O que ele leva (explique ANTES de qualquer número, ligado à dor dele): ${PLACEPRIME}\nOrdem obrigatória: 1º o valor e a entrega da PlacePrime (o que muda na conta dele), 2º os valores da condição. Nunca abra com preço. Quem está nesta conversa foi perdido por falta de dinheiro: a condição foi feita para isso. Apresente cedo (na 1ª ou 2ª resposta); as duas artes (entrega e valores) vão automaticamente quando tu falar da condição, não descreva imagem. Como usar: depois de entender a dor (SPIN), apresente como a forma de entrar no Natal estruturado sem apertar o caixa. Urgência real: o prazo de ${BX.br(ate)} e o tempo que anúncio e estoque levam até o Natal. Quando ele quiser fechar, diga que já monta o pagamento pelo VallePay e acao = humano (o link sai pela Giovanna/David). Nunca invente data de corte do Mercado Livre nem promessa de resultado.`;
 }
 // ---------- Black Christmas: arte e envio aos perdidos sem grana (só Giovanna e número pessoal do David) ----------
 function bxAtiva() { const ate = env.BLACK_XMAS_ATE; return !!ate && Date.now() <= Date.parse(ate + 'T23:59:59-03:00') && +env.BLACK_XMAS_TOTAL > 0 && +env.BLACK_XMAS_ENTRADA > 0; }
@@ -2171,10 +2171,27 @@ function arteBlackXmas() {
   if (r.status !== 0 || !fs.existsSync(arq)) { log({ ev: 'erro_arte_bx', erro: (r.stderr || '').slice(-200) }); return null; }
   return arq;
 }
+function arteValorBX() {
+  const arq = path.join(HERE, 'imagens-ia', 'black-christmas-valor-v1.png'); if (fs.existsSync(arq)) return arq;
+  const r = spawnSync(PY, ['-I', path.join(HERE, 'black-christmas-valor.py'), arq], { encoding: 'utf8', timeout: 60_000 });
+  if (r.status !== 0 || !fs.existsSync(arq)) { log({ ev: 'erro_arte_bx_valor', erro: (r.stderr || '').slice(-200) }); return null; }
+  return arq;
+}
+const PLACEPRIME = 'Consultoria PlacePrime (4 meses), o personal da conta dele no Mercado Livre: a gente monta o plano, ele executa e a gente corrige junto, toda quinzena. Entrega: diagnóstico da conta (o que segura a venda hoje: anúncio, preço e margem, estoque ou Ads); plano de Natal (3 a 5 produtos pra puxar, preço com piso de margem, estoque e Ads sem queimar caixa); no mínimo 2 encontros por mês com especialista, com direção estratégica e plano de ação; janeiro a março planejados; bônus: aula de Liderança e Gestão Empresarial.';
+/** Envia as duas artes: 1) o que a PlacePrime entrega, 2) a condição (valores). */
+async function enviarArtesBX(convId, legValor = '', legPreco = '') {
+  const v = arteValorBX(), p = arteBlackXmas(); if (!v || !p) throw new Error('arte da Black Christmas indisponível');
+  await enviarMidia(convId, v, legValor); await new Promise(r => setTimeout(r, 25_000 + Math.random() * 15_000)); await enviarMidia(convId, p, legPreco);
+}
+function legendaValorBX(nome, quem) {
+  const pn = primeiroNomeDe(nome || ''), ok = /^[A-Za-zÀ-ú]{2,15}$/.test(pn), n = ok ? pn[0].toUpperCase() + pn.slice(1).toLowerCase() + ', ' : '';
+  const eu = quem === 'gio' ? 'aqui é a Giovanna, especialista de Mercado Livre da Place2u' : 'aqui é o David, da Place2u';
+  return `${n}${eu}. Sei que na época o investimento pesou, então montei uma condição de Natal pensando nisso. Primeiro o que tu leva: a Consultoria PlacePrime, 4 meses com a gente olhando tua conta junto contigo, do diagnóstico ao plano de Natal.`;
+}
 function legendaBX(nome, quem) {
   const c = bxCalendario(), ent = +env.BLACK_XMAS_ENTRADA, pn = primeiroNomeDe(nome || ''), ok = /^[A-Za-zÀ-ú]{2,15}$/.test(pn), n = ok ? pn[0].toUpperCase() + pn.slice(1).toLowerCase() + ', ' : '';
   const eu = quem === 'gio' ? 'aqui é a Giovanna, especialista de Mercado Livre da Place2u' : 'aqui é o David, da Place2u';
-  return `${n}${eu}. Sei que na época o investimento pesou, e montei a Black Christmas pensando nisso: ${ent < 1 ? Math.round(ent * 100) + '%' : 'R$ ' + BX.reaisCurto(ent)} de entrada e o resto em ${c.datas.length - 1}x no Pix de R$ ${BX.reaisCurto(c.datas[1].valor)}, sem cartão. Vale até ${BX.br(env.BLACK_XMAS_ATE)}. Faz sentido pra ti entrar no Natal estruturado?`;
+  return `E pra caber no caixa: ${ent < 1 ? Math.round(ent * 100) + '%' : 'R$ ' + BX.reaisCurto(ent)} de entrada e o resto em ${c.datas.length - 1}x no Pix de R$ ${BX.reaisCurto(c.datas[1].valor)}, sem cartão e sem juros. Vale até ${BX.br(env.BLACK_XMAS_ATE)}. Faz sentido pra ti entrar no Natal estruturado?`;
 }
 let bxAlvosCache = { t: 0, set: null };
 /** Quem recebeu o "Oi, nome?" (Giovanna ou David) e não respondeu em BLACK_XMAS_APOS_H horas recebe uma vez a arte com a condição. Só perdidos sem grana (2 meses). */
@@ -2195,7 +2212,7 @@ async function bxSemResposta(previa = false) {
     const tel = normTel(conv.telefone || ''); if (!tel || ignorado(tel) || optOutado(tel) || await numeroNosso(tel) || ehCliente({ contact_id: o.c, telefone: tel })) { o.x.bx = 'bloqueado'; salvar(); continue; }
     const arq = arteBlackXmas(); if (!arq) return;
     estado.bx_ultimo = Date.now(); o.x.bx = 'enviando'; estado.bx_arte[conv.id] = Date.now(); salvar();
-    try { await enviarMidia(conv.id, arq, legendaBX(conv.nome_contato, o.quem)); o.x.bx = 'enviado'; participou({ contact_id: o.c, telefone: tel }, 'Black Christmas (' + (o.quem === 'gio' ? 'Giovanna' : 'David') + ')'); log({ ev: 'bx_arte_enviada', contato: o.c, quem: o.quem }); }
+    try { await enviarArtesBX(conv.id, legendaValorBX(conv.nome_contato, o.quem), legendaBX(conv.nome_contato, o.quem)); o.x.bx = 'enviado'; participou({ contact_id: o.c, telefone: tel }, 'Black Christmas (' + (o.quem === 'gio' ? 'Giovanna' : 'David') + ')'); log({ ev: 'bx_arte_enviada', contato: o.c, quem: o.quem }); }
     catch (e) { o.x.bx = 'erro'; log({ ev: 'erro_bx_arte', contato: o.c, erro: String(e).slice(0, 150) }); }
     salvar(); return; // um por rodada
   }
@@ -2958,7 +2975,7 @@ async function drenarFilaMidia() {
     else if (item.tipo === 'carrossel') { await enviarCarrossel(item.conv, item.fw); }
     else if (item.tipo === 'imagem_ia') { await enviarImagemIA(item.conv, item.ia); }
     else if (item.tipo === 'card_agenda') { await enviarCardAgenda(item); }
-    else if (item.tipo === 'bx') { const a = arteBlackXmas(); if (a) await enviarMidia(item.conv.id, a, ''); }
+    else if (item.tipo === 'bx') { await enviarArtesBX(item.conv.id); }
   } catch (e) { log({ ev: 'erro_fila_midia', conversa: item.conv.id, erro: String(e).slice(0, 200) }); }
 }
 
@@ -4865,7 +4882,7 @@ async function rodada() {
   if (flag('--jogadas')) { const nome = process.argv[process.argv.indexOf('--jogadas') + 1], dv = await dadosDoVendedor(nome), jog = await jogadasDoDia(dv, { registrar: flag('--enviar'), origem: 'enviado à mão' }); // jogadas estratégicas sob demanda (--enviar manda ao vendedor)
     const txt = `🧭 ${String(dv.nome).split(' ')[0]}, separei ideias pra fazer teus clientes avançarem:\n\n${jog}\n\nQual dessas tu topa testar hoje? Me conta aqui que a gente monta junto.\n\nAbrir no CRM: ${CFG.url}`;
     console.log(txt); if (flag('--enviar') && jog) { const tel = foneDoTime(dv.nome); const ok = tel ? await alertar(txt, [tel]) : null; log({ ev: 'jogadas_enviadas', vendedor: dv.nome, enviado: !!ok }); console.log('enviado:', !!ok); } return; }
-  if (flag('--bx-previa')) { console.log('arte:', bxAtiva() ? arteBlackXmas() : '(Black Christmas desligada)'); if (bxAtiva()) { console.log('legenda Giovanna:', legendaBX('Robson Areco', 'gio')); console.log('legenda David:', legendaBX('Vinícius', 'dav')); console.log('prompt:', blocoBlackXmas().slice(0, 900)); await bxSemResposta(true); } return; }
+  if (flag('--bx-previa')) { console.log('arte:', bxAtiva() ? arteBlackXmas() : '(Black Christmas desligada)'); if (bxAtiva()) { console.log('arte valor:', arteValorBX()); console.log('legenda 1 Giovanna:', legendaValorBX('Robson Areco', 'gio')); console.log('legenda 2:', legendaBX('Robson Areco', 'gio')); console.log('legenda David:', legendaBX('Vinícius', 'dav')); console.log('prompt:', blocoBlackXmas().slice(0, 900)); await bxSemResposta(true); } return; }
   if (flag('--redesenhar-carrosseis')) { console.log('redesenhados:', await redesenharCarrosseis()); return; }
   if (flag('--carrosseis')) { const fws = fs.readdirSync(path.join(CONH, 'digest')).filter(f => /^fw.*\.md$/.test(f)); for (const fw of fws) { try { const l = await imagensCarrossel(fw, flag('--forcar')); console.log(fw, '→', l.length, 'imagens'); } catch (e) { console.log(fw, 'ERRO', String(e).slice(0, 120)); } } return; } // gera os carrosséis de todos os frameworks (pula os prontos; --forcar refaz)
   if (flag('--carrossel')) { const fw = arg('--carrossel', ''); console.log((await imagensCarrossel(fw.endsWith('.md') ? fw : fw + '.md', true)).join('\n')); return; }

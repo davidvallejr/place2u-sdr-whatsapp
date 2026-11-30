@@ -61,5 +61,5 @@ Nunca inventar data de corte do Mercado Livre, percentual de crescimento do Nata
 
 ## Como chega no cliente
 1. "Oi, nome?" pela Giovanna ou pelo número do David (só perdidos sem grana dos últimos 2 meses, 15 por dia em cada número).
-2. Respondeu: a IA apresenta a condição cedo e a arte vai junto, uma vez.
-3. Não respondeu em 20 h: vai a arte com uma legenda curta ("sei que na época o investimento pesou…"), uma vez. Depois disso, ninguém insiste.
+2. Respondeu: a IA explica primeiro o que a Consultoria PlacePrime entrega e depois os valores; as duas artes (entrega e valores) vão juntas, uma vez.
+3. Não respondeu em 20 h: vão as duas artes (primeiro a entrega da PlacePrime, depois os valores) com uma legenda curta ("sei que na época o investimento pesou…"), uma vez. Depois disso, ninguém insiste.
