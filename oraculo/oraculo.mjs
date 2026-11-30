@@ -1313,6 +1313,13 @@ async function venderConsultoria(conv, ctx, r) { // devolve o texto do link para
 const textoLink = v => v.parcela
   ? `\n\nAqui tá o teu link: ${v.link}\n${v.produto}${v.meses ? ', ' + (v.meses === 1 ? '1 mês' : v.meses + ' meses') : ''}: ${v.parcelas > 1 ? `${v.parcelas}x de R$ ${brl(v.parcela)} no cartão${v.meses > 6 ? ' sem juros' : ''} (total R$ ${brl(v.total)})` : `R$ ${brl(v.total)} à vista, no Pix ou cartão`}. Vale 7 dias.`
   : `\n\nAqui tá o teu link: ${v.link}\n${v.produto} por ${v.meses} ${v.meses > 1 ? 'meses' : 'mês'}, ${v.valor_mes.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })} por mês${v.forma === 'Pix' ? ' no Pix' : ', no cartão em até 12x'}. Vale 7 dias.`;
+async function alertasExternos() { // avisos de outros serviços da casa (Place Parcela): pedidos/alerta-*.json → WhatsApp do David
+  if (MODO_MANUAL || SIMULAR) return; const dir = path.join(HERE, 'pedidos'); if (!fs.existsSync(dir)) return;
+  for (const f of fs.readdirSync(dir).filter(x => /^alerta-.*\.json$/.test(x)).sort().slice(0, 5)) {
+    const arq = path.join(dir, f); let a; try { a = JSON.parse(fs.readFileSync(arq, 'utf8')); } catch { continue; }
+    try { fs.unlinkSync(arq); } catch { continue; } if (a?.texto) { await alertar(String(a.texto).slice(0, 1500)).catch(e => log({ ev: 'erro_alerta_externo', erro: String(e).slice(0, 150) })); log({ ev: 'alerta_externo', trecho: String(a.texto).slice(0, 80) }); }
+  }
+}
 async function pedidosManuais() { // pedidos do David (pedidos/vender-<conversa>.json): gera a venda pelo serviço, com o mesmo código e o mesmo estado
   if (MODO_MANUAL || SIMULAR) return; const dir = path.join(HERE, 'pedidos'); if (!fs.existsSync(dir)) return;
   for (const f of fs.readdirSync(dir).filter(x => /^vender-/.test(x) && x.endsWith('.json') && !x.includes('.feito'))) {
@@ -2161,7 +2168,7 @@ O que ele leva (explique ANTES de qualquer número, ligado à dor dele): ${PLACE
 - Perguntas estratégicas audaciosas, uma por mensagem, com respeito (nunca ofender nem diminuir a pessoa): "Se o teu Natal for igual à tua Black, tu fecha o ano no azul?"; "Chuta um número: quanto ficou na mesa na Black por anúncio fraco ou falta de estoque?"; "Tirando o dinheiro, o que te impede de começar hoje?"; "Se a entrada se pagar com poucas vendas a mais no Natal, tu começa hoje?" (só faça a conta com números que ELE deu: entrada ÷ lucro por pedido = pedidos pra pagar).
 - Fechamento assumido, sem pedir licença: depois do valor e dos números, pergunte a escolha, não o sim: "Tu prefere as parcelas a cada 7, 10 ou 15 dias?" ou "Te mando o Pix da entrada agora pra gente já marcar teu diagnóstico essa semana?".
 - Objeção de dinheiro: a condição foi feita para isso (20% de entrada, parcela abaixo de R$ 600, sem cartão); se ainda não cabe, pergunte quanto cabe por quinzena e passe para humano, sem inventar outra condição.
-${env.BLACK_XMAS_PIX_CHAVE ? `- Quando ele aceitar: mande o Pix da entrada na mesma resposta: "Fechado! Pix da entrada (${BX.reaisCurto(bxCalendario().datas[0].valor)}): chave ${env.BLACK_XMAS_PIX_CHAVE}${env.BLACK_XMAS_PIX_NOME ? ' (' + env.BLACK_XMAS_PIX_NOME + ')' : ''}. Me manda o comprovante aqui que eu já organizo as próximas parcelas e teu primeiro encontro." e acao = humano (o time confere o pagamento e agenda os próximos Pix no VallePay).` : `- Quando ele aceitar: "Fechado! Já te mando aqui o Pix da entrada (${BX.reaisCurto(bxCalendario().datas[0].valor)}). Assim que pagar, me manda o comprovante." e acao = humano (o time envia o Pix pelo VallePay em minutos).`}
+${env.BLACK_XMAS_LINK ? `- Quando ele aceitar: mande o link do carnê na mesma resposta: "Fechado! Gera teu Pix da entrada aqui (${BX.reaisCurto(bxCalendario().datas[0].valor)}), leva 1 minuto: ${env.BLACK_XMAS_LINK} . Lá tu escolhe se as parcelas vêm a cada 7, 10 ou 15 dias e já paga no QR." Se ele preferir pagar direto, passe a chave Pix CNPJ ${env.BLACK_XMAS_PIX_CHAVE || ''} e peça o comprovante. acao = humano (o time acompanha o pagamento).` : env.BLACK_XMAS_PIX_CHAVE ? `- Quando ele aceitar: mande o Pix da entrada na mesma resposta: "Fechado! Pix da entrada (${BX.reaisCurto(bxCalendario().datas[0].valor)}): chave ${env.BLACK_XMAS_PIX_CHAVE}${env.BLACK_XMAS_PIX_NOME ? ' (' + env.BLACK_XMAS_PIX_NOME + ')' : ''}. Me manda o comprovante aqui que eu já organizo as próximas parcelas e teu primeiro encontro." e acao = humano (o time confere o pagamento e agenda os próximos Pix no VallePay).` : `- Quando ele aceitar: "Fechado! Já te mando aqui o Pix da entrada (${BX.reaisCurto(bxCalendario().datas[0].valor)}). Assim que pagar, me manda o comprovante." e acao = humano (o time envia o Pix pelo VallePay em minutos).`}
 - Nunca invente data de corte do Mercado Livre, promessa de resultado, outro preço ou outro desconto.${passou}`;
 }
 // ---------- Black Christmas: arte e envio aos perdidos sem grana (só Giovanna e número pessoal do David) ----------
@@ -2234,7 +2241,7 @@ function legendaDisparoBX(nome, quem, sg) {
   const eu = quem === 'gio' ? 'aqui é a Giovanna, especialista de Mercado Livre da Place2u' : 'aqui é o David, da Place2u';
   const gancho = sg ? 'Sei que na época o investimento pesou, então' : 'Lembrei de ti e';
   const hoje = env.BLACK_XMAS_ATE === diaSP(Date.now()) ? 'Vale só até hoje à meia-noite.' : `Vale até ${BX.br(env.BLACK_XMAS_ATE)}.`;
-  return `${n}${eu}. ${gancho} abri uma condição de Natal pra quem já conversou com a gente: 4 meses da Consultoria PlacePrime (diagnóstico da tua conta, plano de Natal e no mínimo 2 encontros por mês com especialista) com ${ent < 1 ? Math.round(ent * 100) + '%' : 'R$ ' + BX.reaisCurto(ent)} de entrada e o resto em ${c.datas.length - 1}x de R$ ${BX.reaisCurto(c.datas[1].valor)} no Pix, sem cartão e sem juros. ${hoje} Faz sentido pra ti?`;
+  return `${n}${eu}. ${gancho} abri uma condição de Natal pra quem já conversou com a gente: 4 meses da Consultoria PlacePrime (diagnóstico da tua conta, plano de Natal e no mínimo 2 encontros por mês com especialista) com ${ent < 1 ? Math.round(ent * 100) + '%' : 'R$ ' + BX.reaisCurto(ent)} de entrada e o resto em ${c.datas.length - 1}x de R$ ${BX.reaisCurto(c.datas[1].valor)} no Pix, sem cartão e sem juros. ${hoje} Faz sentido pra ti?${env.BLACK_XMAS_LINK ? ` Se já quiser garantir, é por aqui: ${env.BLACK_XMAS_LINK}` : ''}`;
 }
 async function bxDisparo(previa = 0) {
   if (!previa && (env.BX_DISPARO !== 'sim' || MODO_MANUAL || SIMULAR || bxDisparoRodando || !bxAtiva() || diaSP(Date.now()) !== env.BX_DISPARO_DIA || agoraSP().getHours() >= (+env.BX_DISPARO_ATE_H || 22) || estado.risco?.nivel)) return;
@@ -4856,6 +4863,7 @@ async function rodada() {
   try { await remarcarPerdidas(); } catch (e) { log({ ev: 'erro_remarcacao', erro: String(e).slice(0, 150) }); }
   try { await campanhaGiovanna(); } catch (e) { log({ ev: 'erro_giovanna', erro: String(e).slice(0, 150) }); }
   try { await campanhaPerdidosDavid(); } catch (e) { log({ ev: 'erro_perdido_david', erro: String(e).slice(0, 150) }); }
+  try { await alertasExternos(); } catch (e) { log({ ev: 'erro_alerta_externo', erro: String(e).slice(0, 150) }); }
   try { await bxSemResposta(); } catch (e) { log({ ev: 'erro_bx_arte', erro: String(e).slice(0, 150) }); }
   bxDisparo().catch(e => { bxDisparoRodando = false; log({ ev: 'erro_bx_disparo', erro: String(e).slice(0, 150) }); }); // em segundo plano: a rodada segue respondendo
   try { await planilhaOfertas(); } catch (e) { log({ ev: 'erro_planilha_ofertas', erro: String(e).slice(0, 150) }); }

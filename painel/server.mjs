@@ -53,8 +53,16 @@ function lerCorpo(req) {
   });
 }
 
+// Place Parcela (serviço place-parcela.service na 127.0.0.1:PARCELA_PORTA): o painel só repassa, em streaming, o caminho /parcela
+function repassarParcela(req, res) {
+  const h = { ...req.headers, 'x-forwarded-for': String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '') }; delete h.host;
+  const r = http.request({ host: '127.0.0.1', port: +process.env.PARCELA_PORTA || 4320, method: req.method, path: req.url, headers: h, timeout: 30_000 }, up => { res.writeHead(up.statusCode || 502, up.headers); up.pipe(res); });
+  r.on('error', () => { if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Place Parcela fora do ar. Tenta em instantes.'); } });
+  req.pipe(r);
+}
 async function atender(req, res, { local, senha }) {
   const u = new URL(req.url, 'http://x'), caminho = u.pathname.length > 1 ? u.pathname.replace(/\/+$/, '') : '/';
+  if (caminho === '/parcela' || caminho.startsWith('/parcela/')) return repassarParcela(req, res); // Place Parcela: checkout público (sem a senha do painel)
   const anfitriao = String(req.headers.host || '').replace(/:\d+$/, '');
   if (local && !LOCAIS.has(anfitriao)) return responder(res, 403, 'Endereço não permitido.', { 'Content-Type': 'text/plain; charset=utf-8' }); // painel local só responde por nome local
   if (senha) {
