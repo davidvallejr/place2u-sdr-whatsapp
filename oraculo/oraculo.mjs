@@ -19,6 +19,7 @@ import * as VEND from './vendedor.mjs';
 import * as OFV from './ofertas.mjs';
 import * as CADENCIA from './cadencia.mjs';
 import { umEmoji } from './guardas.mjs'; // guardas por regras na saída do modelo (funções puras; teste: node --test oraculo/guardas.test.mjs)
+import * as BX from './black-christmas.mjs'; // Black Christmas: 4 meses de consultoria, bônus e Pix parcelado (VallePay)
 import * as CASOS from './cases-oficiais.mjs'; // cases oficiais (planilha do David): prioridade, vídeo e história // cadência D0–D12: dia e toque dos retornos e agendamentos // ofertas de valor (especialista, ajuda prática, concessão) e buracos da agenda do closer
 import * as MENTOR from './mentor.mjs'; // mentor de negociação: plano de fechamento para o vendedor (mensagem, áudio, vídeo bolinha, gatilhos) // ritmo do vendedor (ciclo, reuniões por venda, projeção) e resumo do dia no WhatsApp dele // busca por significado (embeddings): framework e case pelo sentido da conversa // Merovíngio: mede o que funciona (escada de evidência) e devolve o fator que faz o Oráculo evoluir // contas do Place Sprints (estoque, margem, ROAS, caixa) com os números que o lead disse
 
@@ -2071,12 +2072,17 @@ const MOTIVO_NAO = /fechou com outr|n[aã]o (quer|tem interesse|deseja)|pediu (p
 async function alvosGiovanna() { // em ordem: quase fecharam (parados 7+ dias em negociação/aceite/pagamento) → ex-clientes inativos → perdidos mais recentes
   const est = Object.fromEntries((await GET('funnel_stages?select=id,name,funnels(name)')).map(s => [s.id, { n: s.name, f: s.funnels?.name || '' }]));
   const desde = new Date(Date.now() - 150 * 864e5).toISOString();
-  const ds = await GETTodos(`deals?select=id,title,status,stage_id,responsible,contact_id,loss_notes,updated_at,won_at,notes&contact_id=not.is.null&updated_at=gte.${desde}`);
+  const ds = await GETTodos(`deals?select=id,title,status,stage_id,responsible,contact_id,loss_notes,loss_reason_id,updated_at,won_at,notes&contact_id=not.is.null&updated_at=gte.${desde}`);
+  const motivoOrcamento = new Set((await GET('loss_reasons?select=id,name').catch(() => [])).filter(r => /or[cç]amento|pre[cç]o|financ|dinheiro|caixa/i.test(r.name || '')).map(r => r.id));
   const ganhosAntigos = await GETTodos('deals?select=id,title,contact_id,won_at,notes,responsible&status=eq.won&contact_id=not.is.null');
   const abertoPorContato = new Set(ds.filter(d => d.status === 'open').map(d => d.contact_id)), ganhoPorContato = new Set(ganhosAntigos.map(d => d.contact_id));
   const quase = ds.filter(d => d.status === 'open' && !ganhoPorContato.has(d.contact_id) && /closer/i.test(est[d.stage_id]?.f || '') && /aceite|pagamento|negocia/i.test(est[d.stage_id]?.n || '') && Date.now() - Date.parse(d.updated_at) > 7 * 864e5).map(d => ({ ...d, tipo: 'quase fechou', etapa: est[d.stage_id]?.n }));
   const exClientes = ganhosAntigos.filter(d => !abertoPorContato.has(d.contact_id)).map(d => ({ ...d, tipo: 'ex-cliente' }));
-  const perdidos = ds.filter(d => d.status === 'lost' && Date.now() - Date.parse(d.updated_at) > 7 * 864e5 && !ganhoPorContato.has(d.contact_id) && !abertoPorContato.has(d.contact_id) && !MOTIVO_NAO.test(d.loss_notes || '')).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).map(d => ({ ...d, tipo: 'perdido' }));
+  // perdidos SEM GRANA dos últimos 2 meses (motivo Orçamento, objeção Preço/Dinheiro-caixa ou nota falando de dinheiro); ninguém mais
+  const perdidos60 = ds.filter(d => d.status === 'lost' && Date.now() - Date.parse(d.updated_at) > 7 * 864e5 && Date.now() - Date.parse(d.updated_at) <= (+env.PERDIDOS_DIAS || 60) * 864e5);
+  const objecaoDinheiro = new Set(); for (const lote of chunks(perdidos60.map(d => d.id), 80)) for (const v of await GET(`custom_field_values?select=entity_id,value&field_id=eq.${CRM.campos.objecao}&entity_id=in.(${lote.join(',')})`).catch(() => [])) if (/pre[cç]o|dinheiro|caixa/i.test(String(v.value))) objecaoDinheiro.add(v.entity_id);
+  const semGrana = d => motivoOrcamento.has(d.loss_reason_id) || objecaoDinheiro.has(d.id) || /dinheiro|caixa|pre[cç]o|caro|or[cç]amento|investiment|sem grana|n[aã]o tem (verba|condi)|pagar o sal/i.test(d.loss_notes || '');
+  const perdidos = perdidos60.filter(d => semGrana(d) && !ganhoPorContato.has(d.contact_id) && !abertoPorContato.has(d.contact_id) && !MOTIVO_NAO.test(d.loss_notes || '')).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).map(d => ({ ...d, tipo: 'perdido' }));
   const vistos = new Set(), out = []; for (const d of [...quase, ...exClientes, ...perdidos]) { if (vistos.has(d.contact_id)) continue; vistos.add(d.contact_id); out.push(d); }
   return out;
 }
@@ -2114,7 +2120,7 @@ async function campanhaGiovanna(previa = 0) {
   }
 }
 // ---------- Perdidos pelo número pessoal do David: abertura leve ("Oi, nome?"), depois o SDR conduz (qualifica e agenda) ----------
-// Só perdidos (sem ganho, sem negócio aberto, sem motivo do tipo "fechou com outro/não quer"); nunca cliente ativo (HAD), número nosso, conversa ativa,
+// Só perdidos SEM GRANA dos últimos 2 meses (PERDIDOS_DIAS, padrão 60; sem ganho, sem negócio aberto, sem motivo do tipo "fechou com outro/não quer"); nunca cliente ativo (HAD), número nosso, conversa ativa,
 // nem quem a Giovanna já chamou. No máximo PERDIDOS_DAVID_MAX_DIA por dia, 1 a cada PERDIDOS_DAVID_GAP_MIN minutos, seg–sex no horário.
 async function campanhaPerdidosDavid(previa = 0) {
   if (!previa && (env.PERDIDOS_DAVID !== 'sim' || MODO_MANUAL || estado.risco?.nivel || !janelaFunil(agoraSP()))) return;
@@ -2140,10 +2146,16 @@ async function campanhaPerdidosDavid(previa = 0) {
 }
 const NOTA_PERDIDO = c => `\n## RETOMADA DE LEAD PERDIDO\nVocê (David) chamou este lead, que foi perdido antes, só com um "Oi". Ao responder, diga em uma frase quem é e por que voltou a chamar (o Natal é a segunda chance do ano e dá para entrar estruturado), puxando a dor que ele tinha (CRM abaixo), e faça UMA pergunta: como está a operação hoje / como foi a Black Friday. Sem cobrar a decisão antiga.`;
 // Black Christmas: oferta de fim de novembro para estruturar o Natal (só com BLACK_XMAS_ATE no futuro; a condição vem de BLACK_XMAS_OFERTA)
+let davCache = { t: 0, id: null };
+async function numeroDavidId() { if (Date.now() - davCache.t > 10 * 60_000) { try { const ns = await GET('whatsapp_numeros?select=id,nome'); davCache = { t: Date.now(), id: ns.find(n => /david/i.test(n.nome || ''))?.id || null }; } catch { } } return davCache.id; }
+/** Black Christmas: só nas conversas da Giovanna e do número pessoal do David, e só com BLACK_XMAS_ATE no futuro. */
 function blocoBlackXmas() {
   const ate = env.BLACK_XMAS_ATE; if (!ate || Date.now() > Date.parse(ate + 'T23:59:59-03:00')) return '';
-  const dia = ate.split('-').reverse().slice(0, 2).join('/');
-  return `\n## BLACK CHRISTMAS (válida até ${dia}): a oferta de fim de novembro para estruturar o Natal\nIdeia: "o Natal de quem vende se decide agora, não em 20 de dezembro". Use como a razão REAL de começar agora (anúncio leva semanas para ganhar relevância; estoque e Ads precisam de planejamento). Condição: ${env.BLACK_XMAS_OFERTA || 'a condição de fim de mês do especialista (não cite valores; quem detalha é o especialista)'}. Prazo real: até ${dia}. Nunca invente data de corte do Mercado Livre nem crescimento do Natal.`;
+  const total = +env.BLACK_XMAS_TOTAL || null, ent = env.BLACK_XMAS_ENTRADA ? +env.BLACK_XMAS_ENTRADA : null;
+  return `\n## BLACK CHRISTMAS (válida até ${BX.br(ate)}): a oferta de fim de novembro para estruturar o Natal
+A condição (cite com estas palavras e estes números, sem inventar outros): ${BX.textoCondicao({ total, entrada: ent, ate })}
+Por que é diferente: quase ninguém no mercado faz assim, porque parcelar no Pix sem cartão, com o último pagamento antes de terminar o serviço, é a gente assumindo o risco junto com ele; e o bônus de Liderança e Gestão Empresarial cuida de quem toca o negócio, não só da conta.
+Como usar: depois de entender a dor (SPIN), apresente como a forma de entrar no Natal estruturado sem apertar o caixa. Urgência real: o prazo de ${BX.br(ate)} e o tempo que anúncio e estoque levam até o Natal. Quando ele quiser fechar, diga que já monta o pagamento pelo VallePay e acao = humano (o link sai pela Giovanna/David). Nunca invente data de corte do Mercado Livre nem promessa de resultado.`;
 }
 // Aviso no buraco: quando abre um horário livre de 1 h ou mais (seg–sex), o closer recebe as jogadas para usar AGORA. No máximo 2 por dia.
 async function buracosRodada() {
@@ -2221,7 +2233,7 @@ async function dadosDoNegocio(dealId) {
 async function mentorDoNegocio(dealId, { enviar = false, nota = CFG.mentorNota, forcar = false } = {}) {
   const dd = await dadosDoNegocio(dealId), ant = estado.mentor[dealId];
   if (!forcar && ant && ant.assinatura === dd.assinatura && Date.now() - ant.t < 48 * 3600_000) return { ...ant, reaproveitado: true };
-  const prazoBF = Date.now() < Date.parse('2026-11-28T03:00:00Z') ? '27/11' : (env.BLACK_XMAS_ATE && Date.now() < Date.parse(env.BLACK_XMAS_ATE + 'T23:59:59-03:00') ? env.BLACK_XMAS_ATE.split('-').reverse().slice(0, 2).join('/') : null);
+  const prazoBF = Date.now() < Date.parse('2026-11-28T03:00:00Z') ? '27/11' : null; // Black Christmas é só da Giovanna e do número pessoal do David
   const prompt = MENTOR.pedido({ ...dd, agora: agoraSP().toLocaleString('pt-BR'), prazoBF }); participou({ contact_id: dd.deal.contact_id, telefone: dd.conv?.telefone }, 'plano do mentor ao closer');
   const p = await gerarA(prompt, { schema: MENTOR.SCHEMA });
   for (const k of ['mensagem_whatsapp', 'audio_roteiro']) if (p[k]) p[k] = semTravessao(p[k]);
@@ -2402,7 +2414,7 @@ async function tratar(conv, msgsPre) {
   if (catLead === 'nutrir') { try { if (JSON.parse(fs.readFileSync(REMARCAR_ARQ, 'utf8')).some(x => x.contact_id === conv.contact_id && x.estado === 'enviado')) catLead = 'sdr'; } catch { } } // recebeu o pedido de remarcação: pode reagendar
   if (catLead === 'cliente' || catLead === 'fechamento') { const ultL = msgs[msgs.length - 1]; if (ultL) { estado.respondidas[conv.id] = ultL.id; salvar(); } log({ ev: 'nao_fala_' + catLead, conversa: conv.id, nome: conv.nome_contato, etapa: ctx.negocio?.etapa, closer: ctx.negocio?.closer }); return; } // já fechou ou está fechando: quem fala é o closer
   if (sem.ativo && semIdx.pronto) { try { const txtL = msgs.filter(m => m.direcao === 'entrada').slice(-3).map(m => m.conteudo || estado.transcricoes[m.id] || '').join(' ').trim(); if (txtL) embTurno[conv.id] = await sem.vetor(txtL); } catch { } } // sentido das últimas falas do lead
-  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '') + (catLead === 'nutrir' ? NOTA_NUTRIR(ctx) : '') + (catLead === 'giovanna' ? NOTA_GIO(conv.contact_id) : '') + (catLead !== 'giovanna' && estado.perdidos_david?.[conv.contact_id] ? NOTA_PERDIDO() : '') + blocoBlackXmas(); // as contas já conhecidas entram pelo montarPrompt
+  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '') + (catLead === 'nutrir' ? NOTA_NUTRIR(ctx) : '') + (catLead === 'giovanna' ? NOTA_GIO(conv.contact_id) : '') + (catLead !== 'giovanna' && estado.perdidos_david?.[conv.contact_id] ? NOTA_PERDIDO() : '') + (catLead === 'giovanna' || (!TESTE && conv.numero_id === await numeroDavidId()) ? blocoBlackXmas() : ''); // Black Christmas só na Giovanna e no número pessoal do David // as contas já conhecidas entram pelo montarPrompt
   const daFila = leadDaFila(conv.telefone);
   if (daFila && !SIMULAR) await planilha({ tipo: 'resposta', telefone: conv.telefone, id_crm: daFila['ID CRM'], nome: daFila.Nome, empresa: daFila.Empresa, mensagem: (ult.conteudo || estado.transcricoes[ult.id] || '[' + ult.tipo + ']').slice(0, 500), quem: 'lead', status: 'recebido' });
   const textoConv = msgs.map(m => m.conteudo || '').join(' ') + ' ' + (ctx.campos?.['Link da loja'] || '');

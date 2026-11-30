@@ -22,7 +22,7 @@ Nunca inventar data de corte do Mercado Livre, percentual de crescimento do Nata
 | Frente | Público | Abordagem |
 |---|---|---|
 | SDR (Oráculo) | leads novos e do funil SDR com dor clara | conversa normal; Black Christmas entra como a razão de começar agora, perto do convite para a reunião |
-| Giovanna (número dela) | quase fecharam, ex-clientes inativos, perdidos | "o Natal é a segunda chance do ano": retoma a dor e oferece estruturar o Natal |
+| Giovanna e número pessoal do David | só perdidos sem grana dos últimos 2 meses (ninguém mais) | "o Natal é a segunda chance do ano": retoma a dor e oferece estruturar o Natal |
 | Closers | negócios em apresentação/negociação | o closer usa a condição no fechamento; o Oráculo só nutre (case, novidade), sem falar de preço |
 | Venda direta (até 7 mil) | lead pequeno | consultoria com a condição de fim de mês, link só quando ele pedir |
 
@@ -44,7 +44,17 @@ Nunca inventar data de corte do Mercado Livre, percentual de crescimento do Nata
 - Giovanna: abertura leve "Oi, nome?" e SPIN; no máximo 15 por dia.
 - Uma mensagem de lembrete do prazo só para quem demonstrou interesse, na véspera do fim da condição.
 
+## A oferta (definida pelo David em 30/11)
+- **4 meses de consultoria.**
+- **Bônus:** aula de Liderança e Gestão Empresarial.
+- **Sem cartão de crédito:** Pix parcelado pelo **VallePay**. Entrada hoje e o restante em Pix a cada 7, 10 ou 15 dias (o cliente escolhe), **7 Pix no total**, o último **até 7 dias antes do último encontro**.
+- **Com desconto** sobre o preço normal (valor configurado em BLACK_XMAS_TOTAL).
+- **Por que quase ninguém faz:** parcelar no Pix, sem cartão, terminando de pagar antes de terminar o serviço, é a Place2u assumindo o risco junto com o cliente; e o bônus cuida de quem toca o negócio, não só da conta.
+- **Onde vale:** só nas conversas da **Giovanna** e do **número pessoal do David** (retomada de perdidos). SDR geral e closers não usam.
+- **Fechamento:** quando o cliente quer fechar, a IA passa para a Giovanna/David, que geram o pagamento no VallePay. A IA não gera link.
+- Calendário dos Pix calculado pelo sistema (`black-christmas.mjs`): ex.: R$ 4.800 com 25% de entrada = R$ 1.200 hoje + 6 Pix de R$ 600 a cada 15 dias.
+
 ## O que ainda falta definir (o David decide)
-1. A condição: desconto, bônus ou parcelamento (por produto: consultoria e assessoria).
+1. O valor do pacote de 4 meses (BLACK_XMAS_TOTAL) e a entrada (BLACK_XMAS_ENTRADA: 25% ou R$ 250?).
 2. A data final da oferta (BLACK_XMAS_ATE).
 3. Se há limite de vagas real.

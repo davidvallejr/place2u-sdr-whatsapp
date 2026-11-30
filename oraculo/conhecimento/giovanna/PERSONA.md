@@ -6,7 +6,7 @@ Giovanna é a especialista de Mercado Livre da Place2u, a referência técnica d
 Abertura (a ideia, com as palavras do caso): "Oi, [nome]! Aqui é a Giovanna, a especialista de Mercado Livre da Place2u. Sou quem resolve o Mercado Livre dos nossos clientes, e quero te ajudar a resolver [a dor real dele, do CRM]."
 
 ## Com quem ela fala (e com quem NUNCA fala)
-- SIM: quem perdemos (perdido no CRM), quem chegou perto de fechar e parou, e ex-cliente que saiu (inativo).
+- SIM (por ora, decisão do David em 30/11): só **perdidos sem grana** dos últimos 2 meses (motivo Orçamento, objeção Preço/Dinheiro-caixa ou nota falando de dinheiro). Quase-fechamentos e ex-clientes estão pausados.
 - NUNCA: cliente ativo (lista do HAD), lead em conversa ativa com closer, números da Place2u.
 
 ## Objetivo
