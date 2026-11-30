@@ -51,7 +51,7 @@ Nunca inventar data de corte do Mercado Livre, percentual de crescimento do Nata
 - **Com desconto** sobre o preço normal (valor configurado em BLACK_XMAS_TOTAL).
 - **Por que quase ninguém faz:** parcelar no Pix, sem cartão, terminando de pagar antes de terminar o serviço, é a Place2u assumindo o risco junto com o cliente; e o bônus cuida de quem toca o negócio, não só da conta.
 - **Onde vale:** só nas conversas da **Giovanna** e do **número pessoal do David** (retomada de perdidos). SDR geral e closers não usam.
-- **Fechamento:** quando o cliente quer fechar, a IA passa para a Giovanna/David, que geram o pagamento no VallePay. A IA não gera link.
+- **Fechamento (30/11, modo fim de mês):** perguntas estratégicas ousadas e fechamento assumido ("7, 10 ou 15 dias?"). Quando o cliente aceita, o David recebe na hora um alerta "💰 BLACK CHRISTMAS fechando". Com BLACK_XMAS_PIX_CHAVE no .env, a própria IA manda a chave Pix da entrada; sem ela, diz que o Pix chega em instantes e o time manda pelo VallePay.
 - Calendário dos Pix calculado pelo sistema (`black-christmas.mjs`): ex.: R$ 4.800 com 25% de entrada = R$ 1.200 hoje + 6 Pix de R$ 600 a cada 15 dias.
 
 ## Valores no ar (definidos pelo David em 30/11)
