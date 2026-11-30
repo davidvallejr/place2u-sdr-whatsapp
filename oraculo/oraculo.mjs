@@ -2164,7 +2164,7 @@ function blocoBlackXmas() {
   return `\n## BLACK CHRISTMAS (válida até ${BX.br(ate)}): a oferta de fim de novembro para estruturar o Natal
 A condição (cite com estas palavras e estes números, sem inventar outros): ${BX.textoCondicao({ total, entrada: ent, ate })}
 Por que é diferente: quase ninguém no mercado faz assim, porque parcelar no Pix sem cartão, com o último pagamento antes de terminar o serviço, é a gente assumindo o risco junto com ele; e o bônus de Liderança e Gestão Empresarial cuida de quem toca o negócio, não só da conta.
-O que ele leva (explique ANTES de qualquer número, ligado à dor dele): ${PLACEPRIME}\nOrdem obrigatória: 1º o valor e a entrega da PlacePrime (o que muda na conta dele), 2º os valores da condição. Nunca abra com preço. Quem está nesta conversa foi perdido por falta de dinheiro: a condição foi feita para isso. Apresente cedo (na 1ª ou 2ª resposta); as duas artes (entrega e valores) vão automaticamente quando tu falar da condição, não descreva imagem. Como usar: depois de entender a dor (SPIN), apresente como a forma de entrar no Natal estruturado sem apertar o caixa. Urgência real: o prazo de ${BX.br(ate)} e o tempo que anúncio e estoque levam até o Natal. MODO FECHAMENTO DE FIM DE MÊS (o David pediu: ousado, estratégico, fazer pagar hoje):
+O que ele leva (explique ANTES de qualquer número, ligado à dor dele): ${PLACEPRIME}\nOrdem obrigatória: 1º o valor e a entrega da PlacePrime (o que muda na conta dele), 2º os valores da condição. Nunca abra com preço. SPIN ANTES DA OFERTA (regra do David): primeiro Situação (como foi a Black), Problema (o que travou), Implicação (quanto fica na mesa se o Natal repetir, com os números DELE) e Necessidade (ele mesmo diz o que precisa). Só depois que ele admitir a dor e a necessidade, apresente a PlacePrime e a condição. Uma pergunta por mensagem, curta; se ele já trouxe a dor espontaneamente, pule etapas. Se ele perguntar o preço antes, responda que já mostra e faça 1 pergunta de implicação antes. Muitos aqui foram perdidos por falta de dinheiro: a condição foi feita para isso. As duas artes (entrega e valores) vão automaticamente quando tu falar da condição, não descreva imagem. Como usar: depois de entender a dor (SPIN), apresente como a forma de entrar no Natal estruturado sem apertar o caixa. Urgência real: o prazo de ${BX.br(ate)} e o tempo que anúncio e estoque levam até o Natal. MODO FECHAMENTO DE FIM DE MÊS (o David pediu: ousado, estratégico, fazer pagar hoje):
 - Perguntas estratégicas audaciosas, uma por mensagem, com respeito (nunca ofender nem diminuir a pessoa): "Se o teu Natal for igual à tua Black, tu fecha o ano no azul?"; "Chuta um número: quanto ficou na mesa na Black por anúncio fraco ou falta de estoque?"; "Tirando o dinheiro, o que te impede de começar hoje?"; "Se a entrada se pagar com poucas vendas a mais no Natal, tu começa hoje?" (só faça a conta com números que ELE deu: entrada ÷ lucro por pedido = pedidos pra pagar).
 - Fechamento assumido, sem pedir licença: depois do valor e dos números, pergunte a escolha, não o sim: "Tu prefere as parcelas a cada 7, 10 ou 15 dias?" ou "Te mando o Pix da entrada agora pra gente já marcar teu diagnóstico essa semana?".
 - Objeção de dinheiro: a condição foi feita para isso (20% de entrada, parcela abaixo de R$ 600, sem cartão); se ainda não cabe, pergunte quanto cabe por quinzena e passe para humano, sem inventar outra condição.
@@ -2236,12 +2236,11 @@ async function bxSemResposta(previa = false) {
 // Nunca: cliente ativo (HAD), número nosso, opt-out, negócio aberto/ganho, motivo "não quer/fechou com outro", conversa nos últimos 3 dias, quem já recebeu.
 // Só no dia BX_DISPARO_DIA, até BX_DISPARO_ATE_H; no máximo BX_DISPARO_MAX. Cada número no máximo 1 a cada BX_DISPARO_GAP_NUM_S segundos.
 let bxDisparoRodando = false;
-function legendaDisparoBX(nome, quem, sg) {
-  const c = bxCalendario(), ent = +env.BLACK_XMAS_ENTRADA, pn = primeiroNomeDe(nome || ''), ok = /^[A-Za-zÀ-ú]{2,15}$/.test(pn), n = ok ? pn[0].toUpperCase() + pn.slice(1).toLowerCase() + ', ' : '';
+function legendaDisparoBX(nome, quem, sg) { // SPIN primeiro (pedido do David): abre com Situação/Problema; a oferta só vem depois que ele responder
+  const pn = primeiroNomeDe(nome || ''), ok = /^[A-Za-zÀ-ú]{2,15}$/.test(pn), n = ok ? pn[0].toUpperCase() + pn.slice(1).toLowerCase() + ', ' : '';
   const eu = quem === 'gio' ? 'aqui é a Giovanna, especialista de Mercado Livre da Place2u' : 'aqui é o David, da Place2u';
-  const gancho = sg ? 'Sei que na época o investimento pesou, então' : 'Lembrei de ti e';
-  const hoje = env.BLACK_XMAS_ATE === diaSP(Date.now()) ? 'Vale só até hoje à meia-noite.' : `Vale até ${BX.br(env.BLACK_XMAS_ATE)}.`;
-  return `${n}${eu}. ${gancho} abri uma condição de Natal pra quem já conversou com a gente: 4 meses da Consultoria PlacePrime (diagnóstico da tua conta, plano de Natal e no mínimo 2 encontros por mês com especialista) com ${ent < 1 ? Math.round(ent * 100) + '%' : 'R$ ' + BX.reaisCurto(ent)} de entrada e o resto em ${c.datas.length - 1}x de R$ ${BX.reaisCurto(c.datas[1].valor)} no Pix, sem cartão e sem juros. ${hoje} Faz sentido pra ti?${env.BLACK_XMAS_LINK ? ` Se já quiser garantir, é por aqui: ${env.BLACK_XMAS_LINK}` : ''}`;
+  const perguntas = ['como foi a tua Black Friday? Vendeu o que tu esperava ou ficou abaixo?', 'como ficou tua Black Friday no Mercado Livre? O que mais travou: anúncio, estoque, preço ou Ads?', 'a Black Friday passou: como foi pra ti? Bateu a meta ou ficou dinheiro na mesa?'];
+  return `${n}${eu}. Rapidinho: ${perguntas[Math.abs([...String(nome || '')].reduce((h, c) => h * 31 + c.charCodeAt(0) | 0, 7)) % perguntas.length]}`;
 }
 async function bxDisparo(previa = 0) {
   if (!previa && (env.BX_DISPARO !== 'sim' || MODO_MANUAL || SIMULAR || bxDisparoRodando || !bxAtiva() || diaSP(Date.now()) !== env.BX_DISPARO_DIA || agoraSP().getHours() >= (+env.BX_DISPARO_ATE_H || 22) || estado.risco?.nivel)) return;
@@ -2268,12 +2267,12 @@ async function bxDisparo(previa = 0) {
       estado.bx_disparo[d.contact_id] = { t: Date.now(), deal: d.id, numero: n.id, sg: d.sg, status: 'enviando' }; salvar();
       try {
         let convId = daCasa?.id;
-        if (!convId) { const res = await crm({ numero_id: n.id, telefone: tel, contact_id: ct.id, texto: leg }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; convId = res?.conversa_id; if (convId) { await new Promise(r => setTimeout(r, 8000)); await enviarMidia(convId, arteBlackXmas(), ''); } }
-        else await enviarMidia(convId, arteBlackXmas(), leg);
+        if (!convId) { const res = await crm({ numero_id: n.id, telefone: tel, contact_id: ct.id, texto: leg }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; convId = res?.conversa_id; }
+        else { const res = await crm({ conversa_id: convId, texto: leg }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; }
         ultimoNum[n.id] = Date.now(); feitos++;
-        Object.assign(estado.bx_disparo[d.contact_id], { status: 'enviado', conversa: convId || null }); if (convId) (estado.bx_arte ||= {})[convId] = Date.now(); salvar();
+        Object.assign(estado.bx_disparo[d.contact_id], { status: 'enviado', conversa: convId || null, spin: true }); salvar();
         participou({ contact_id: ct.id, telefone: tel }, 'Black Christmas (disparo)');
-        POST('interactions', { user_id: sessao.user_id, contact_id: ct.id, deal_id: d.id, type: 'note', content: escHtml(`🎄 Black Christmas enviada pelo número ${n.nome}: "${leg}"`) }).catch(() => {});
+        POST('interactions', { user_id: sessao.user_id, contact_id: ct.id, deal_id: d.id, type: 'note', content: escHtml(`🎄 Black Christmas (abertura SPIN) pelo número ${n.nome}: "${leg}"`) }).catch(() => {});
         log({ ev: 'bx_disparo', contato: ct.id, numero: n.nome, sg: d.sg, feitos });
       } catch (e) { estado.bx_disparo[d.contact_id].status = 'erro'; salvar(); log({ ev: 'erro_bx_disparo', contato: ct.id, numero: n.nome, erro: String(e).slice(0, 200) }); if (/ritmo/.test(String(e))) await new Promise(r => setTimeout(r, 60_000)); }
     }

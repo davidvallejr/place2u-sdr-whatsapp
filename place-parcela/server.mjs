@@ -19,7 +19,7 @@ const CFG = {
   total: +env.PP_TOTAL || 4800, entrada: +env.PP_ENTRADA || 0.2, pix: +env.PP_PIX || 8, meses: +env.PP_MESES || 4,
   ate: env.PP_ATE || '2026-11-30', atendeAte: env.PP_ATENDE_ATE || env.PP_ATE || '2026-11-30',
   chave: env.PP_PIX_CHAVE || '', nome: env.PP_PIX_NOME || 'PLACE2U', cidade: env.PP_PIX_CIDADE || 'SANTOS',
-  mp: env.MP_ACCESS_TOKEN || '', mpSegredo: env.MP_WEBHOOK_SECRET || '', senha: env.ADMIN_SENHA || '',
+  mp: env.MP_ACCESS_TOKEN || '', whats: (env.PP_WHATS || '5513997559198').replace(/\D/g, ''), mpSegredo: env.MP_WEBHOOK_SECRET || '', senha: env.ADMIN_SENHA || '',
   dados: env.PP_DADOS || path.join(HERE, 'dados'), alertas: env.PP_ALERTAS || path.join(HERE, '..', 'oraculo', 'pedidos'),
 };
 fs.mkdirSync(path.join(CFG.dados, 'comprovantes'), { recursive: true });
@@ -117,6 +117,7 @@ if(r.token)location.href='${CFG.base}/c/'+r.token;else{document.getElementById('
 function paginaCarne(c) {
   return pagina('Teu carnê · Place Parcela', `<h1>Oi, ${esc(c.nome.split(' ')[0])}!</h1><p class="sub">Teu carnê da Consultoria PlacePrime: entrada e ${c.parcelas.length - 1} Pix a cada ${c.intervalo} dias, sem cartão.</p>
 <div class="card oferta" id="pagar">Carregando o teu Pix...</div>
+<div class="card"><a class="btn" style="background:#25D366" target="_blank" rel="noopener" href="https://wa.me/${CFG.whats}?text=${encodeURIComponent(`Oi David! Sou ${c.nome}${c.loja ? ' (' + c.loja + ')' : ''} e fechei a Consultoria PlacePrime na Black Christmas. Meu carnê: ${CFG.url}${CFG.base}/c/${c.token} . Vou mandar o comprovante da entrada aqui.`)}">Mandar o comprovante no WhatsApp do David</a></div>
 <div class="card"><h2 style="margin-top:0">Tuas parcelas</h2><table id="tab"></table></div>
 <script>const T='${c.token}',B='${CFG.base}';let ultimo='';
 async function carregar(){const r=await fetch(B+'/api/c/'+T).then(r=>r.json()).catch(()=>null);if(!r)return;
