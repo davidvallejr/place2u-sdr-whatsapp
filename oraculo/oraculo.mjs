@@ -2060,6 +2060,57 @@ async function remarcarPerdidas(previa = false) {
   try { await enviar({ ...conv, nome_contato: conv.nome_contato || item.nome }, [txt], 'proativo'); marcar('enviado', { texto: txt }); anotar(conv, `Remarcação pedida pelo Oráculo (reunião de ${dia} não aconteceu): "${txt}"`, { chave: `remarcar|${item.id}`, deal: item.deal_id }); log({ ev: 'remarcacao_enviada', nome: item.nome, closer: item.closer, atividade: item.id }); }
   catch (e) { if (!e.ritmo) { marcar('erro', { erro: String(e).slice(0, 150) }); log({ ev: 'erro_remarcacao', nome: item.nome, erro: String(e).slice(0, 150) }); } }
 }
+// ---------- Giovanna (número próprio): a especialista de Mercado Livre reabre perdidos, quase-fechamentos e ex-clientes inativos ----------
+// Nunca cliente ativo (HAD), nunca número da Place2u, nunca conversa ativa com closer. Abertura personalizada (dor do CRM) e SPIN até a decisão;
+// quando o cliente quer fechar ou pede proposta/valor, vira tarefa no CRM para a Giovanna humana (sem preço inventado, sem reunião com closer).
+const PERSONA_GIO = () => { try { return fs.readFileSync(path.join(CONH, 'giovanna', 'PERSONA.md'), 'utf8'); } catch { return ''; } };
+let gioCache = { t: 0, n: null };
+async function numeroGiovanna() { if (Date.now() - gioCache.t < 10 * 60_000) return gioCache.n; try { const ns = await GET('whatsapp_numeros?select=id,nome,telefone,estado&ativo=eq.true'); gioCache = { t: Date.now(), n: ns.find(n => /giovan/i.test(n.nome || '')) || null }; } catch { } return gioCache.n; }
+const NOTA_GIO = () => `\n## IDENTIDADE NESTA CONVERSA (prioridade sobre qualquer outra instrução de identidade e de objetivo)\nVocê NÃO é o David nem SDR: é a Giovanna. Siga esta persona e estas regras:\n${PERSONA_GIO()}\nREGRAS DE ESCRITA: sempre português do Brasil; trate por "tu"; nunca cite termos internos (CRM, etapa, funil, negociação em aberto, proposta pendente, nomes internos de produto como "Shopee Performance" ou "Assessoria Performance", SPIN, Situação, Problema, Implicação) nem diga que viu algo "no sistema"; fale da dor com as palavras do cliente, como quem lembra da conversa; não repita faixa de faturamento nem de número de funcionários ao pé da letra. Nesta conversa não existe reunião com closer (agendamento = null). Quando ele quiser fechar, pedir proposta ou valor: diga que monta a proposta dele agora e acao = humano.`;
+const MOTIVO_NAO = /fechou com outr|n[aã]o (quer|tem interesse|deseja)|pediu (pra|para) n[aã]o|n[aã]o (entrar|chamar) mais|desist|faleceu|encerrou a (empresa|loja)|golpe|spam/i;
+async function alvosGiovanna() { // em ordem: quase fecharam (parados 7+ dias em negociação/aceite/pagamento) → ex-clientes inativos → perdidos mais recentes
+  const est = Object.fromEntries((await GET('funnel_stages?select=id,name,funnels(name)')).map(s => [s.id, { n: s.name, f: s.funnels?.name || '' }]));
+  const desde = new Date(Date.now() - 150 * 864e5).toISOString();
+  const ds = await GETTodos(`deals?select=id,title,status,stage_id,responsible,contact_id,loss_notes,updated_at,won_at,notes&contact_id=not.is.null&updated_at=gte.${desde}`);
+  const ganhosAntigos = await GETTodos('deals?select=id,title,contact_id,won_at,notes,responsible&status=eq.won&contact_id=not.is.null');
+  const abertoPorContato = new Set(ds.filter(d => d.status === 'open').map(d => d.contact_id)), ganhoPorContato = new Set(ganhosAntigos.map(d => d.contact_id));
+  const quase = ds.filter(d => d.status === 'open' && !ganhoPorContato.has(d.contact_id) && /closer/i.test(est[d.stage_id]?.f || '') && /aceite|pagamento|negocia/i.test(est[d.stage_id]?.n || '') && Date.now() - Date.parse(d.updated_at) > 7 * 864e5).map(d => ({ ...d, tipo: 'quase fechou', etapa: est[d.stage_id]?.n }));
+  const exClientes = ganhosAntigos.filter(d => !abertoPorContato.has(d.contact_id)).map(d => ({ ...d, tipo: 'ex-cliente' }));
+  const perdidos = ds.filter(d => d.status === 'lost' && !ganhoPorContato.has(d.contact_id) && !abertoPorContato.has(d.contact_id) && !MOTIVO_NAO.test(d.loss_notes || '')).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).map(d => ({ ...d, tipo: 'perdido' }));
+  const vistos = new Set(), out = []; for (const d of [...quase, ...exClientes, ...perdidos]) { if (vistos.has(d.contact_id)) continue; vistos.add(d.contact_id); out.push(d); }
+  return out;
+}
+const SCHEMA_GIO = JSON.stringify({ type: 'object', additionalProperties: false, properties: { mensagem: { type: 'string', description: 'a primeira mensagem da Giovanna: até 350 caracteres, se apresentando como a especialista de Mercado Livre da Place2u, retomando a dor real dele (do CRM) e terminando com UMA pergunta de Situação ou Problema (SPIN). Sem preço, sem link, sem reunião' }, pular: { type: 'boolean', description: 'true se pelos dados ele não deve ser abordado (pediu para não ser chamado, fechou com outro, sem perfil)' }, motivo: { type: 'string' } }, required: ['mensagem', 'pular', 'motivo'] });
+async function campanhaGiovanna(previa = 0) {
+  if (!previa && (env.GIOVANNA_CAMPANHA !== 'sim' || MODO_MANUAL || !janelaFunil(agoraSP()))) return;
+  const gio = await numeroGiovanna(); if (!gio || (!previa && gio.estado !== 'open')) return;
+  estado.giovanna ||= {}; const hoje = diaSP(Date.now()), feitosHoje = Object.values(estado.giovanna).filter(x => x.dia === hoje && x.status === 'enviado').length;
+  if (!previa && (feitosHoje >= (+env.GIOVANNA_MAX_DIA || 15) || Date.now() - (estado.giovanna_ultimo || 0) < (+env.GIOVANNA_GAP_MIN || 8) * 60_000)) return; // número novo: devagar
+  if (!previa) { estado.giovanna_ultimo = Date.now(); salvar(); }
+  let mostrados = 0;
+  for (const d of await alvosGiovanna()) {
+    if (estado.giovanna[d.contact_id]) continue;
+    const [ct] = await GET(`contacts?select=id,name,phone,email&id=eq.${d.contact_id}`).catch(() => []); if (!ct?.phone) continue;
+    const tel = normTel(ct.phone); if (!TEL_BR.test(tel) || ignorado(tel) || await numeroNosso(tel) || optOutado(tel) || ehCliente({ contact_id: ct.id, telefone: tel, email: ct.email })) continue; // cliente ativo (HAD) e números nossos: nunca
+    const convs = await GET(`whatsapp_conversas?select=id,ultima_mensagem_em&contact_id=eq.${ct.id}&order=ultima_mensagem_em.desc&limit=3`).catch(() => []);
+    if (convs.some(c => c.ultima_mensagem_em && Date.now() - Date.parse(c.ultima_mensagem_em) < 7 * 864e5)) continue; // conversa ativa (closer/SDR): não atravessa
+    const [cf, notas] = await Promise.all([GET(`custom_field_values?select=value,custom_fields(name)&entity_id=eq.${d.id}`).catch(() => []), GET(`interactions?select=type,content,created_at&deal_id=eq.${d.id}&type=eq.note&order=created_at.desc&limit=4`).catch(() => [])]);
+    const campos = Object.fromEntries(cf.filter(v => v.value && v.custom_fields?.name).map(v => [v.custom_fields.name, String(v.value).slice(0, 200)]));
+    const [c1] = escolherCases(`${campos['Nicho em que atua'] || ''} ${campos.DOR || ''} ${d.title}`, campos['Nicho em que atua'] || '', 'Mercado Livre', 1);
+    const prompt = `${NOTA_GIO()}\n\n## Para quem é\nNome: ${ct.name} · Negócio: ${d.title} · Situação: ${d.tipo}${d.etapa ? ' (parou em ' + d.etapa + ')' : ''} · Especialista que atendeu: ${d.responsible || '—'}\nCampos do CRM: ${JSON.stringify(campos)}\nMotivo da perda: ${d.loss_notes || '—'}\nNotas: ${String(d.notes || '').slice(0, 400)} ${notas.map(n => semTags(n.content)).join(' / ').slice(0, 600)}\nCase real que pode citar (meia frase, só se encaixar): ${c1 ? `${c1.anonimo ? 'um cliente nosso de ' + c1.nicho : c1.cliente} no ${c1.canal}: ${c1.resultado || c1.conquista}` : 'nenhum'}\n\nEscreva a PRIMEIRA mensagem da Giovanna para ele. Responda só o JSON.`;
+    let r; try { r = await gerarA(prompt, { schema: SCHEMA_GIO }); } catch (e) { log({ ev: 'erro_giovanna', contato: ct.id, erro: String(e).slice(0, 150) }); return; }
+    const txt = semTravessao(String(r.mensagem || '').trim());
+    if (previa) { console.log(`\n=== ${d.tipo.toUpperCase()} · ${ct.name} (${d.title})${r.pular ? ' · PULARIA: ' + r.motivo : ''}\n  » ${txt}`); if (++mostrados >= previa) return; continue; }
+    estado.giovanna[d.contact_id] = { dia: hoje, t: Date.now(), deal: d.id, tipo: d.tipo, status: r.pular || !txt ? 'pulado' : 'enviando' }; salvar();
+    if (r.pular || !txt) { log({ ev: 'giovanna_pulou', contato: ct.id, motivo: r.motivo }); continue; }
+    try { const res = await crm({ numero_id: gio.id, telefone: tel, contact_id: ct.id, texto: txt }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; estado.giovanna[d.contact_id].status = 'enviado'; salvar();
+      participou({ contact_id: ct.id, telefone: tel }, 'Giovanna (reativação)');
+      POST('interactions', { user_id: sessao.user_id, contact_id: ct.id, deal_id: d.id, type: 'note', content: escHtml(`🔁 Giovanna (Oráculo) retomou o contato (${d.tipo}): "${txt}"`) }).catch(() => {});
+      log({ ev: 'giovanna_abertura', contato: ct.id, tipo: d.tipo, texto: txt.slice(0, 300) }); }
+    catch (e) { estado.giovanna[d.contact_id].status = 'erro'; salvar(); log({ ev: 'erro_giovanna_envio', contato: ct.id, erro: String(e).slice(0, 150) }); }
+    return; // um por rodada
+  }
+}
 // Aviso no buraco: quando abre um horário livre de 1 h ou mais (seg–sex), o closer recebe as jogadas para usar AGORA. No máximo 2 por dia.
 async function buracosRodada() {
   if (env.BURACOS_AVISO === 'nao') return; // menos mensagens para o time
@@ -2313,10 +2364,11 @@ async function tratar(conv, msgsPre) {
   if (!TESTE && !conv.contact_id) await garantirContato(conv, null, false).catch(e => log({ ev: 'erro_contato', conversa: conv.id, erro: String(e).slice(0, 150) })); // conversa sem vínculo: se o contato já existe (pelo telefone), entra no contexto; criar fica para a hora do envio
   const ctx = TESTE ? { nome: conv.nome_contato, telefone: conv.telefone } : await contextoLead(conv);
   let catLead = TESTE ? 'sdr' : categoriaLead(ctx);
+  { const gio = TESTE ? null : await numeroGiovanna(); if (gio && conv.numero_id === gio.id) { if (ehCliente({ conversa_id: conv.id, contact_id: conv.contact_id, telefone: conv.telefone })) { const ultG = msgs[msgs.length - 1]; if (ultG) { estado.respondidas[conv.id] = ultG.id; salvar(); } log({ ev: 'giovanna_cliente_ativo', conversa: conv.id }); return; } catLead = 'giovanna'; } } // número da Giovanna: a especialista conduz (cliente ativo: nunca)
   if (catLead === 'nutrir') { try { if (JSON.parse(fs.readFileSync(REMARCAR_ARQ, 'utf8')).some(x => x.contact_id === conv.contact_id && x.estado === 'enviado')) catLead = 'sdr'; } catch { } } // recebeu o pedido de remarcação: pode reagendar
   if (catLead === 'cliente' || catLead === 'fechamento') { const ultL = msgs[msgs.length - 1]; if (ultL) { estado.respondidas[conv.id] = ultL.id; salvar(); } log({ ev: 'nao_fala_' + catLead, conversa: conv.id, nome: conv.nome_contato, etapa: ctx.negocio?.etapa, closer: ctx.negocio?.closer }); return; } // já fechou ou está fechando: quem fala é o closer
   if (sem.ativo && semIdx.pronto) { try { const txtL = msgs.filter(m => m.direcao === 'entrada').slice(-3).map(m => m.conteudo || estado.transcricoes[m.id] || '').join(' ').trim(); if (txtL) embTurno[conv.id] = await sem.vetor(txtL); } catch { } } // sentido das últimas falas do lead
-  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '') + (catLead === 'nutrir' ? NOTA_NUTRIR(ctx) : ''); // as contas já conhecidas entram pelo montarPrompt
+  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '') + (catLead === 'nutrir' ? NOTA_NUTRIR(ctx) : '') + (catLead === 'giovanna' ? NOTA_GIO() : ''); // as contas já conhecidas entram pelo montarPrompt
   const daFila = leadDaFila(conv.telefone);
   if (daFila && !SIMULAR) await planilha({ tipo: 'resposta', telefone: conv.telefone, id_crm: daFila['ID CRM'], nome: daFila.Nome, empresa: daFila.Empresa, mensagem: (ult.conteudo || estado.transcricoes[ult.id] || '[' + ult.tipo + ']').slice(0, 500), quem: 'lead', status: 'recebido' });
   const textoConv = msgs.map(m => m.conteudo || '').join(' ') + ' ' + (ctx.campos?.['Link da loja'] || '');
@@ -2346,6 +2398,7 @@ async function tratar(conv, msgsPre) {
     try { const r2 = await gerarA(prompt + ' REGRA ABSOLUTA: NÃO confirme reunião ainda. Antes, faça UMA pergunta curta para qualificar o que falta (quem decide junto, quando quer começar se fizer sentido, ou o compromisso: "se o especialista te mostrar um caminho que faça sentido, tu tem condição de começar ainda este mês?"). agendamento = null.', { schema: SCHEMA }); if (r2?.mensagens?.[0]) r = { ...r2, agendamento: null }; else r = { ...r, agendamento: null }; } catch { r = { ...r, agendamento: null }; } }
   if (r.classificacao && r.classificacao !== 'indefinido') { (estado.temp ||= {})[conv.id] = { c: r.classificacao, q: r.qualificacao?.temperatura || null, t: Date.now() }; }
   if (catLead === 'nutrir') r = { ...r, agendamento: null, venda: null, ligacao: null }; // nutrição: o especialista conduz
+  if (catLead === 'giovanna') { r = { ...r, agendamento: null, venda: null, ligacao: null }; if ((r.acao === 'humano' || /proposta|quanto custa|valor|pre[cç]o|fechar|contratar|como pago/i.test(String(ult?.conteudo || ''))) && Date.now() - ((estado.gio_tarefa ||= {})[conv.id] || 0) > 24 * 3600_000) { estado.gio_tarefa[conv.id] = Date.now(); salvar(); try { const cl = await carregarClosers(), g = cl.todos.find(x => /giovan/i.test(x.name || '')); await POST('activities', { user_id: sessao.user_id, type: 'task', title: `Giovanna: ${ctx.nome || conv.nome_contato} quer proposta/fechar`, date_time: new Date(Date.now() + 15 * 60_000).toISOString(), responsible: g?.name || 'David do valle', status: 'pending', contact_id: conv.contact_id || null, deal_id: ctx.negocio_id || null, notes: `Conversa no número da Giovanna. Último pedido: "${String(ult?.conteudo || '').slice(0, 300)}"` }); log({ ev: 'giovanna_quer_fechar', conversa: conv.id }); } catch (e) { log({ ev: 'erro_giovanna_tarefa', erro: String(e).slice(0, 150) }); } } }
   if (r.pausa && r.acao === 'aguardar' && (r.mensagens || [])[0]?.trim()) r = { ...r, acao: 'responder' }; // pediu pausa e a frase de combinar a volta está pronta: envia
   { const fala = (ult?.tipo === 'audio' ? estado.transcricoes?.[ult.id] : ult?.conteudo) || '';
     if (!r.ligacao && r.acao !== 'humano' && /\b(me liga|me ligue|pode(m)? (me )?ligar|liga(r)? pra mim|prefiro (falar|conversar) por (liga[cç][aã]o|telefone)|por (liga[cç][aã]o|telefone)|por mensagem n[aã]o (consigo|d[aá])|n[aã]o consigo explicar por (mensagem|aqui)|uma liga[cç][aã]o)\b/i.test(fala))
@@ -2538,7 +2591,7 @@ function anotarFailover(papel, n) { // registra e avisa quando o número em uso 
 async function numeroParaNova() { // conversa NOVA: alterna entre os números abertos (principal e reservas) para dividir o volume e proteger o principal
   const ns = await GET('whatsapp_numeros?select=id,nome,telefone,ativo,estado&ativo=eq.true');
   const abertos = [CFG.numeroNome, ...CFG.numeroReserva].map(o => ns.find(n => norm(n.nome) === norm(o) && n.estado === 'open')).filter(Boolean);
-  if (CFG.numerosTimeAuto) for (const n of ns) if (n.estado === 'open' && !/oficial/i.test(n.nome || '') && !abertos.some(a => a.id === n.id) && !/conexao 1/i.test(norm(n.nome))) abertos.push(n); // números do time (SDRs) que conectaram: dividem as conversas novas (a Conexão 1 é a do frio)
+  if (CFG.numerosTimeAuto) for (const n of ns) if (n.estado === 'open' && !/oficial|giovan/i.test(n.nome || '') && !abertos.some(a => a.id === n.id) && !/conexao 1/i.test(norm(n.nome))) abertos.push(n); // números do time (SDRs) que conectaram: dividem as conversas novas (a Conexão 1 é a do frio)
   if (!abertos.length) return numeroEnvio();
   estado.rr_numero = ((estado.rr_numero || 0) + 1) % abertos.length; return abertos[estado.rr_numero];
 }
@@ -3123,6 +3176,7 @@ async function followups() {
       if (optOutado(conv.telefone)) continue; // pediu para parar
       if (estado.pausas?.[conv.id]) continue; // pediu para falar depois: volta no prazo combinado (retomarPausadas)
       if (estado.followup_espera?.[conv.id]) continue; // o ritmo segurou há pouco: tenta de novo mais tarde
+      { const gio = await numeroGiovanna(); if (gio && conv.numero_id === gio.id) continue; } // conversas da Giovanna têm o ritmo dela
       let f = estado.followups[conv.id] || { n: 0, t: 0 };
       if (f.n >= CFG.cadenciaIntervalos.length || Date.now() - f.t < CFG.followupH * 3600_000) continue; // régua de pausas (CADENCIA_INTERVALOS=1,2,3)
       const msgs = (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=40`)).reverse();
@@ -4633,6 +4687,7 @@ async function rodada() {
   try { await mutiraoAgenda(); } catch (e) { log({ ev: 'erro_mutirao', erro: String(e).slice(0, 150) }); }
   try { await calcularPesosClosers(); } catch (e) { log({ ev: 'erro_pesos', erro: String(e).slice(0, 150) }); }
   try { await remarcarPerdidas(); } catch (e) { log({ ev: 'erro_remarcacao', erro: String(e).slice(0, 150) }); }
+  try { await campanhaGiovanna(); } catch (e) { log({ ev: 'erro_giovanna', erro: String(e).slice(0, 150) }); }
   try { await planilhaOfertas(); } catch (e) { log({ ev: 'erro_planilha_ofertas', erro: String(e).slice(0, 150) }); }
   try { await cadenciaRodada(); } catch (e) { log({ ev: 'erro_cadencia', erro: String(e).slice(0, 150) }); }
   try { await sincronizarCasesOficiais(); } catch (e) { log({ ev: 'erro_cases_oficiais', erro: String(e).slice(0, 150) }); }
@@ -4705,6 +4760,7 @@ async function rodada() {
     if (atv.google_event_id) { const cl = await carregarClosers(), u = cl.todos.find(x => normNome(x.name) === normNome(atv.responsible)); try { if (u?.email) { await FN('google-calendar-sync', { action: 'delete', responsibleEmail: u.email, externalEventId: atv.google_event_id }); console.log('evento da Google Agenda apagado'); } } catch (e) { console.log('Google Agenda:', String(e).slice(0, 120)); } }
     const r = await fetch(`${CFG.url}/rest/v1/activities?id=eq.${id}`, { method: 'DELETE', headers: { ...(await hdr()), Prefer: 'return=representation' } });
     const j = await r.json().catch(() => []); console.log(r.ok && j.length ? `apagada: ${atv.title} (${atv.date_time})` : `não apagou: ${r.status} ${JSON.stringify(j).slice(0, 200)}`); log({ ev: 'reuniao_apagada', atividade: id, titulo: atv.title }); return; }
+  if (flag('--giovanna-previa')) { await campanhaGiovanna(+arg('--giovanna-previa', 3) || 3); const l = await alvosGiovanna(); const c = {}; for (const x of l) c[x.tipo] = (c[x.tipo] || 0) + 1; console.log('\nalvos (antes dos filtros de HAD, conversa ativa e telefone):', c); return; }
   if (flag('--remarcar-previa')) { await remarcarPerdidas(true); let f = []; try { f = JSON.parse(fs.readFileSync(REMARCAR_ARQ, 'utf8')); } catch { } const c = {}; for (const x of f) c[x.estado] = (c[x.estado] || 0) + 1; console.log('fila:', c); return; }
   if (flag('--pesos-closers')) { const r = await calcularPesosClosers(true); for (const d of Object.values(r.det)) console.log(`${d.nome}: ${d.porVenda ? d.porVenda.toFixed(1) + ' reuniões por venda' : 'sem histórico'} · meta ${d.feito ?? '?'} de ${d.meta ?? '?'} · peso ${d.peso}`); return; }
   if (flag('--mutirao-previa')) { await mutiraoAgenda(3); return; }
