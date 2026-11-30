@@ -2076,7 +2076,7 @@ async function alvosGiovanna() { // em ordem: quase fecharam (parados 7+ dias em
   const abertoPorContato = new Set(ds.filter(d => d.status === 'open').map(d => d.contact_id)), ganhoPorContato = new Set(ganhosAntigos.map(d => d.contact_id));
   const quase = ds.filter(d => d.status === 'open' && !ganhoPorContato.has(d.contact_id) && /closer/i.test(est[d.stage_id]?.f || '') && /aceite|pagamento|negocia/i.test(est[d.stage_id]?.n || '') && Date.now() - Date.parse(d.updated_at) > 7 * 864e5).map(d => ({ ...d, tipo: 'quase fechou', etapa: est[d.stage_id]?.n }));
   const exClientes = ganhosAntigos.filter(d => !abertoPorContato.has(d.contact_id)).map(d => ({ ...d, tipo: 'ex-cliente' }));
-  const perdidos = ds.filter(d => d.status === 'lost' && !ganhoPorContato.has(d.contact_id) && !abertoPorContato.has(d.contact_id) && !MOTIVO_NAO.test(d.loss_notes || '')).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).map(d => ({ ...d, tipo: 'perdido' }));
+  const perdidos = ds.filter(d => d.status === 'lost' && Date.now() - Date.parse(d.updated_at) > 7 * 864e5 && !ganhoPorContato.has(d.contact_id) && !abertoPorContato.has(d.contact_id) && !MOTIVO_NAO.test(d.loss_notes || '')).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)).map(d => ({ ...d, tipo: 'perdido' }));
   const vistos = new Set(), out = []; for (const d of [...quase, ...exClientes, ...perdidos]) { if (vistos.has(d.contact_id)) continue; vistos.add(d.contact_id); out.push(d); }
   return out;
 }
@@ -2088,8 +2088,9 @@ async function campanhaGiovanna(previa = 0) {
   if (!previa && (feitosHoje >= (+env.GIOVANNA_MAX_DIA || 15) || Date.now() - (estado.giovanna_ultimo || 0) < (+env.GIOVANNA_GAP_MIN || 8) * 60_000)) return; // número novo: devagar
   if (!previa) { estado.giovanna_ultimo = Date.now(); salvar(); }
   let mostrados = 0;
-  for (const d of await alvosGiovanna()) {
-    if (estado.giovanna[d.contact_id]) continue;
+  const tiposGio = (env.GIOVANNA_TIPOS || 'quase fechou,ex-cliente').split(',').map(x => x.trim());
+  for (const d of (await alvosGiovanna()).filter(x => tiposGio.includes(x.tipo))) {
+    if (estado.giovanna[d.contact_id] || estado.perdidos_david?.[d.contact_id]) continue;
     const [ct] = await GET(`contacts?select=id,name,phone,email&id=eq.${d.contact_id}`).catch(() => []); if (!ct?.phone) continue;
     const tel = normTel(ct.phone); if (!TEL_BR.test(tel) || ignorado(tel) || await numeroNosso(tel) || optOutado(tel) || ehCliente({ contact_id: ct.id, telefone: tel, email: ct.email })) continue; // cliente ativo (HAD) e números nossos: nunca
     const convs = await GET(`whatsapp_conversas?select=id,ultima_mensagem_em&contact_id=eq.${ct.id}&order=ultima_mensagem_em.desc&limit=3`).catch(() => []);
@@ -2111,6 +2112,38 @@ async function campanhaGiovanna(previa = 0) {
     catch (e) { estado.giovanna[d.contact_id].status = 'erro'; salvar(); log({ ev: 'erro_giovanna_envio', contato: ct.id, erro: String(e).slice(0, 150) }); }
     return; // um por rodada
   }
+}
+// ---------- Perdidos pelo número pessoal do David: abertura leve ("Oi, nome?"), depois o SDR conduz (qualifica e agenda) ----------
+// Só perdidos (sem ganho, sem negócio aberto, sem motivo do tipo "fechou com outro/não quer"); nunca cliente ativo (HAD), número nosso, conversa ativa,
+// nem quem a Giovanna já chamou. No máximo PERDIDOS_DAVID_MAX_DIA por dia, 1 a cada PERDIDOS_DAVID_GAP_MIN minutos, seg–sex no horário.
+async function campanhaPerdidosDavid(previa = 0) {
+  if (!previa && (env.PERDIDOS_DAVID !== 'sim' || MODO_MANUAL || estado.risco?.nivel || !janelaFunil(agoraSP()))) return;
+  const ns = await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true').catch(() => []), dav = ns.find(n => /david/i.test(n.nome || '')); if (!dav || (!previa && dav.estado !== 'open')) return;
+  estado.perdidos_david ||= {}; const hoje = diaSP(Date.now()), feitos = Object.values(estado.perdidos_david).filter(x => x.dia === hoje && x.status === 'enviado').length;
+  if (!previa && (feitos >= (+env.PERDIDOS_DAVID_MAX_DIA || 15) || Date.now() - (estado.perdidos_david_ultimo || 0) < (+env.PERDIDOS_DAVID_GAP_MIN || 8) * 60_000)) return;
+  if (!previa) { estado.perdidos_david_ultimo = Date.now(); salvar(); }
+  let mostrados = 0;
+  for (const d of (await alvosGiovanna()).filter(x => x.tipo === 'perdido')) {
+    if (estado.perdidos_david[d.contact_id] || estado.giovanna?.[d.contact_id]) continue;
+    const [ct] = await GET(`contacts?select=id,name,phone,email&id=eq.${d.contact_id}`).catch(() => []); if (!ct?.phone) continue;
+    const tel = normTel(ct.phone); if (!TEL_BR.test(tel) || ignorado(tel) || await numeroNosso(tel) || optOutado(tel) || ehCliente({ contact_id: ct.id, telefone: tel, email: ct.email })) continue;
+    const convs = await GET(`whatsapp_conversas?select=id,ultima_mensagem_em&contact_id=eq.${ct.id}&order=ultima_mensagem_em.desc&limit=3`).catch(() => []);
+    if (convs.some(c => c.ultima_mensagem_em && Date.now() - Date.parse(c.ultima_mensagem_em) < 7 * 864e5)) continue;
+    const pn = primeiroNomeDe(ct.name || ''), txt = /^[A-Za-zÀ-ú]{2,15}$/.test(pn) ? `Oi, ${pn[0].toUpperCase() + pn.slice(1).toLowerCase()}?` : 'Oi, tudo bem?';
+    if (previa) { console.log(`— ${ct.name} (${d.title}) · perdido em ${d.updated_at.slice(0, 10)}${d.loss_notes ? ' · ' + String(d.loss_notes).slice(0, 80) : ''}\n  » ${txt}`); if (++mostrados >= previa) return; continue; }
+    estado.perdidos_david[d.contact_id] = { dia: hoje, t: Date.now(), deal: d.id, status: 'enviando' }; salvar();
+    try { const res = await crm({ numero_id: dav.id, telefone: tel, contact_id: ct.id, texto: txt }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; estado.perdidos_david[d.contact_id].status = 'enviado'; salvar();
+      participou({ contact_id: ct.id, telefone: tel }, 'retomada de perdido (David)'); log({ ev: 'perdido_david_abertura', contato: ct.id, deal: d.id }); }
+    catch (e) { estado.perdidos_david[d.contact_id].status = 'erro'; salvar(); log({ ev: 'erro_perdido_david', contato: ct.id, erro: String(e).slice(0, 150) }); }
+    return;
+  }
+}
+const NOTA_PERDIDO = c => `\n## RETOMADA DE LEAD PERDIDO\nVocê (David) chamou este lead, que foi perdido antes, só com um "Oi". Ao responder, diga em uma frase quem é e por que voltou a chamar (o Natal é a segunda chance do ano e dá para entrar estruturado), puxando a dor que ele tinha (CRM abaixo), e faça UMA pergunta: como está a operação hoje / como foi a Black Friday. Sem cobrar a decisão antiga.`;
+// Black Christmas: oferta de fim de novembro para estruturar o Natal (só com BLACK_XMAS_ATE no futuro; a condição vem de BLACK_XMAS_OFERTA)
+function blocoBlackXmas() {
+  const ate = env.BLACK_XMAS_ATE; if (!ate || Date.now() > Date.parse(ate + 'T23:59:59-03:00')) return '';
+  const dia = ate.split('-').reverse().slice(0, 2).join('/');
+  return `\n## BLACK CHRISTMAS (válida até ${dia}): a oferta de fim de novembro para estruturar o Natal\nIdeia: "o Natal de quem vende se decide agora, não em 20 de dezembro". Use como a razão REAL de começar agora (anúncio leva semanas para ganhar relevância; estoque e Ads precisam de planejamento). Condição: ${env.BLACK_XMAS_OFERTA || 'a condição de fim de mês do especialista (não cite valores; quem detalha é o especialista)'}. Prazo real: até ${dia}. Nunca invente data de corte do Mercado Livre nem crescimento do Natal.`;
 }
 // Aviso no buraco: quando abre um horário livre de 1 h ou mais (seg–sex), o closer recebe as jogadas para usar AGORA. No máximo 2 por dia.
 async function buracosRodada() {
@@ -2188,7 +2221,7 @@ async function dadosDoNegocio(dealId) {
 async function mentorDoNegocio(dealId, { enviar = false, nota = CFG.mentorNota, forcar = false } = {}) {
   const dd = await dadosDoNegocio(dealId), ant = estado.mentor[dealId];
   if (!forcar && ant && ant.assinatura === dd.assinatura && Date.now() - ant.t < 48 * 3600_000) return { ...ant, reaproveitado: true };
-  const prazoBF = Date.now() < Date.parse('2026-11-28T03:00:00Z') ? '27/11' : null;
+  const prazoBF = Date.now() < Date.parse('2026-11-28T03:00:00Z') ? '27/11' : (env.BLACK_XMAS_ATE && Date.now() < Date.parse(env.BLACK_XMAS_ATE + 'T23:59:59-03:00') ? env.BLACK_XMAS_ATE.split('-').reverse().slice(0, 2).join('/') : null);
   const prompt = MENTOR.pedido({ ...dd, agora: agoraSP().toLocaleString('pt-BR'), prazoBF }); participou({ contact_id: dd.deal.contact_id, telefone: dd.conv?.telefone }, 'plano do mentor ao closer');
   const p = await gerarA(prompt, { schema: MENTOR.SCHEMA });
   for (const k of ['mensagem_whatsapp', 'audio_roteiro']) if (p[k]) p[k] = semTravessao(p[k]);
@@ -2369,7 +2402,7 @@ async function tratar(conv, msgsPre) {
   if (catLead === 'nutrir') { try { if (JSON.parse(fs.readFileSync(REMARCAR_ARQ, 'utf8')).some(x => x.contact_id === conv.contact_id && x.estado === 'enviado')) catLead = 'sdr'; } catch { } } // recebeu o pedido de remarcação: pode reagendar
   if (catLead === 'cliente' || catLead === 'fechamento') { const ultL = msgs[msgs.length - 1]; if (ultL) { estado.respondidas[conv.id] = ultL.id; salvar(); } log({ ev: 'nao_fala_' + catLead, conversa: conv.id, nome: conv.nome_contato, etapa: ctx.negocio?.etapa, closer: ctx.negocio?.closer }); return; } // já fechou ou está fechando: quem fala é o closer
   if (sem.ativo && semIdx.pronto) { try { const txtL = msgs.filter(m => m.direcao === 'entrada').slice(-3).map(m => m.conteudo || estado.transcricoes[m.id] || '').join(' ').trim(); if (txtL) embTurno[conv.id] = await sem.vetor(txtL); } catch { } } // sentido das últimas falas do lead
-  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '') + (catLead === 'nutrir' ? NOTA_NUTRIR(ctx) : '') + (catLead === 'giovanna' ? NOTA_GIO(conv.contact_id) : ''); // as contas já conhecidas entram pelo montarPrompt
+  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '') + (catLead === 'nutrir' ? NOTA_NUTRIR(ctx) : '') + (catLead === 'giovanna' ? NOTA_GIO(conv.contact_id) : '') + (catLead !== 'giovanna' && estado.perdidos_david?.[conv.contact_id] ? NOTA_PERDIDO() : '') + blocoBlackXmas(); // as contas já conhecidas entram pelo montarPrompt
   const daFila = leadDaFila(conv.telefone);
   if (daFila && !SIMULAR) await planilha({ tipo: 'resposta', telefone: conv.telefone, id_crm: daFila['ID CRM'], nome: daFila.Nome, empresa: daFila.Empresa, mensagem: (ult.conteudo || estado.transcricoes[ult.id] || '[' + ult.tipo + ']').slice(0, 500), quem: 'lead', status: 'recebido' });
   const textoConv = msgs.map(m => m.conteudo || '').join(' ') + ' ' + (ctx.campos?.['Link da loja'] || '');
@@ -4689,6 +4722,7 @@ async function rodada() {
   try { await calcularPesosClosers(); } catch (e) { log({ ev: 'erro_pesos', erro: String(e).slice(0, 150) }); }
   try { await remarcarPerdidas(); } catch (e) { log({ ev: 'erro_remarcacao', erro: String(e).slice(0, 150) }); }
   try { await campanhaGiovanna(); } catch (e) { log({ ev: 'erro_giovanna', erro: String(e).slice(0, 150) }); }
+  try { await campanhaPerdidosDavid(); } catch (e) { log({ ev: 'erro_perdido_david', erro: String(e).slice(0, 150) }); }
   try { await planilhaOfertas(); } catch (e) { log({ ev: 'erro_planilha_ofertas', erro: String(e).slice(0, 150) }); }
   try { await cadenciaRodada(); } catch (e) { log({ ev: 'erro_cadencia', erro: String(e).slice(0, 150) }); }
   try { await sincronizarCasesOficiais(); } catch (e) { log({ ev: 'erro_cases_oficiais', erro: String(e).slice(0, 150) }); }
@@ -4761,6 +4795,7 @@ async function rodada() {
     if (atv.google_event_id) { const cl = await carregarClosers(), u = cl.todos.find(x => normNome(x.name) === normNome(atv.responsible)); try { if (u?.email) { await FN('google-calendar-sync', { action: 'delete', responsibleEmail: u.email, externalEventId: atv.google_event_id }); console.log('evento da Google Agenda apagado'); } } catch (e) { console.log('Google Agenda:', String(e).slice(0, 120)); } }
     const r = await fetch(`${CFG.url}/rest/v1/activities?id=eq.${id}`, { method: 'DELETE', headers: { ...(await hdr()), Prefer: 'return=representation' } });
     const j = await r.json().catch(() => []); console.log(r.ok && j.length ? `apagada: ${atv.title} (${atv.date_time})` : `não apagou: ${r.status} ${JSON.stringify(j).slice(0, 200)}`); log({ ev: 'reuniao_apagada', atividade: id, titulo: atv.title }); return; }
+  if (flag('--perdidos-previa')) { await campanhaPerdidosDavid(5); return; }
   if (flag('--giovanna-previa')) { await campanhaGiovanna(+arg('--giovanna-previa', 3) || 3); const l = await alvosGiovanna(); const c = {}; for (const x of l) c[x.tipo] = (c[x.tipo] || 0) + 1; console.log('\nalvos (antes dos filtros de HAD, conversa ativa e telefone):', c); return; }
   if (flag('--remarcar-previa')) { await remarcarPerdidas(true); let f = []; try { f = JSON.parse(fs.readFileSync(REMARCAR_ARQ, 'utf8')); } catch { } const c = {}; for (const x of f) c[x.estado] = (c[x.estado] || 0) + 1; console.log('fila:', c); return; }
   if (flag('--pesos-closers')) { const r = await calcularPesosClosers(true); for (const d of Object.values(r.det)) console.log(`${d.nome}: ${d.porVenda ? d.porVenda.toFixed(1) + ' reuniões por venda' : 'sem histórico'} · meta ${d.feito ?? '?'} de ${d.meta ?? '?'} · peso ${d.peso}`); return; }
