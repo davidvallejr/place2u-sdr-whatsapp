@@ -2244,7 +2244,7 @@ function legendaDisparoBX(nome, quem, sg) { // SPIN primeiro (pedido do David): 
   return `${n}${eu}. Rapidinho: ${perguntas[Math.abs([...String(nome || '')].reduce((h, c) => h * 31 + c.charCodeAt(0) | 0, 7)) % perguntas.length]}`;
 }
 async function bxDisparo(previa = 0) {
-  if (!previa && (env.BX_DISPARO !== 'sim' || MODO_MANUAL || SIMULAR || bxDisparoRodando || !bxAtiva() || diaSP(Date.now()) !== env.BX_DISPARO_DIA || agoraSP().getHours() >= (+env.BX_DISPARO_ATE_H || 22) || estado.risco?.nivel)) return;
+  if (!previa && (env.BX_DISPARO !== 'sim' || MODO_MANUAL || SIMULAR || bxDisparoRodando || !bxAtiva() || !String(env.BX_DISPARO_DIAS || env.BX_DISPARO_DIA || '').split(',').map(x => x.trim()).includes(diaSP(Date.now())) || agoraSP().getHours() < (+env.BX_DISPARO_DE_H || 8) || agoraSP().getHours() >= (+env.BX_DISPARO_ATE_H || 22) || estado.risco?.nivel)) return;
   bxDisparoRodando = true;
   try {
     estado.bx_disparo ||= {};
