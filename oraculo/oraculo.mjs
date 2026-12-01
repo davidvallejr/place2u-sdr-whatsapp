@@ -138,7 +138,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--clientes', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--clientes', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 if (!estado.regua_pausas_v1 && !MODO_MANUAL) { estado.followups = {}; estado.regua_pausas_v1 = new Date().toISOString(); } // régua nova (pausas 1-2-3): a contagem da régua antiga não vale
 const salvar = () => { if (MODO_MANUAL) return; try { fs.writeFileSync(ESTADO + '.tmp', JSON.stringify(estado, null, 1)); fs.renameSync(ESTADO + '.tmp', ESTADO); } catch (e) { try { fs.rmSync(ESTADO + '.tmp', { force: true }); } catch { } console.error('[estado] não gravou (o arquivo anterior fica intacto):', String(e?.message || e).slice(0, 120)); } }; // grava atômico: disco cheio nunca deixa o estado vazio // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
@@ -2259,7 +2259,8 @@ async function bxDisparo(previa = 0) {
     estado.bx_disparo ||= {};
     const ns = (await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true').catch(() => [])).filter(n => n.estado === 'open' && !/oficial|reserva/i.test(n.nome || ''));
     if (!ns.length) return; const quemDe = n => /giovan/i.test(n.nome || '') ? 'gio' : 'dav';
-    const alvos = await alvosGiovanna({ todos: true }); let feitos = Object.values(estado.bx_disparo).filter(x => x.status === 'enviado').length, mostrados = 0, rr = 0;
+    let prio = new Set(); try { prio = new Set(JSON.parse(fs.readFileSync(path.join(HERE, 'pedidos', 'retomada-carteira.json'), 'utf8')).map(x => x.contact_id)); } catch { }
+    const alvos = (await alvosGiovanna({ todos: true })).sort((a, b) => prio.has(b.contact_id) - prio.has(a.contact_id)); let feitos = Object.values(estado.bx_disparo).filter(x => x.status === 'enviado').length, mostrados = 0, rr = 0;
     const ultimoNum = {}; const gapNum = (+env.BX_DISPARO_GAP_NUM_S || 150) * 1000, max = +env.BX_DISPARO_MAX || 200;
     if (previa) console.log(`alvos (antes das checagens): ${alvos.length} · sem grana: ${alvos.filter(a => a.sg).length} · números: ${ns.map(n => n.nome).join(' | ')}`);
     for (const d of alvos) {
@@ -5216,6 +5217,55 @@ async function rodada() {
   if (flag('--enviar-midia')) { // node oraculo.mjs --enviar-midia <conversa_id> arquivo.png "legenda"
     const i = process.argv.indexOf('--enviar-midia'); const [cid, arq, legenda] = process.argv.slice(i + 1, i + 4);
     console.log(JSON.stringify(await enviarMidia(cid, arq, legenda || '')).slice(0, 400)); return;
+  }
+  if (flag('--plano-carteira')) { // node oraculo.mjs --plano-carteira "Amanda Augusto" [--aplicar] → tarefas de retomada no CRM (Luis, Ricardo, Gabi, David) com roteiro SPIN por motivo de perda
+    const i = process.argv.indexOf('--plano-carteira'), de = process.argv[i + 1], aplicar = flag('--aplicar');
+    const LR = Object.fromEntries((await GET('loss_reasons?select=id,name')).map(r => [r.id, r.name.replace(/^❌\s*PERDA:\s*/, '')]));
+    const ds = await GETTodos(`deals?select=id,title,status,value,contact_id,loss_reason_id,loss_notes,updated_at&responsible=eq.${encodeURIComponent(de)}&status=eq.lost`);
+    const abertos = new Set((await GETTodos('deals?select=contact_id&status=eq.open&contact_id=not.is.null')).map(d => d.contact_id)), ganhos = new Set((await GETTodos('deals?select=contact_id&status=eq.won&contact_id=not.is.null')).map(d => d.contact_id));
+    const cf = {}; for (const lote of chunks(ds.map(d => d.id), 70)) for (const v of await GET(`custom_field_values?select=entity_id,value,custom_fields(name)&entity_id=in.(${lote.join(',')})`).catch(() => [])) (cf[v.entity_id] ||= {})[v.custom_fields?.name] = String(v.value || '');
+    const SEG = {
+      'Sumiu após proposta': { peso: 3, dono: 'time', titulo: 'Retomar proposta', spin: 'S: retome a proposta que ele recebeu (sem cobrar). P: "o que pesou pra não seguir naquela hora?" I: "nesse tempo, quanto ficou na mesa sem o ajuste?" N: "se a gente ajustasse escopo ou forma de pagamento, fazia sentido começar ainda em dezembro?" Se for caixa: condição Place Parcela (20% de entrada + 7x no Pix, sem cartão).' },
+      'Timing': { peso: 2, dono: 'time', titulo: 'Timing: agora é a hora?', spin: 'S: "naquela época não era o momento; como está hoje?" P: o que travou na Black. I: entrar em janeiro sem planejamento = repetir o ano. N: planejamento sazonal jan–mar pronto. Próximo passo: reunião de diagnóstico esta semana.' },
+      'Orçamento': { peso: 2, dono: 'david', titulo: 'Sem grana → Place Parcela', spin: 'SPIN primeiro (como foi a Black, o que travou, quanto fica na mesa). Depois: Consultoria PlacePrime com 20% de entrada + 7x no Pix sem cartão (Place Parcela: https://sdria.playtodigital.com.br/parcela).' },
+      'Não vê valor na assessoria': { peso: 1, dono: 'time', titulo: 'Mostrar valor com case', spin: 'P: "o que tu esperava ver e não viu?" Leve UM case do mesmo nicho/canal com número. Ofereça Consultoria (ele executa com direção) em vez de assessoria.' },
+      'Optou por estruturar internamente': { peso: 1, dono: 'time', titulo: 'Como está a estrutura interna?', spin: 'S: "como está andando a estrutura interna?" P: onde travou (Ads, catálogo, margem). N: Consultoria como direção pro time dele, 2 encontros por mês.' },
+    };
+    const fat = t => /300|milh/i.test(t) ? 4 : /100/.test(t) ? 3 : /40/.test(t) ? 2.5 : /7 ?mil|7mil/i.test(t) && !/at[eé]/i.test(t) ? 2 : 1;
+    const alvos = [];
+    for (const d of ds) {
+      const seg = LR[d.loss_reason_id]; const g = SEG[seg]; if (!g || !d.contact_id || abertos.has(d.contact_id) || ganhos.has(d.contact_id) || MOTIVO_NAO.test(d.loss_notes || '')) continue;
+      const [ct] = await GET(`contacts?select=id,name,phone,email&id=eq.${d.contact_id}`).catch(() => []); if (!ct) continue;
+      const tel = normTel(ct.phone || ''); if (tel && (ignorado(tel) || await numeroNosso(tel) || optOutado(tel))) continue; if (ehCliente({ contact_id: ct.id, telefone: tel, email: ct.email })) continue;
+      const c = cf[d.id] || {}, dias = (Date.now() - Date.parse(d.updated_at)) / 864e5;
+      alvos.push({ d, ct, seg, g, c, score: g.peso * 2 + fat(c['Faturamento mensal?'] || '') + (dias < 60 ? 2 : dias < 120 ? 1 : 0) + Math.min(+d.value || 0, 20000) / 10000 });
+    }
+    alvos.sort((a, b) => b.score - a.score);
+    const time = ['Luis Fernando', 'Ricardo Gomes', 'Gabriela Rezende'], carga = Object.fromEntries([...time, 'David do valle'].map(n => [n, 0]));
+    const SLOTS = ['10:00', '14:00', '16:30'], diasUteis = []; for (let k = agoraSP().getHours() >= 15 ? 1 : 0, t = Date.now(); diasUteis.length < 5; k++) { const dd = new Date(t + k * 864e5); const iso = dd.toLocaleDateString('en-CA', { timeZone: TZ }); const wd = new Date(iso + 'T12:00:00-03:00').getDay(); if (wd >= 1 && wd <= 5) diasUteis.push(iso); }
+    const oc = await agendaOcupada(true), regra = regraAgenda(), usados = {}, HORAS = ['09:30', '10:00', '10:30', '11:00', '13:30', '14:00', '14:30', '15:00', '15:30', '16:00', '16:30', '17:00'];
+    const proximoHorario = quem => { for (const dia of diasUteis) { const doDia = (usados[quem] ||= {})[dia] ||= []; if (doDia.length >= 3) continue; for (const h of HORAS) { if (doDia.some(x => Math.abs(HORAS.indexOf(x) - HORAS.indexOf(h)) < 3)) continue; const t = new Date(`${dia}T${h}:00-03:00`); if (t < Date.now() + 30 * 60_000 || ocupado(quem, t.toISOString(), oc, regra)) continue; doDia.push(h); return t; } } return null; };
+    let rr = 0; const plano = [], paraOraculo = [], cap = { 'David do valle': 10 }, capTime = SLOTS.length * diasUteis.length;
+    for (const a of alvos) {
+      if (fat(a.c['Faturamento mensal?'] || '') <= 1) { paraOraculo.push(a); continue; } // até 7 mil (11% de fechamento): retomada automática do Oráculo + Place Parcela, sem gastar horário de closer
+      let resp = a.g.dono === 'david' && carga['David do valle'] < cap['David do valle'] ? 'David do valle' : null;
+      if (!resp) { for (let k = 0; k < time.length && !resp; k++) { const c = time[(rr + k) % time.length]; if (carga[c] < capTime) resp = c; } rr++; }
+      if (!resp) { paraOraculo.push(a); continue; }
+      carga[resp]++; const quando = proximoHorario(resp); if (!quando) { carga[resp]--; paraOraculo.push(a); continue; }
+      plano.push({ ...a, resp, quando });
+    }
+    for (const p of plano) console.log(`${p.resp.padEnd(16)} ${p.quando.toLocaleString('pt-BR', { timeZone: TZ, dateStyle: 'short', timeStyle: 'short' })} · ${p.seg.padEnd(26)} · ${(p.c['Faturamento mensal?'] || '?').slice(0, 18).padEnd(18)} · ${p.d.title.slice(0, 40)}`);
+    console.log(`\nPara o Oráculo (retomada automática, até R$ 7 mil ou sem vaga): ${paraOraculo.length}`);
+    fs.writeFileSync(path.join(HERE, 'pedidos', 'retomada-carteira.json'), JSON.stringify(paraOraculo.map(a => ({ contact_id: a.ct.id, deal: a.d.id, nome: a.ct.name, motivo: a.seg })), null, 1));
+    console.log(`\n${plano.length} retomadas · ${Object.entries(carga).map(([k, v]) => `${k}: ${v}`).join(' · ')}${aplicar ? '' : ' (prévia; use --aplicar)'}`);
+    if (!aplicar) return;
+    let ok = 0;
+    for (const p of plano) {
+      const notas = `🎯 RETOMADA DA CARTEIRA DA AMANDA (plano do David, 01/12)\nMotivo da perda: ${p.seg}${p.d.loss_notes ? ' · nota: ' + p.d.loss_notes : ''}\nFaturamento: ${p.c['Faturamento mensal?'] || '?'} · Canal: ${p.c['Marketplace escolhido'] || p.c['Já vende nos marketplaces? Se sim, quais?'] || '?'} · Nicho: ${p.c['Nicho em que atua'] || '?'}${p.c.DOR ? '\nDor: ' + p.c.DOR : ''}${p.c['Objeção'] ? '\nObjeção: ' + p.c['Objeção'] : ''}${+p.d.value ? '\nÚltima proposta: R$ ' + brl(+p.d.value) : ''}\n\nROTEIRO SPIN: ${p.g.spin}\n\nRegra: ligar ou chamar no WhatsApp; se reabrir, criar NOVO negócio (não reabrir o perdido). Registrar o resultado aqui.`;
+      try { await POST('activities', { user_id: sessao.user_id, type: 'call', title: `${p.g.titulo}: ${p.ct.name || p.d.title}`, date_time: p.quando.toISOString(), responsible: p.resp, status: 'pending', contact_id: p.ct.id, deal_id: p.d.id, notes: notas }); ok++; } catch (e) { console.log('✗', p.d.title, String(e).slice(0, 120)); }
+    }
+    log({ ev: 'plano_carteira', de, tarefas: ok, carga }); console.log(`criadas ${ok} tarefas no CRM`);
+    return;
   }
   if (flag('--transferir-carteira')) { // node oraculo.mjs --transferir-carteira "De Fulano" "Para Ciclano" [--aplicar] → negócios abertos (trava responsável manual) + tarefas pendentes (não reunião)
     const i = process.argv.indexOf('--transferir-carteira'), [de, para] = process.argv.slice(i + 1, i + 3), aplicar = flag('--aplicar');
