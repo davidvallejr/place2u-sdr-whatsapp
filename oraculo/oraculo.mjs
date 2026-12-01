@@ -1500,7 +1500,7 @@ async function atualizarCRM(conv, ctx, r) {
 // ---------- agendamento no CRM ----------
 async function closersDisponiveis(quandoUTC, { excluir = [], oc = null } = {}) { // em ordem de preferência; lança CONFLITO se ninguém está livre
   const cl = await carregarClosers(); oc ||= await agendaOcupada(true);
-  const nomes = escolherVendedores(quandoUTC, oc, niveisDoHorario(quandoUTC, cl), { ...regraAgenda(), excluir });
+  const nomes = escolherVendedores(quandoUTC, oc, niveisDoHorario(quandoUTC, cl), { ...regraAgenda(), excluir }).filter(n => CFG.ordem.flat().includes(normNome(n))); // só quem está na ordem (quem saiu da empresa nunca volta por remarcação)
   if (!nomes.length) { const e = new Error('CONFLITO: nenhum closer livre em ' + chaveSlot(quandoUTC)); e.conflito = true; throw e; } // REGRA: nunca agendar em cima de outra reunião nem mudar sozinho o horário do lead
   log({ ev: 'closer_pool', comercial: poolDoHorario(quandoUTC).comercial, livres: nomes });
   return nomes.map(n => cl.todos.find(x => x.name === n));
@@ -2347,6 +2347,13 @@ async function campanhaCloser(previa = 0) {
     catch (e) { estado.closer[id].status = 'erro'; salvar(); log({ ev: 'erro_closer_envio', deal: id, erro: String(e).slice(0, 150) }); }
     return; // um por vez
   }
+}
+/** Fluxo do número do closer independente do risco do número principal do SDR: respostas pendentes nesse número + próxima abertura. */
+async function rodadaCloser() {
+  await atualizarGabi(); if (!gabiId) return;
+  const convs = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,aguardando_resposta_desde&numero_id=eq.${gabiId}&aguardando_resposta_desde=not.is.null&order=aguardando_resposta_desde.asc&limit=10`).catch(() => []);
+  for (const conv of convs) { if ((Date.now() - Date.parse(conv.aguardando_resposta_desde)) / 1000 < CFG.esperaMinS) continue; try { await tratar(conv); } catch (e) { log({ ev: 'erro_closer_conversa', conversa: conv.id, erro: String(e).slice(0, 150) }); } }
+  await campanhaCloser();
 }
 async function tratarCloser(conv, msgs, ult) {
   if (!janelaCloser()) return; // fora da janela (21h–7h30): a resposta espera a manhã
@@ -4995,7 +5002,7 @@ async function rodada() {
   if (fs.existsSync(path.join(HERE, 'PAUSADO'))) return;
   const nivelRisco = await gerirRisco();
   await atualizarHorarios();
-  if (nivelRisco === 'total') { log({ ev: 'pulo_risco_total', motivo: estado.risco.motivo }); try { await reconciliarReunioes(); } catch (e) { log({ ev: 'erro_reconciliar', erro: String(e).slice(0, 150) }); } return; } // observa, não envia nada ao lead; só acerta as reuniões com o CRM e avisa o vendedor
+  if (nivelRisco === 'total') { log({ ev: 'pulo_risco_total', motivo: estado.risco.motivo }); try { await rodadaCloser(); } catch (e) { log({ ev: 'erro_closer', erro: String(e).slice(0, 150) }); } try { await reconciliarReunioes(); } catch (e) { log({ ev: 'erro_reconciliar', erro: String(e).slice(0, 150) }); } return; } // observa, não envia nada ao lead; só acerta as reuniões com o CRM e avisa o vendedor
   let convs = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status,ultima_mensagem,ultima_mensagem_em,aguardando_resposta_desde&status=eq.aberta&aguardando_resposta_desde=not.is.null&order=aguardando_resposta_desde.asc&limit=100`);
   try { await atualizarClientes(); } catch (e) { log({ ev: 'erro_clientes', erro: String(e).slice(0, 150) }); }
   { const antes = convs.length; const cli = convs.filter(c => ehCliente({ conversa_id: c.id, contact_id: c.contact_id, telefone: c.telefone })); convs = convs.filter(c => !cli.includes(c)); for (const c of cli) await avisarCliente(c); if (cli.length) log({ ev: 'conversas_de_clientes_puladas', n: cli.length, de: antes }); }
