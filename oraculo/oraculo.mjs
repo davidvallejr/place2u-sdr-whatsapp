@@ -138,7 +138,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--clientes', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--clientes', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 if (!estado.regua_pausas_v1 && !MODO_MANUAL) { estado.followups = {}; estado.regua_pausas_v1 = new Date().toISOString(); } // régua nova (pausas 1-2-3): a contagem da régua antiga não vale
 const salvar = () => { if (MODO_MANUAL) return; try { fs.writeFileSync(ESTADO + '.tmp', JSON.stringify(estado, null, 1)); fs.renameSync(ESTADO + '.tmp', ESTADO); } catch (e) { try { fs.rmSync(ESTADO + '.tmp', { force: true }); } catch { } console.error('[estado] não gravou (o arquivo anterior fica intacto):', String(e?.message || e).slice(0, 120)); } }; // grava atômico: disco cheio nunca deixa o estado vazio // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
@@ -5216,6 +5216,18 @@ async function rodada() {
   if (flag('--enviar-midia')) { // node oraculo.mjs --enviar-midia <conversa_id> arquivo.png "legenda"
     const i = process.argv.indexOf('--enviar-midia'); const [cid, arq, legenda] = process.argv.slice(i + 1, i + 4);
     console.log(JSON.stringify(await enviarMidia(cid, arq, legenda || '')).slice(0, 400)); return;
+  }
+  if (flag('--transferir-carteira')) { // node oraculo.mjs --transferir-carteira "De Fulano" "Para Ciclano" [--aplicar] → negócios abertos (trava responsável manual) + tarefas pendentes (não reunião)
+    const i = process.argv.indexOf('--transferir-carteira'), [de, para] = process.argv.slice(i + 1, i + 3), aplicar = flag('--aplicar');
+    const ds = await GETTodos(`deals?select=id,title,responsible,responsavel_manual&status=eq.open&responsible=eq.${encodeURIComponent(de)}`);
+    const as = (await GETTodos(`activities?select=id,title,type,date_time,responsible&status=eq.pending&responsible=eq.${encodeURIComponent(de)}`)).filter(a => a.type !== 'meeting');
+    console.log(`${ds.length} negócio(s) aberto(s) e ${as.length} tarefa(s) pendente(s) de ${de} → ${para}${aplicar ? '' : ' (prévia; use --aplicar)'}`);
+    if (!aplicar) return;
+    let ok = 0, falha = 0;
+    for (const d of ds) { try { await PATCH(`deals?id=eq.${d.id}`, { responsible: para, responsavel_manual: true }); await POST('interactions', { user_id: sessao.user_id, deal_id: d.id, type: 'note', content: escHtml(`🔁 Carteira transferida de ${de} para ${para} (saída da ${primeiroNome(de)}), a pedido do David.`) }).catch(() => {}); ok++; } catch (e) { falha++; console.log('✗ negócio', d.title, String(e).slice(0, 120)); } }
+    for (const a of as) { try { await PATCH(`activities?id=eq.${a.id}`, { responsible: para }); ok++; } catch (e) { falha++; console.log('✗ tarefa', a.title, String(e).slice(0, 120)); } }
+    log({ ev: 'carteira_transferida', de, para, negocios: ds.length, tarefas: as.length, falha }); console.log(`feito: ${ok} ok, ${falha} falha(s)`);
+    return;
   }
   if (flag('--reatribuir')) { // node oraculo.mjs --reatribuir <atividade_id> "Luis Fernando" [--forcar]  → recusa se o novo vendedor está ocupado no horário
     const i = process.argv.indexOf('--reatribuir'); const [atvId, nomeNovo] = process.argv.slice(i + 1, i + 3);
