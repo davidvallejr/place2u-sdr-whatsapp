@@ -2315,10 +2315,12 @@ async function ctxOportunidade(dealId) {
 const PERSONA_CLOSER = `Você escreve no WhatsApp como a Gabi, especialista da Place2u, neste número que era da Amanda (closer que não está mais na empresa; diga isso só se fizer sentido, sem drama). Fala como closer experiente: segura, próxima, curiosa, nada de textão, nada de robô. Nunca diga que é IA. Nunca invente preço, desconto, prazo ou resultado: use só o que está nos dados abaixo. Nunca mande link nem fale de outro número.`;
 const comoGabi = t => String(t || '').replace(/\baqui é o David\b/gi, 'aqui é a Gabi').replace(/\bo David\b/g, 'a Gabi').replace(/\bDavid( do valle)?\b/gi, 'Gabi');
 const ESTILOS_ABERTURA = ['curiosidade: "tenho uma coisa que separei pensando em ti, quer ver?"', 'pergunta "e se": "e se desse pra começar pagando só uma parte agora?"', 'retomada leve: "lembrei da tua proposta, posso te mostrar uma novidade?"', 'pergunta de situação: "como ficou a loja depois da Black?"', 'quer saber: "quer saber o que mudou por aqui desde a nossa conversa?"', 'oferta em aberto: "tenho uma condição de Black Christmas que não fiz pra todo mundo, te interessa?"'];
+const minutosHM = t => { const [h, m] = String(t).split(':').map(Number); return h * 60 + (m || 0); };
+function janelaCloser(d = agoraSP()) { const m = d.getHours() * 60 + d.getMinutes(); return d.getDay() >= 1 && d.getDay() <= 5 && m >= minutosHM(env.CLOSER_INICIO || '07:30') && m < minutosHM(env.CLOSER_FIM || '21:00'); } // seg–sex, 7h30 às 21h (David, 01/12)
 async function campanhaCloser(previa = 0) {
   await atualizarGabi(); if (!gabiId) return;
   const agora = agoraSP(), hojeD = diaSP(Date.now());
-  if (!previa && (env.CLOSER_CAMPANHA !== 'sim' || MODO_MANUAL || SIMULAR || agora.getDay() === 0 || agora.getDay() === 6 || agora.getHours() < 9 || agora.getHours() >= 18)) return;
+  if (!previa && (env.CLOSER_CAMPANHA !== 'sim' || MODO_MANUAL || SIMULAR || !janelaCloser(agora))) return;
   const [num] = await GET(`whatsapp_numeros?select=estado&id=eq.${gabiId}`).catch(() => []); if (!previa && num?.estado !== 'open') return;
   estado.closer ||= {}; const feitosHoje = Object.values(estado.closer).filter(x => x.dia === hojeD && x.status === 'enviado').length;
   if (!previa && (feitosHoje >= (+env.CLOSER_MAX_DIA || 18) || Date.now() < (estado.closer_proximo || 0))) return;
@@ -2347,6 +2349,7 @@ async function campanhaCloser(previa = 0) {
   }
 }
 async function tratarCloser(conv, msgs, ult) {
+  if (!janelaCloser()) return; // fora da janela (21h–7h30): a resposta espera a manhã
   const ent = Object.entries(estado.closer || {}).find(([, x]) => x.contact_id && x.contact_id === conv.contact_id);
   estado.respondidas[conv.id] = ult.id; salvar();
   if (!ent) { if (Date.now() - ((estado.closer_aviso ||= {})[conv.id] || 0) > 12 * 3600_000) { estado.closer_aviso[conv.id] = Date.now(); salvar(); alertar(`📲 Mensagem no número do closer (Gabi) de ${conv.nome_contato || conv.telefone} (${conv.telefone}), fora das oportunidades: "${String(ult.conteudo || '').slice(0, 160)}". Ninguém respondeu automático.`).catch(() => {}); } return; }
