@@ -138,7 +138,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--clientes', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--clientes', '--closer-previa', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 if (!estado.regua_pausas_v1 && !MODO_MANUAL) { estado.followups = {}; estado.regua_pausas_v1 = new Date().toISOString(); } // régua nova (pausas 1-2-3): a contagem da régua antiga não vale
 const salvar = () => { if (MODO_MANUAL) return; try { fs.writeFileSync(ESTADO + '.tmp', JSON.stringify(estado, null, 1)); fs.renameSync(ESTADO + '.tmp', ESTADO); } catch (e) { try { fs.rmSync(ESTADO + '.tmp', { force: true }); } catch { } console.error('[estado] não gravou (o arquivo anterior fica intacto):', String(e?.message || e).slice(0, 120)); } }; // grava atômico: disco cheio nunca deixa o estado vazio // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
@@ -574,7 +574,7 @@ function contarCusto(out) { try { if (SIMULAR || TESTE) return; /* testes e simu
 // ---------- provedor de IA: OpenAI (ia-openai.mjs) com o mesmo formato de saída do claude -p ----------
 const IA_OPENAI = path.join(HERE, 'ia-openai.mjs');
 const PRECOS_OPENAI = { 'gpt-5-mini': [0.25, 2], 'gpt-5-nano': [0.05, 0.4], 'gpt-4.1-mini': [0.4, 1.6], 'gpt-4.1-nano': [0.1, 0.4] };
-const modeloPara = schema => !schema || schema === SCHEMA ? CFG.openaiModelo : CFG.openaiModeloSimples; // conversa com lead: mini; resumo, jogadas, mentor, confirmação etc.: nano
+const modeloPara = schema => !schema || schema === SCHEMA || schema === SCHEMA_CLOSER ? CFG.openaiModelo : CFG.openaiModeloSimples; // conversa com lead: mini; resumo, jogadas, mentor, confirmação etc.: nano
 const pedidoOpenAI = (prompt, schema, web) => JSON.stringify({ model: modeloPara(schema), system: fs.readFileSync(SYSTEM_FILE, 'utf8'), prompt, schema, web: !!web && env.IA_BUSCA_WEB === 'sim' }); // busca na web cobra à parte: só com IA_BUSCA_WEB=sim
 const envOpenAI = (schema = null) => { const [pin, pout] = PRECOS_OPENAI[modeloPara(schema)] || [+(env.OPENAI_PRECO_IN || 0.25), +(env.OPENAI_PRECO_OUT || 2)]; return { ...process.env, OPENAI_API_KEY: CFG.openaiKey, OPENAI_PRECO_IN: String(pin), OPENAI_PRECO_OUT: String(pout), OPENAI_ESFORCO: env.OPENAI_ESFORCO || 'low' }; };
 const usaOpenAI = () => CFG.provedorIA === 'openai';
@@ -908,7 +908,12 @@ async function avisarCliente(conv) { // uma vez por conversa: o cliente escreveu
 
 // ---------- ponto único de envio ao CRM: uma fila serial, 1 mensagem a cada intervalo do orçamento (vale para todos os fluxos) ----------
 let filaCRM = Promise.resolve();
+let gabiConvs = new Set(), gabiId = null, gabiCacheT = 0;
+async function atualizarGabi() { if (Date.now() - gabiCacheT < 5 * 60_000) return; gabiCacheT = Date.now(); try { const n = (await GET('whatsapp_numeros?select=id,nome')).find(x => /gabi/i.test(x.nome || '') && /closer/i.test(x.nome || '')); gabiId = n?.id || null; if (gabiId) gabiConvs = new Set((await GETTodos(`whatsapp_conversas?select=id&numero_id=eq.${gabiId}`)).map(c => c.id)); } catch { } }
+const ehNumeroCloser = body => !!gabiId && (body.numero_id === gabiId || gabiConvs.has(body.conversa_id));
 function crm(body) {
+  if (ehNumeroCloser(body) && !body.__closer && !body.__interno) { log({ ev: 'envio_bloqueado_numero_closer', conversa: body.conversa_id || null }); return Promise.resolve({ bloqueado_closer: true }); } // número do closer: só o fluxo do closer fala por ele
+  { const { __closer, __interno, ...limpo } = body; body = limpo; }
   if (ehCliente(body)) { log({ ev: 'envio_bloqueado_cliente', conversa: body.conversa_id || null, contato: body.contact_id || null }); return Promise.resolve({ bloqueado_cliente: true }); } // cliente ativo: nada sai
   const p = filaCRM.then(async () => {
     const espera = (estado.proximo_envio_em || 0) - Date.now();
@@ -1036,9 +1041,9 @@ async function alertar(texto, telefones = [CFG.alerta]) {
   let ok = 0;
   try {
     const ns = (await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true')).filter(x => !/oficial/i.test(x.nome || '')); // número oficial (API da Meta) só inicia conversa com modelo aprovado: aviso interno nunca sai por ele
-    const n = ns.find(x => x.estado === 'open' && norm(x.nome) !== norm(CFG.numeroNome)) || ns.find(x => x.estado === 'open') || ns[0];
+    const ns2 = ns.filter(x => !(/gabi/i.test(x.nome || '') && /closer/i.test(x.nome || ''))), n = ns2.find(x => x.estado === 'open' && norm(x.nome) !== norm(CFG.numeroNome)) || ns2.find(x => x.estado === 'open') || ns.find(x => x.estado === 'open') || ns[0]; const viaCloser = n && /gabi/i.test(n.nome || '') && /closer/i.test(n.nome || '');
     const partes = []; { let resto = String(texto); while (resto.length > 3800) { let k = resto.lastIndexOf('\n\n', 3800); if (k < 1500) k = resto.lastIndexOf('\n', 3800); if (k < 1500) k = 3800; partes.push(resto.slice(0, k).trim()); resto = resto.slice(k).trim(); } if (resto) partes.push(resto); } // WhatsApp: máx. 4000 caracteres por mensagem
-    for (const tel of telefones.filter(Boolean)) { try { if (n) { for (const [i, pt] of partes.entries()) { await crm({ numero_id: n.id, telefone: tel, contact_id: null, texto: pt }); if (i < partes.length - 1) await new Promise(r => setTimeout(r, 1500)); } ok++; } } catch (e) { log({ ev: 'erro_alerta', telefone: tel, erro: String(e).slice(0, 150) }); } }
+    for (const tel of telefones.filter(Boolean)) { try { if (n) { for (const [i, pt] of partes.entries()) { await crm({ numero_id: n.id, telefone: tel, contact_id: null, texto: pt, ...(viaCloser && variantesTel(normTel(tel)).some(v => variantesTel(normTel(CFG.alerta || '')).includes(v)) ? { __interno: true } : {}) }); if (i < partes.length - 1) await new Promise(r => setTimeout(r, 1500)); } ok++; } } catch (e) { log({ ev: 'erro_alerta', telefone: tel, erro: String(e).slice(0, 150) }); } }
   } catch (e) { log({ ev: 'erro_alerta', erro: String(e) }); }
   return ok;
 }
@@ -2257,7 +2262,7 @@ async function bxDisparo(previa = 0) {
   bxDisparoRodando = true;
   try {
     estado.bx_disparo ||= {};
-    const ns = (await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true').catch(() => [])).filter(n => n.estado === 'open' && !/oficial|reserva/i.test(n.nome || ''));
+    const ns = (await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true').catch(() => [])).filter(n => n.estado === 'open' && !/oficial|reserva/i.test(n.nome || '') && !(/gabi/i.test(n.nome || '') && /closer/i.test(n.nome || ''))); // o número do closer não entra no disparo
     if (!ns.length) return; const quemDe = n => /giovan/i.test(n.nome || '') ? 'gio' : 'dav';
     let prio = new Set(); try { prio = new Set(JSON.parse(fs.readFileSync(path.join(HERE, 'pedidos', 'retomada-carteira.json'), 'utf8')).map(x => x.contact_id)); } catch { }
     const alvos = (await alvosGiovanna({ todos: true })).sort((a, b) => prio.has(b.contact_id) - prio.has(a.contact_id)); let feitos = Object.values(estado.bx_disparo).filter(x => x.status === 'enviado').length, mostrados = 0, rr = 0;
@@ -2289,6 +2294,85 @@ async function bxDisparo(previa = 0) {
     }
     if (!previa) log({ ev: 'bx_disparo_fim', feitos });
   } finally { bxDisparoRodando = false; }
+}
+// ---------- Número do closer ("Whatsapp Gabi (Ex closer)", ex-número da Amanda): oportunidades reais, conversa de closer, sem bloqueio ----------
+// Quem: negócios da Amanda transferidos com proposta (pedidos/propostas-amanda.json) + perdidos da Amanda por preço/orçamento.
+// Como: 1ª mensagem curta e de curiosidade, cada uma diferente (IA), sem link nem imagem; seg–sex 9h–18h, 1 a cada 7–13 min, no máximo CLOSER_MAX_DIA por dia.
+// Resposta: SPIN curto → proposta/oferta. Quem quer seguir → passa pro Luis (CRM + WhatsApp dele) e o lead ouve que um especialista do próximo passo dá andamento.
+const FECHADOR = { nome: env.CLOSER_FECHADOR || 'Luis Fernando', tel: env.CLOSER_FECHADOR_TEL || '5513991500449' };
+const SCHEMA_CLOSER = JSON.stringify({ type: 'object', additionalProperties: false, properties: {
+  mensagem: { type: 'string', description: 'a mensagem de WhatsApp, curta (até 300 caracteres na abertura, até 450 nas respostas), português do Brasil, tratando por tu' },
+  continuar: { type: 'boolean', description: 'true SÓ se o lead disse claramente que quer seguir, fechar, contratar, dar continuidade ou negociar a condição pra fechar' },
+  parar: { type: 'boolean', description: 'true se o lead pediu pra não ser mais contatado ou disse que não tem interesse' },
+  motivo: { type: 'string' } }, required: ['mensagem', 'continuar', 'parar', 'motivo'] });
+async function ctxOportunidade(dealId) {
+  const [d] = await GET(`deals?select=id,title,status,value,stage_id,contact_id,loss_reason_id,loss_notes,updated_at&id=eq.${dealId}`).catch(() => []); if (!d) return null;
+  const [etp] = d.stage_id ? await GET(`funnel_stages?select=name&id=eq.${d.stage_id}`).catch(() => []) : [];
+  const [cf, notas, prods, lr] = await Promise.all([GET(`custom_field_values?select=value,custom_fields(name)&entity_id=eq.${dealId}`).catch(() => []), GET(`interactions?select=content,created_at&deal_id=eq.${dealId}&type=eq.note&order=created_at.desc&limit=5`).catch(() => []), GET(`deal_products?select=final_value,products(name)&deal_id=eq.${dealId}`).catch(() => []), d.loss_reason_id ? GET(`loss_reasons?select=name&id=eq.${d.loss_reason_id}`).catch(() => []) : []]);
+  const campos = Object.fromEntries(cf.filter(v => v.value && v.custom_fields?.name).map(v => [v.custom_fields.name, String(v.value).slice(0, 200)]));
+  return { negocio: d.title, situacao: d.status === 'lost' ? 'perdido' : 'em aberto', etapa: etp?.name?.trim() || null, valor_proposta: +d.value || null, produtos: prods.map(p => `${p.products?.name || ''} R$ ${p.final_value}`), motivo_perda: lr[0]?.name?.replace(/^❌\s*PERDA:\s*/, '') || null, nota_perda: d.loss_notes || null, campos, notas: notas.map(n => String(n.content || '').replace(/<[^>]+>/g, ' ').slice(0, 300)) };
+}
+const PERSONA_CLOSER = `Você escreve no WhatsApp como a Gabi, especialista da Place2u, neste número que era da Amanda (closer que não está mais na empresa; diga isso só se fizer sentido, sem drama). Fala como closer experiente: segura, próxima, curiosa, nada de textão, nada de robô. Nunca diga que é IA. Nunca invente preço, desconto, prazo ou resultado: use só o que está nos dados abaixo. Nunca mande link nem fale de outro número.`;
+const comoGabi = t => String(t || '').replace(/\baqui é o David\b/gi, 'aqui é a Gabi').replace(/\bo David\b/g, 'a Gabi').replace(/\bDavid( do valle)?\b/gi, 'Gabi');
+const ESTILOS_ABERTURA = ['curiosidade: "tenho uma coisa que separei pensando em ti, quer ver?"', 'pergunta "e se": "e se desse pra começar pagando só uma parte agora?"', 'retomada leve: "lembrei da tua proposta, posso te mostrar uma novidade?"', 'pergunta de situação: "como ficou a loja depois da Black?"', 'quer saber: "quer saber o que mudou por aqui desde a nossa conversa?"', 'oferta em aberto: "tenho uma condição de Black Christmas que não fiz pra todo mundo, te interessa?"'];
+async function campanhaCloser(previa = 0) {
+  await atualizarGabi(); if (!gabiId) return;
+  const agora = agoraSP(), hojeD = diaSP(Date.now());
+  if (!previa && (env.CLOSER_CAMPANHA !== 'sim' || MODO_MANUAL || SIMULAR || agora.getDay() === 0 || agora.getDay() === 6 || agora.getHours() < 9 || agora.getHours() >= 18)) return;
+  const [num] = await GET(`whatsapp_numeros?select=estado&id=eq.${gabiId}`).catch(() => []); if (!previa && num?.estado !== 'open') return;
+  estado.closer ||= {}; const feitosHoje = Object.values(estado.closer).filter(x => x.dia === hojeD && x.status === 'enviado').length;
+  if (!previa && (feitosHoje >= (+env.CLOSER_MAX_DIA || 18) || Date.now() < (estado.closer_proximo || 0))) return;
+  let props = []; try { props = JSON.parse(fs.readFileSync(path.join(HERE, 'pedidos', 'propostas-amanda.json'), 'utf8')); } catch { }
+  const perdidosPreco = (await GETTodos(`deals?select=id,updated_at,loss_reason_id,loss_notes&status=eq.lost&responsible=eq.${encodeURIComponent(env.CLOSER_CARTEIRA_DE || 'Amanda Augusto')}`).catch(() => [])).filter(d => /(229cf223)/.test(d.loss_reason_id || '') || /pre[cç]o|caro|dinheiro|caixa|or[cç]amento/i.test(d.loss_notes || '')).sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map(d => d.id);
+  const ganhos = new Set((await GETTodos('deals?select=contact_id&status=eq.won&contact_id=not.is.null').catch(() => [])).map(d => d.contact_id));
+  const recentes = Object.values(estado.closer).filter(x => x.abertura).sort((a, b) => b.t - a.t).slice(0, 8).map(x => x.abertura);
+  let mostrados = 0;
+  for (const [tipo, id] of [...props.map(i => ['proposta', i]), ...perdidosPreco.map(i => ['perdido por preço', i])]) {
+    if (estado.closer[id]) continue;
+    const c = await ctxOportunidade(id); if (!c) continue; const [d] = await GET(`deals?select=contact_id,status&id=eq.${id}`).catch(() => []); if (!d?.contact_id || d.status === 'won' || (tipo === 'perdido por preço' && ganhos.has(d.contact_id))) continue;
+    const [ct] = await GET(`contacts?select=id,name,phone,email&id=eq.${d.contact_id}`).catch(() => []); if (!ct?.phone) continue;
+    const tel = normTel(ct.phone); if (!TEL_BR.test(tel) || ignorado(tel) || await numeroNosso(tel) || optOutado(tel) || ehCliente({ contact_id: ct.id, telefone: tel, email: ct.email }) || MOTIVO_NAO.test(c.nota_perda || '')) { estado.closer[id] = { status: 'pulado', t: Date.now() }; continue; }
+    const convs = await GET(`whatsapp_conversas?select=id,ultima_mensagem_em&contact_id=eq.${ct.id}&order=ultima_mensagem_em.desc&limit=3`).catch(() => []);
+    if (convs.some(x => x.ultima_mensagem_em && Date.now() - Date.parse(x.ultima_mensagem_em) < 24 * 3600_000)) continue; // falou com alguém nas últimas 24 h: espera
+    const estilo = ESTILOS_ABERTURA[Math.floor(Math.random() * ESTILOS_ABERTURA.length)];
+    const prompt = `${PERSONA_CLOSER}\n\n## Tarefa\nEscreva a PRIMEIRA mensagem para ${ct.name} (${tipo}). Só a abertura: curta (até 170 caracteres, uma frase de contexto + uma pergunta), chama pelo primeiro nome, diz que é a Gabi da Place2u e termina com UMA pergunta de curiosidade que dá vontade de responder. NÃO apresente preço nem a proposta ainda. Estilo desta vez: ${estilo}. Varie palavras e estrutura: nada parecido com estas aberturas recentes: ${JSON.stringify(recentes)}.${tipo === 'perdido por preço' && bxAtiva() ? ' Pode citar que tem uma condição de Black Christmas pensada pra quem achou caro, sem números.' : ''}\n\n## Dados do CRM\n${JSON.stringify(c)}`;
+    let r; try { r = await gerarA(prompt, { schema: SCHEMA_CLOSER }); } catch (e) { log({ ev: 'erro_closer_abertura', erro: String(e).slice(0, 150) }); return; }
+    const txt = comoGabi(semTravessao(String(r.mensagem || '').trim()).replace(/https?:\S+/g, '')).slice(0, 300); if (!txt || !/gabi/i.test(txt)) continue;
+    if (previa) { console.log(`\n— ${tipo.toUpperCase()} · ${ct.name} (${c.negocio})${c.valor_proposta ? ' · R$ ' + c.valor_proposta : ''}${c.motivo_perda ? ' · ' + c.motivo_perda : ''}\n  » ${txt}`); recentes.unshift(txt); if (++mostrados >= previa) return; continue; }
+    estado.closer[id] = { dia: hojeD, t: Date.now(), contact_id: ct.id, tipo, status: 'enviando', abertura: txt }; estado.closer_proximo = Date.now() + (7 + Math.random() * 6) * 60_000; salvar();
+    try { const res = await crm({ numero_id: gabiId, telefone: tel, contact_id: ct.id, texto: txt, __closer: true }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; if (res?.conversa_id) gabiConvs.add(res.conversa_id); estado.closer[id].status = 'enviado'; estado.closer[id].conversa = res?.conversa_id || null; salvar();
+      participou({ contact_id: ct.id, telefone: tel }, 'closer (número da Gabi)'); POST('interactions', { user_id: sessao.user_id, contact_id: ct.id, deal_id: id, type: 'note', content: escHtml(`📲 Gabi (número do closer) chamou (${tipo}): "${txt}"`) }).catch(() => {}); log({ ev: 'closer_abertura', deal: id, tipo }); }
+    catch (e) { estado.closer[id].status = 'erro'; salvar(); log({ ev: 'erro_closer_envio', deal: id, erro: String(e).slice(0, 150) }); }
+    return; // um por vez
+  }
+}
+async function tratarCloser(conv, msgs, ult) {
+  const ent = Object.entries(estado.closer || {}).find(([, x]) => x.contact_id && x.contact_id === conv.contact_id);
+  estado.respondidas[conv.id] = ult.id; salvar();
+  if (!ent) { if (Date.now() - ((estado.closer_aviso ||= {})[conv.id] || 0) > 12 * 3600_000) { estado.closer_aviso[conv.id] = Date.now(); salvar(); alertar(`📲 Mensagem no número do closer (Gabi) de ${conv.nome_contato || conv.telefone} (${conv.telefone}), fora das oportunidades: "${String(ult.conteudo || '').slice(0, 160)}". Ninguém respondeu automático.`).catch(() => {}); } return; }
+  const [dealId, x] = ent;
+  if (x.status === 'luis') { alertarFechador(`📩 ${conv.nome_contato || conv.telefone} escreveu de novo no número da Gabi: "${String(ult.conteudo || '').slice(0, 200)}"`); return; }
+  if (x.status === 'parou') return;
+  if (PARAR.test(String(ult.conteudo || '')) && String(ult.conteudo || '').length < 120) { registrarOptOut(conv.telefone, ult.conteudo); x.status = 'parou'; salvar(); return; }
+  const c = await ctxOportunidade(dealId);
+  const hist = msgs.slice(-14).map(m => `${m.direcao === 'entrada' ? 'LEAD' : 'GABI'}: ${(m.conteudo || estado.transcricoes?.[m.id] || '[mídia]').slice(0, 400)}`).join('\n');
+  const prompt = `${PERSONA_CLOSER}\n\n## Objetivo\nConduzir esta oportunidade (${x.tipo}) até o lead dizer que quer seguir. SPIN curto, uma pergunta por mensagem: entenda como está hoje e o que trava, mostre o custo de deixar como está e, quando ele demonstrar interesse ou perguntar, apresente ${x.tipo === 'proposta' ? 'a proposta que ele já tinha (produto e valor do CRM)' : 'a condição'}${bxAtiva() ? ` e/ou a condição Black Christmas: ${BX.textoCondicao({ total: +env.BLACK_XMAS_TOTAL, entrada: +env.BLACK_XMAS_ENTRADA, ate: env.BLACK_XMAS_ATENDE_ATE || env.BLACK_XMAS_ATE, pix: +env.BLACK_XMAS_PIX || 8 })}` : ''}. Se ele disser que quer seguir/fechar/contratar ou quer negociar pra fechar: continuar = true e a mensagem é exatamente no sentido de "Perfeito, [nome]! Um especialista do próximo passo vai dar andamento à tua entrada no produto e te chama em seguida." Se pedir pra parar ou disser que não quer: parar = true, mensagem curta e educada. Responda só ao que ele falou, curto.\n\n## Dados do CRM\n${JSON.stringify(c)}\n\n## Conversa\n${hist}`;
+  let r; try { r = await gerarA(prompt, { schema: SCHEMA_CLOSER }); } catch (e) { log({ ev: 'erro_closer_resposta', erro: String(e).slice(0, 150) }); delete estado.respondidas[conv.id]; return; }
+  const txt = comoGabi(semTravessao(String(r.mensagem || '').trim()).replace(/https?:\S+/g, ''));
+  if (txt) { try { const res = await crm({ conversa_id: conv.id, texto: txt, __closer: true }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; } catch (e) { log({ ev: 'erro_closer_envio', erro: String(e).slice(0, 150) }); delete estado.respondidas[conv.id]; return; } }
+  log({ ev: 'closer_resposta', deal: dealId, continuar: !!r.continuar, parar: !!r.parar });
+  if (r.parar) { x.status = 'parou'; salvar(); return; }
+  if (r.continuar) await passarAoFechador(conv, dealId, x, c, String(ult.conteudo || ''));
+}
+function alertarFechador(texto) { return crm({ numero_id: gabiId, telefone: FECHADOR.tel, contact_id: null, texto, __interno: true }).catch(e => log({ ev: 'erro_aviso_fechador', erro: String(e).slice(0, 150) })); }
+async function passarAoFechador(conv, dealId, x, c, fala) {
+  x.status = 'luis'; x.luis_em = Date.now(); salvar();
+  try { await PATCH(`deals?id=eq.${dealId}`, { responsible: FECHADOR.nome, responsavel_manual: true }); } catch (e) { log({ ev: 'erro_closer_patch', erro: String(e).slice(0, 150) }); }
+  POST('interactions', { user_id: sessao.user_id, deal_id: dealId, contact_id: conv.contact_id, type: 'note', content: escHtml(`✅ Quer seguir (número da Gabi). Passado para ${FECHADOR.nome} fechar. Última fala: "${fala.slice(0, 300)}"`) }).catch(() => {});
+  POST('activities', { user_id: sessao.user_id, type: 'task', title: `FECHAR: ${conv.nome_contato || c?.negocio} quer seguir`, date_time: new Date(Date.now() + 15 * 60_000).toISOString(), responsible: FECHADOR.nome, status: 'pending', contact_id: conv.contact_id || null, deal_id: dealId, notes: `Veio da carteira da Amanda (${x.tipo}), pelo número da Gabi. ${c?.valor_proposta ? 'Proposta: R$ ' + c.valor_proposta + '. ' : ''}O lead disse: "${fala.slice(0, 300)}". Ele já ouviu que um especialista do próximo passo vai dar andamento. Chame e feche/atualize o processo de fechamento.` }).catch(() => {});
+  await alertarFechador(`🔥 ${primeiroNome(FECHADOR.nome)}, lead quente pra fechar: ${conv.nome_contato || ''} (${conv.telefone})${c?.negocio ? ' · ' + c.negocio : ''}${c?.valor_proposta ? ' · proposta R$ ' + c.valor_proposta : ''}. Disse: "${fala.slice(0, 200)}". Ele já sabe que um especialista vai dar andamento à entrada dele. A tarefa tá no CRM.`);
+  alertar(`🔥 Número da Gabi: ${conv.nome_contato || conv.telefone} quer seguir. Passei pro ${FECHADOR.nome} (CRM + WhatsApp dele).`).catch(() => {});
+  log({ ev: 'closer_passou_fechador', deal: dealId });
 }
 // Aviso no buraco: quando abre um horário livre de 1 h ou mais (seg–sex), o closer recebe as jogadas para usar AGORA. No máximo 2 por dia.
 async function buracosRodada() {
@@ -2517,6 +2601,7 @@ async function tratar(conv, msgsPre) {
   if (SIMULAR && MSG_FAKE && conv.id === SO_UMA) msgs.push({ id: 'fake-' + Date.now(), direcao: 'entrada', tipo: 'texto', conteudo: MSG_FAKE, enviada_em: new Date(Date.now() - 600_000).toISOString() }); // harness: mensagem fingida do lead
   const ult = msgs[msgs.length - 1];
   if (!ult || ult.direcao !== 'entrada') { if (process.env.DEBUG) console.log('dbg', conv.nome_contato || conv.id.slice(0,8), 'saiu:', "!ult || ult.direcao !== 'entrada'".slice(0,80)); return; }
+  await atualizarGabi(); if (gabiId && conv.numero_id === gabiId) { gabiConvs.add(conv.id); return tratarCloser(conv, msgs, ult); } // número do closer: nada de SDR, régua ou disparo
   { const tUlt = Date.parse(ult.enviada_em), nossa = msgs.some(m => m.direcao === 'saida' && Date.parse(m.enviada_em) <= tUlt && tUlt - Date.parse(m.enviada_em) < CFG.ativaJanelaH * 3600_000);
     if (nossa && Date.now() - tUlt < CFG.ativaMin * 60_000 && !MODO_MANUAL && (estado.conversa_ativa ||= {})[conv.id] !== tUlt) { estado.conversa_ativa[conv.id] = tUlt; for (const k of Object.keys(estado.conversa_ativa)) if (Date.now() - estado.conversa_ativa[k] > 864e5) delete estado.conversa_ativa[k]; salvar(); } } // lead respondendo a gente agora: conversa ativa
   if (estado.pausas?.[conv.id] && !MODO_MANUAL) { delete estado.pausas[conv.id]; salvar(); } // ele voltou a falar: a pausa acabou
@@ -4926,6 +5011,7 @@ async function rodada() {
   try { await remarcarPerdidas(); } catch (e) { log({ ev: 'erro_remarcacao', erro: String(e).slice(0, 150) }); }
   try { await campanhaGiovanna(); } catch (e) { log({ ev: 'erro_giovanna', erro: String(e).slice(0, 150) }); }
   try { await campanhaPerdidosDavid(); } catch (e) { log({ ev: 'erro_perdido_david', erro: String(e).slice(0, 150) }); }
+  try { await campanhaCloser(); } catch (e) { log({ ev: 'erro_closer', erro: String(e).slice(0, 150) }); }
   try { await alertasExternos(); } catch (e) { log({ ev: 'erro_alerta_externo', erro: String(e).slice(0, 150) }); }
   try { await bxSemResposta(); } catch (e) { log({ ev: 'erro_bx_arte', erro: String(e).slice(0, 150) }); }
   bxDisparo().catch(e => { bxDisparoRodando = false; log({ ev: 'erro_bx_disparo', erro: String(e).slice(0, 150) }); }); // em segundo plano: a rodada segue respondendo
@@ -5013,6 +5099,7 @@ async function rodada() {
   if (flag('--jogadas')) { const nome = process.argv[process.argv.indexOf('--jogadas') + 1], dv = await dadosDoVendedor(nome), jog = await jogadasDoDia(dv, { registrar: flag('--enviar'), origem: 'enviado à mão' }); // jogadas estratégicas sob demanda (--enviar manda ao vendedor)
     const txt = `🧭 ${String(dv.nome).split(' ')[0]}, separei ideias pra fazer teus clientes avançarem:\n\n${jog}\n\nQual dessas tu topa testar hoje? Me conta aqui que a gente monta junto.\n\nAbrir no CRM: ${CFG.url}`;
     console.log(txt); if (flag('--enviar') && jog) { const tel = foneDoTime(dv.nome); const ok = tel ? await alertar(txt, [tel]) : null; log({ ev: 'jogadas_enviadas', vendedor: dv.nome, enviado: !!ok }); console.log('enviado:', !!ok); } return; }
+  if (flag('--closer-previa')) { await campanhaCloser(+process.argv[process.argv.indexOf('--closer-previa') + 1] || 6); return; }
   if (flag('--bx-disparo-previa')) { await bxDisparo(+process.argv[process.argv.indexOf('--bx-disparo-previa') + 1] || 8); return; }
   if (flag('--bx-previa')) { console.log('arte:', bxAtiva() ? arteBlackXmas() : '(Black Christmas desligada)'); if (bxAtiva()) { console.log('arte valor:', arteValorBX()); console.log('legenda 1 Giovanna:', legendaValorBX('Robson Areco', 'gio')); console.log('legenda 2:', legendaBX('Robson Areco', 'gio')); console.log('legenda David:', legendaBX('Vinícius', 'dav')); console.log('prompt:', blocoBlackXmas().slice(0, 900)); await bxSemResposta(true); } return; }
   if (flag('--redesenhar-carrosseis')) { console.log('redesenhados:', await redesenharCarrosseis()); return; }
