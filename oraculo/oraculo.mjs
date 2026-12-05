@@ -57,7 +57,7 @@ const CFG = {
   email: env.CRM_EMAIL, senha: env.CRM_PASSWORD,
   remetente: env.REMETENTE || 'David, fundador da Place2u', assinatura: env.ASSINATURA || 'David do Valle via WhatsApp',
   alerta: (env.ALERTA_TELEFONE || '').replace(/\D/g, ''), alertaPago: (env.ALERTA_PAGO_TELEFONES || env.ALERTA_TELEFONE || '').split(',').map(t => t.replace(/\D/g, '')).filter(Boolean),
-  esperaS: +env.ESPERA_S || 120, esperaMinS: +env.ESPERA_MIN_S || 60, esperaMaxS: +env.ESPERA_MAX_S || 240, gapMinS: +env.ENVIO_GAP_MIN_S || 90, gapMaxS: +env.ENVIO_GAP_MAX_S || 180, maxHoraNumero: +env.MAX_MSG_HORA_NUMERO || 12, humanoMin: +env.HUMANO_MIN || 10,
+  digitaCps: env.DIGITA_CPS === undefined ? 4 : +env.DIGITA_CPS, digitaMaxS: +env.DIGITA_MAX_S || 75, esperaS: +env.ESPERA_S || 120, esperaMinS: +env.ESPERA_MIN_S || 60, esperaMaxS: +env.ESPERA_MAX_S || 240, gapMinS: +env.ENVIO_GAP_MIN_S || 90, gapMaxS: +env.ENVIO_GAP_MAX_S || 180, maxHoraNumero: +env.MAX_MSG_HORA_NUMERO || 12, humanoMin: +env.HUMANO_MIN || 10,
   hIni: env.HORA_INICIO !== undefined && env.HORA_INICIO !== '' ? +env.HORA_INICIO : 6, hFim: env.HORA_FIM !== undefined && env.HORA_FIM !== '' ? +env.HORA_FIM : 21, hFimFds: +env.HORA_FIM_FDS || 0, campanhaFds: env.CAMPANHA_FDS === 'sim', // 0 é válido (24h)
   provedorIA: env.IA_PROVEDOR || 'claude', openaiModelo: env.OPENAI_MODELO || 'gpt-5-mini', // IA_PROVEDOR=openai: as respostas saem pela OpenAI (a Anthropic fica só para construir o sistema)
   followupIA: env.FOLLOWUP_IA === 'sim', openaiModeloSimples: env.OPENAI_MODELO_SIMPLES || 'gpt-5-nano', // régua sem IA (modelos prontos); tarefas internas no modelo mais barato
@@ -1036,6 +1036,7 @@ async function enviar(conv, textos, tipo = 'resposta') {
   let n = 0;
   for (const t of textos.slice(0, 2)) {
     if (n++ > 0) await new Promise(r => setTimeout(r, 60_000 + Math.random() * 30_000)); // 2ª mensagem (só confirmação) após 60–90 s
+    if (!AUTOTESTE && !SIMULAR && CFG.digitaCps > 0) await new Promise(r => setTimeout(r, Math.min(CFG.digitaMaxS, 4 + String(t).length / CFG.digitaCps * (0.8 + Math.random() * 0.4)) * 1000)); // tempo de digitar como uma pessoa (DIGITA_CPS letras/s, teto DIGITA_MAX_S)
     let res; try { res = await crm({ conversa_id: conv.id, texto: t }); } catch (e) { if (!conv.numero_id || numerosEstado[conv.numero_id] === 'open') contaErro(e); throw e; }
     if (res?.wa_id) estado.meus_wa[res.wa_id] = 1;
     marcarEnvio(conv.id, tipo);
@@ -3369,7 +3370,8 @@ async function boasVindas() {
       const bvFimDeSemana = [0, 6].includes(agoraSP().getDay()) || [0, 6].includes(diaDoCadastro);
       const hBV = [...String(lead.id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0), vencAB = MEROV.vencedorAB(merovAv), outraAB = vencAB === 'A_convite' ? 'B_diagnostico' : 'A_convite'; const varBV = bvFimDeSemana ? null : vencAB ? (hBV % 10 < 8 ? vencAB : outraAB) : (hBV % 2 ? 'B_diagnostico' : 'A_convite'); // Merovíngio: com evidência causal o vencedor vai para 80% (20% seguem testando); sem evidência, 50/50 // teste A/B da abertura: A convida já com 2 horários, B faz 1 pergunta de diagnóstico; a variante é fixa por lead
       const prompt = `## Lead NOVO que acabou de entrar pela Caixa de Leads (formulário/landing)\n${JSON.stringify(ctx, null, 1)}\n\n## Cases disponíveis (use no máximo 1, só se encaixar; pode não usar)\n${cs.slice(0, 3).map(c => `- ${c.cliente} (${c.categoria} / ${c.nicho}, ${c.canal}): ${c.conquista}`).join('\n')}\n\n## Horários para oferecer\n${horariosSugeridos().join(' ou ')}\n\n## Situação\nAgora: ${agoraSP().toLocaleString('pt-BR')}. MODO BOAS-VINDAS: ele pediu contato há ${Math.round(idadeMin)} min e ainda ninguém falou com ele. ${bvFimDeSemana ? BV_DOMINGO() : (varBV === 'B_diagnostico' ? BV_B : BV_PADRAO)} Preencha audio_texto com essa mesma mensagem dita como FALA do David (tu, pra, tá; de 15 a 30 segundos; abre com "${cap1(saudacaoSP())}, ${nomeCliente.split(' ')[0]}, David aqui, da Place").`;
-      let r; try { r = gerar(prompt); } catch (e) { log({ ev: 'erro_geracao', lead: lead.id, erro: String(e) }); continue; }
+      let r; if (env.BOASVINDAS_SO_OI === 'sim') r = { acao: 'responder', mensagens: [env.BOASVINDAS_TEXTO || 'Oi'] }; // pedido do David: lead novo recebe só "Oi" e o Oráculo espera ele responder
+      else try { r = gerar(prompt); } catch (e) { log({ ev: 'erro_geracao', lead: lead.id, erro: String(e) }); continue; }
       const simBV = SIMULAR || flag('--boasvindas-teste');
       if (varBV && !simBV) { (estado.variantes_tel ||= {})[telFull] = varBV; salvar(); }
       log({ ev: 'boasvindas', variante: varBV || undefined, lead: lead.id, nome: ctx.nome, empresa: ctx.empresa, telefone: telFull, responsavel: lead.responsible, mensagens: r.mensagens, simulado: simBV });
