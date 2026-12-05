@@ -2970,7 +2970,7 @@ function anotarFailover(papel, n) { // registra e avisa quando o número em uso 
 async function numeroParaNova() { // conversa NOVA: alterna entre os números abertos (principal e reservas) para dividir o volume e proteger o principal
   const ns = await GET('whatsapp_numeros?select=id,nome,telefone,ativo,estado&ativo=eq.true');
   const abertos = [CFG.numeroNome, ...CFG.numeroReserva].map(o => ns.find(n => norm(n.nome) === norm(o) && n.estado === 'open')).filter(Boolean);
-  if (CFG.numerosTimeAuto) for (const n of ns) if (n.estado === 'open' && !/oficial|giovan/i.test(n.nome || '') && !abertos.some(a => a.id === n.id) && !/conexao 1/i.test(norm(n.nome))) abertos.push(n); // números do time (SDRs) que conectaram: dividem as conversas novas (a Conexão 1 é a do frio)
+  if (CFG.numerosTimeAuto) for (const n of ns) if (n.estado === 'open' && !/oficial|giovan|closer|gabi/i.test(n.nome || '') && !abertos.some(a => a.id === n.id) && !/conexao 1/i.test(norm(n.nome))) abertos.push(n); // números do time (SDRs) que conectaram: dividem as conversas novas (a Conexão 1 é a do frio)
   if (!abertos.length) return numeroEnvio();
   estado.rr_numero = ((estado.rr_numero || 0) + 1) % abertos.length; return abertos[estado.rr_numero];
 }
