@@ -304,7 +304,8 @@ const SLOT_MIN = 60, GRADE_INI = 9 * 60, GRADE_FIM = 20 * 60, COMERCIAL_FIM = 19
 const chaveSlot = d => { const l = new Date(d.toLocaleString('en-US', { timeZone: TZ })); return `${l.getFullYear()}-${String(l.getMonth() + 1).padStart(2, '0')}-${String(l.getDate()).padStart(2, '0')} ${String(l.getHours()).padStart(2, '0')}:${String(l.getMinutes()).padStart(2, '0')}`; };
 function ajustarGrade(quando) { // encaixa um horário na grade de horas inteiras (arredonda para a hora mais próxima; 12h vai para 13h)
   const l = new Date(quando.toLocaleString('en-US', { timeZone: TZ })); const m = l.getHours() * 60 + l.getMinutes();
-  let alvo = Math.max(GRADE_INI, Math.min(GRADE_FIM - SLOT_MIN, Math.round(m / SLOT_MIN) * SLOT_MIN)); if (alvo === 12 * 60) alvo = 13 * 60; // não há reunião às 12h
+  const ini = Math.min(GRADE_INI, ...prioridadesDoDia(quando).map(x => x.ini)); // janela de prioridade (CLOSERS_PRIORIDADE) pode abrir antes das 09h
+  let alvo = Math.max(ini, Math.min(GRADE_FIM - SLOT_MIN, Math.round(m / SLOT_MIN) * SLOT_MIN)); if (alvo === 12 * 60) alvo = 13 * 60; // não há reunião às 12h
   return new Date(quando.getTime() + (alvo - m) * 60_000);
 }
 // ---------- agenda: regras puras (sem rede e sem estado; quem testa é --autoteste-agenda) ----------
@@ -313,6 +314,20 @@ function lerOrdem(txt) { return txt.split('>').map(n => n.split('+').map(normNom
 function lerFones(txt) { return Object.fromEntries(txt.split(',').map(x => x.split(':')).filter(p => p.length === 2).map(([n, t]) => [normNome(n), t.replace(/\D/g, '')]).filter(([n, t]) => n && t)); }
 function lerIndisponiveis(txt) { // "Nome:AAAA-MM-DD, Nome:AAAA-MM-DD..AAAA-MM-DD" -> [{nome, de, ate}]
   return (txt || '').split(',').map(x => x.match(/^\s*(.+?)\s*:\s*(\d{4}-\d{2}-\d{2})(?:\s*\.\.\s*(\d{4}-\d{2}-\d{2}))?\s*$/)).filter(Boolean).map(m => ({ nome: normNome(m[1]), de: m[2], ate: m[3] || m[2] }));
+}
+function lerPrioridade(txt) { // "Nome:AAAA-MM-DD HH:MM-HH:MM, ..." -> [{nome, dia, ini, fim}] (minutos); a reunião precisa COMEÇAR antes do fim
+  return (txt || '').split(',').map(x => x.match(/^\s*(.+?)\s*:\s*(\d{4}-\d{2}-\d{2})\s+(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$/)).filter(Boolean).map(m => ({ nome: normNome(m[1]), dia: m[2], ini: +m[3] * 60 + +m[4], fim: +m[5] * 60 + +m[6] }));
+}
+let priorCache = { t: 0, lista: [] };
+function prioridades() { // CLOSERS_PRIORIDADE relida do .env a cada 30 s (sem reiniciar); o autoteste ignora
+  if (typeof AUTOTESTE !== 'undefined' && AUTOTESTE) return [];
+  if (Date.now() - priorCache.t > 30_000) { try { priorCache = { t: Date.now(), lista: lerPrioridade(lerEnv().CLOSERS_PRIORIDADE) }; } catch { priorCache.t = Date.now(); } }
+  return priorCache.lista;
+}
+const prioridadesDoDia = quando => { const d = diaSP(quando); return prioridades().filter(x => x.dia === d); };
+function prioridadeEm(quando) { // nomes (normalizados) com prioridade nesse horário
+  const l = new Date(new Date(quando).toLocaleString('en-US', { timeZone: TZ })), hm = l.getHours() * 60 + l.getMinutes();
+  return [...new Set(prioridadesDoDia(quando).filter(x => hm >= x.ini && hm < x.fim).map(x => x.nome))];
 }
 function foraNoDia(nome, quando, indisp) { const d = diaSP(quando), n = normNome(nome); return indisp.some(x => x.nome === n && d >= x.de && d <= x.ate); }
 // ocupado: tem reunião a menos de bloqueioMin do horário (com 20, a das 10h00 bloqueia 9h41 a 10h19 e libera 9h40 e 10h20) ou está indisponível no dia
@@ -395,8 +410,9 @@ async function carregarClosers() {
 }
 function niveisDoHorario(quando, cl) { // níveis com os nomes do CRM, só ativos; fora do horário comercial só entra quem está em CLOSERS_FORA
   const { comercial } = poolDoHorario(new Date(quando));
-  const ativos = cl.todos.filter(x => x.active && (comercial || CFG.closersFora.includes(normNome(x.name))));
-  return CFG.ordem.map(nivel => ativos.filter(x => nivel.includes(normNome(x.name))).map(x => x.name)).filter(n => n.length);
+  const pri = prioridadeEm(quando), topo = cl.todos.filter(x => x.active && pri.includes(normNome(x.name))).map(x => x.name); // CLOSERS_PRIORIDADE: recebe antes de todos, inclusive fim de semana
+  const ativos = cl.todos.filter(x => x.active && (comercial || CFG.closersFora.includes(normNome(x.name))) && !topo.includes(x.name));
+  return [topo, ...CFG.ordem.map(nivel => ativos.filter(x => nivel.includes(normNome(x.name))).map(x => x.name))].filter(n => n.length);
 }
 async function proximosSlotsLivres(n = 2, aPartirDe = new Date(), espalhar = true) { // slots da grade com pelo menos um closer comercial livre
   const oc = await agendaOcupada(); const cl = await carregarClosers(); const out = []; const nomes = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
@@ -404,8 +420,13 @@ async function proximosSlotsLivres(n = 2, aPartirDe = new Date(), espalhar = tru
   let ultimoDia = '';
   for (let i = 0; i < 400 && out.length < n; i++, t = new Date(t.getTime() + SLOT_MIN * 60_000)) {
     const l = new Date(t.toLocaleString('en-US', { timeZone: TZ })); const hm = l.getHours() * 60 + l.getMinutes();
-    if (l.getDay() === 0 || l.getDay() === 6 || hm < GRADE_INI || hm >= COMERCIAL_FIM || l.getHours() === 12) continue; // só horário comercial é oferecido; 19h em diante e fim de semana dependem do OK do closer
-    if (!livresNoSlot(t, oc, cl.comercial).length && !livresNoSlot(t, oc, cl.fora).length) continue;
+    const pri = cl.todos.filter(x => x.active && prioridadeEm(t).includes(normNome(x.name))).map(x => x.name);
+    if (l.getHours() === 12) continue;
+    if (pri.length) { if (!livresNoSlot(t, oc, pri).length) continue; } // janela de prioridade (CLOSERS_PRIORIDADE): vale também no fim de semana e antes das 09h
+    else {
+      if (l.getDay() === 0 || l.getDay() === 6 || hm < GRADE_INI || hm >= COMERCIAL_FIM) continue; // só horário comercial é oferecido; 19h em diante e fim de semana dependem do OK do closer
+      if (!livresNoSlot(t, oc, cl.comercial).length && !livresNoSlot(t, oc, cl.fora).length) continue;
+    }
     const dia = chaveSlot(t).slice(0, 10); if (espalhar && dia === ultimoDia) continue; // um horário por dia, dias diferentes
     const hoje = chaveSlot(new Date()).slice(0, 10), amanha = chaveSlot(new Date(Date.now() + 864e5)).slice(0, 10);
     out.push({ quando: t, texto: `${dia === hoje ? 'hoje' : dia === amanha ? 'amanhã' : nomes[l.getDay()]} (${l.getDate()}/${l.getMonth() + 1}) às ${String(l.getHours()).padStart(2, '0')}:${String(l.getMinutes()).padStart(2, '0')}` });
@@ -1579,7 +1600,7 @@ async function agendarNoCRM(conv, ctx, ag, resumo, opts = {}) {
 // ---------- reunião fora do expediente: só lead acima de 7 mil e com o OK do closer no WhatsApp ----------
 // fora do expediente = fim de semana inteiro e segunda a sexta a partir das 19h. Quem pede o OK: Luis e Amanda (CLOSERS_FORA), em ordem; se um não responde (ou diz não), vai para o seguinte
 const AP_ALT_MIN = 10, AP_TIMEOUT_MIN = 25; // minutos até tentar o segundo número do closer / passar para o próximo closer
-const precisaAprovacao = quando => !poolDoHorario(new Date(quando)).comercial;
+const precisaAprovacao = quando => !poolDoHorario(new Date(quando)).comercial && !prioridadeEm(quando).length; // na janela de CLOSERS_PRIORIDADE quem pediu já deu o OK
 function interpretarRespostaCloser(texto) { // 'sim' | 'nao' | null (não entendi: espera outra mensagem)
   const t = norm(texto || '').trim();
   if (!t) return null;
@@ -5294,7 +5315,9 @@ async function rodada() {
     const semFone = cl.comercial.filter(n => !CFG.closerFones[normNome(n)]); if (semFone.length) console.log('⚠️ sem telefone em CLOSERS_TELEFONES (não recebe aviso): ' + semFone.join(', '));
     for (const [n, l] of Object.entries(oc)) { const s = [...l].sort((a, b) => a - b); console.log(n + ': ' + s.map(t => chaveSlot(new Date(t))).join(', '));
       s.forEach((t, k) => { if (k && t - s[k - 1] < CFG.bloqueioMin * 60_000) console.log(`  ⚠️ conflito: ${chaveSlot(new Date(s[k - 1]))} e ${chaveSlot(new Date(t))} (menos de ${CFG.bloqueioMin} min)`); }); }
-    console.log('livres:', (await proximosSlotsLivres(6)).map(x => x.texto).join(' | ')); return;
+    const pr = prioridades(); if (pr.length) console.log('prioridade: ' + pr.map(x => `${x.nome} ${x.dia} ${String(x.ini / 60 | 0).padStart(2, '0')}:${String(x.ini % 60).padStart(2, '0')}–${String(x.fim / 60 | 0).padStart(2, '0')}:${String(x.fim % 60).padStart(2, '0')}`).join(', '));
+    if (flag('--quem')) for (const q of process.argv.slice(process.argv.indexOf('--quem') + 1).filter(x => /^\d{4}-\d{2}-\d{2}T/.test(x))) { const d = new Date(q + ':00-03:00'); let r; try { r = (await closersDisponiveis(d, { oc })).map(c => c.name).join(' > '); } catch (e) { r = 'ninguém livre'; } console.log(`  ${q}: ${r}${precisaAprovacao(d) ? ' (pede OK)' : ''}`); }
+    console.log('livres:', (await proximosSlotsLivres(6)).map(x => x.texto).join(' | ')); console.log('amplo:', (await proximosSlotsLivres(14, new Date(), false)).map(x => x.texto).join(' | ')); return;
   }
   if (flag('--indisponivel')) { // node oraculo.mjs --indisponivel "Nome" AAAA-MM-DD [AAAA-MM-DD] [--aplicar]  → sem --aplicar só mostra o plano
     const i = process.argv.indexOf('--indisponivel'); const [nomeArg, de, ate0] = process.argv.slice(i + 1, i + 4); const eDia = d => /^\d{4}-\d{2}-\d{2}$/.test(d || ''), ate = eDia(ate0) ? ate0 : de;
