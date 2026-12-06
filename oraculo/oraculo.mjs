@@ -1062,9 +1062,10 @@ async function alertar(texto, telefones = [CFG.alerta]) {
   if (SIMULAR) return 0;
   let ok = 0;
   try {
-    const ns = (await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true')).filter(x => !/oficial/i.test(x.nome || '')); // número oficial (API da Meta) só inicia conversa com modelo aprovado: aviso interno nunca sai por ele
+    const ns = (await GET('whatsapp_numeros?select=id,nome,estado,telefone&ativo=eq.true')).filter(x => !/oficial/i.test(x.nome || '')); // número oficial (API da Meta) só inicia conversa com modelo aprovado: aviso interno nunca sai por ele
     const ns2 = ns.filter(x => !(/gabi/i.test(x.nome || '') && /closer/i.test(x.nome || ''))), n = ns2.find(x => x.estado === 'open' && norm(x.nome) !== norm(CFG.numeroNome)) || ns2.find(x => x.estado === 'open') || ns.find(x => x.estado === 'open') || ns[0]; const viaCloser = n && /gabi/i.test(n.nome || '') && /closer/i.test(n.nome || '');
     const partes = []; { let resto = String(texto); while (resto.length > 3800) { let k = resto.lastIndexOf('\n\n', 3800); if (k < 1500) k = resto.lastIndexOf('\n', 3800); if (k < 1500) k = 3800; partes.push(resto.slice(0, k).trim()); resto = resto.slice(k).trim(); } if (resto) partes.push(resto); } // WhatsApp: máx. 4000 caracteres por mensagem
+    telefones = telefones.filter(Boolean).map(t => n?.telefone && env.ALERTA_TELEFONE_ALT && variantesTel(normTel(t)).some(v => variantesTel(normTel(n.telefone)).includes(v)) ? env.ALERTA_TELEFONE_ALT : t); // o único número no ar é o próprio destino (David Pessoal): o aviso vai para o outro número do David
     for (const tel of telefones.filter(Boolean)) { try { if (n) { for (const [i, pt] of partes.entries()) { await crm({ numero_id: n.id, telefone: tel, contact_id: null, texto: pt, ...(viaCloser && variantesTel(normTel(tel)).some(v => variantesTel(normTel(CFG.alerta || '')).includes(v)) ? { __interno: true } : {}) }); if (i < partes.length - 1) await new Promise(r => setTimeout(r, 1500)); } ok++; } } catch (e) { log({ ev: 'erro_alerta', telefone: tel, erro: String(e).slice(0, 150) }); } }
   } catch (e) { log({ ev: 'erro_alerta', erro: String(e) }); }
   return ok;
