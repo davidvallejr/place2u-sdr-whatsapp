@@ -138,7 +138,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--clientes', '--closer-previa', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--agenda-humano-previa', '--clientes', '--closer-previa', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 if (!estado.regua_pausas_v1 && !MODO_MANUAL) { estado.followups = {}; estado.regua_pausas_v1 = new Date().toISOString(); } // régua nova (pausas 1-2-3): a contagem da régua antiga não vale
 const salvar = () => { if (MODO_MANUAL) return; try { fs.writeFileSync(ESTADO + '.tmp', JSON.stringify(estado, null, 1)); fs.renameSync(ESTADO + '.tmp', ESTADO); } catch (e) { try { fs.rmSync(ESTADO + '.tmp', { force: true }); } catch { } console.error('[estado] não gravou (o arquivo anterior fica intacto):', String(e?.message || e).slice(0, 120)); } }; // grava atômico: disco cheio nunca deixa o estado vazio // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
@@ -449,14 +449,16 @@ async function atualizarHorarios() { try { horariosCache = { t: Date.now(), list
 const PY = env.ORACULO_PY || env.RADAR_PY || process.env.ORACULO_PY || path.join(HERE, '..', 'inbox', 'venv', 'bin', 'python'); // ORACULO_PY no .env para outro interpretador (VPS/Docker)
 const MIDIAS = path.join(HERE, 'midias'); fs.mkdirSync(MIDIAS, { recursive: true });
 async function transcrever(msgs) {
-  const pend = msgs.filter(m => m.tipo === 'audio' && !estado.transcricoes[m.id]);
+  const falhou = t => typeof t === 'string' && t.startsWith('[áudio não transcrito') && !(estado.transc_retry ||= {})[t.length + '|' + t.slice(0, 40)];
+  const pend = msgs.filter(m => (m.tipo === 'audio' || m.tipo === 'video') && (!estado.transcricoes[m.id] || (falhou(estado.transcricoes[m.id]) && !(estado.transc_refeita ||= {})[m.id]))); // áudio e vídeo bolinha (lead e time); o que falhou pelo bug do PyAV é refeito uma vez
+  for (const m of pend) if (estado.transcricoes[m.id]) estado.transc_refeita[m.id] = Date.now();
   if (!pend.length) return;
   const arquivos = [];
   for (const m of pend) {
     try {
       const { url } = await FN('whatsapp-midia', { mensagem_id: m.id });
       if (!url) continue;
-      const f = path.join(MIDIAS, m.id + '.ogg');
+      const f = path.join(MIDIAS, m.id + (m.tipo === 'video' ? '.mp4' : '.ogg'));
       fs.writeFileSync(f, Buffer.from(await (await fetch(url)).arrayBuffer()));
       arquivos.push([m.id, f]);
     } catch (e) { log({ ev: 'erro_midia', id: m.id, erro: String(e) }); }
@@ -572,9 +574,9 @@ function montarPrompt(conv, ctx, msgs, extra = '', enxuto = false) { // enxuto (
   const transcript = msgs.map(m => {
     const quem = m.direcao === 'entrada' ? 'LEAD' : (ehMinha(m) ? 'VOCÊ' : 'PLACE2U (humano)');
     let txt = m.conteudo || '';
-    if (m.tipo === 'audio') txt = m.direcao === 'entrada' ? `[áudio] ${estado.transcricoes[m.id] || '(sem transcrição)'}` : '[áudio enviado pelo time]';
+    if (m.tipo === 'audio') txt = `[áudio] ${estado.transcricoes[m.id] || '(sem transcrição)'}`; // inclusive o áudio que o David mandou: o Oráculo precisa saber o que foi combinado
     if (m.tipo === 'imagem') txt = '[imagem]' + (txt ? ' ' + txt : '');
-    if (m.tipo === 'video') txt = '[vídeo]' + (txt ? ' ' + txt : '');
+    if (m.tipo === 'video') txt = '[vídeo]' + (estado.transcricoes[m.id] ? ' (fala) ' + estado.transcricoes[m.id] : '') + (txt ? ' ' + txt : '');
     const quando = new Date(m.enviada_em).toLocaleString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     return `${quando} ${quem}: ${txt}`;
   }).join('\n');
@@ -600,7 +602,7 @@ function contarCusto(out) { try { if (SIMULAR || TESTE) return; /* testes e simu
 // ---------- provedor de IA: OpenAI (ia-openai.mjs) com o mesmo formato de saída do claude -p ----------
 const IA_OPENAI = path.join(HERE, 'ia-openai.mjs');
 const PRECOS_OPENAI = { 'gpt-5-mini': [0.25, 2], 'gpt-5-nano': [0.05, 0.4], 'gpt-4.1-mini': [0.4, 1.6], 'gpt-4.1-nano': [0.1, 0.4] };
-const modeloPara = schema => !schema || schema === SCHEMA || schema === SCHEMA_CLOSER ? CFG.openaiModelo : CFG.openaiModeloSimples; // conversa com lead: mini; resumo, jogadas, mentor, confirmação etc.: nano
+const modeloPara = schema => !schema || schema === SCHEMA || schema === SCHEMA_CLOSER || (typeof SCHEMA_AGENDA_HUMANO !== 'undefined' && schema === SCHEMA_AGENDA_HUMANO) ? CFG.openaiModelo : CFG.openaiModeloSimples; // conversa com lead: mini; resumo, jogadas, mentor, confirmação etc.: nano
 const pedidoOpenAI = (prompt, schema, web) => JSON.stringify({ model: modeloPara(schema), system: fs.readFileSync(SYSTEM_FILE, 'utf8'), prompt, schema, web: !!web && env.IA_BUSCA_WEB === 'sim' }); // busca na web cobra à parte: só com IA_BUSCA_WEB=sim
 const envOpenAI = (schema = null) => { const [pin, pout] = PRECOS_OPENAI[modeloPara(schema)] || [+(env.OPENAI_PRECO_IN || 0.25), +(env.OPENAI_PRECO_OUT || 2)]; return { ...process.env, OPENAI_API_KEY: CFG.openaiKey, OPENAI_PRECO_IN: String(pin), OPENAI_PRECO_OUT: String(pout), OPENAI_ESFORCO: env.OPENAI_ESFORCO || 'low' }; };
 const usaOpenAI = () => CFG.provedorIA === 'openai';
@@ -1526,6 +1528,40 @@ async function atualizarCRM(conv, ctx, r) {
   if (etapa && (ctx.negocio?.status !== 'open' || /closer/i.test(ctx.negocio?.funil || '') || (etapaAtualId && ordemSdr(etapaAtualId) >= ordemSdr(etapa)) || (etapaAtualId && ordemSdr(etapaAtualId) < 0))) etapa = null; // só avança no funil SDR; negócio do closer, perdido ou ganho: não mexe
   if (etapa) await PATCH(`deals?id=eq.${dealId}`, { stage_id: etapa });
   log({ ev: 'crm_atualizado', conversa: conv.id, deal: dealId, campos: upsert.map(v => Object.entries(CRM.campos).find(([, id]) => id === v.field_id)?.[0]), etapa: etapa ? (etapa === CRM.etapaReuniao ? 'Reunião Confirmada' : 'Qualificação') : null });
+}
+
+// ---------- reunião que o David (ou alguém do time) combinou na conversa, por texto, áudio ou vídeo bolinha: o Oráculo marca no CRM sem falar nada ----------
+const SCHEMA_AGENDA_HUMANO = JSON.stringify({ type: 'object', additionalProperties: false, properties: {
+  agendou: { type: 'boolean', description: 'true SÓ se a pessoa do time propôs um dia/horário de reunião e o lead aceitou (ok, pode ser, fechado, confirmo, 👍) ou o próprio lead escolheu o horário e o time concordou' },
+  data: { type: ['string', 'null'], description: 'AAAA-MM-DD da reunião (calcule "hoje"/"amanhã"/dia da semana a partir da data de agora)' },
+  hora: { type: ['string', 'null'], description: 'HH:MM (24 h) da reunião' },
+  quem: { type: ['string', 'null'], description: 'quem faz a reunião, se foi dito (ex.: "eu mesmo" = quem falou)' },
+  motivo: { type: 'string' } }, required: ['agendou', 'data', 'hora', 'quem', 'motivo'] });
+async function agendaCombinadaPeloHumano(conv, msgs, previa = false) {
+  if (!previa && (estado.agendados?.[conv.id] || env.AGENDA_DO_HUMANO === 'nao')) return;
+  const ult = msgs[msgs.length - 1]; if (!ult || ult.direcao !== 'entrada') return; // só quando o lead respondeu por último
+  const chave = ult.id; if (!previa) { if ((estado.agenda_humano ||= {})[conv.id] === chave) return; estado.agenda_humano[conv.id] = chave; salvar(); } // uma análise por resposta do lead
+  const fala = m => m.conteudo || estado.transcricoes[m.id] || '';
+  const recentes = msgs.filter(m => Date.now() - Date.parse(m.enviada_em) < 24 * 3600_000).slice(-14);
+  const humano = recentes.filter(m => m.direcao === 'saida' && !ehMinha(m)).map(fala).join(' ');
+  if (!/\b\d{1,2}\s*(h\b|hs\b|hrs?\b|horas?\b|:\d{2})|meio[- ]dia|agend|reuni/i.test(humano)) return; // pré-filtro barato: o time não falou de horário
+  const linhas = recentes.map(m => `${new Date(m.enviada_em).toLocaleString('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} ${m.direcao === 'entrada' ? 'LEAD' : (ehMinha(m) ? 'ORÁCULO' : 'TIME (humano)')}: ${(m.tipo !== 'texto' ? '[' + m.tipo + '] ' : '') + fala(m)}`.slice(0, 500)).join('\n');
+  const dias = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'], cal = [0, 1, 2, 3, 4, 5, 6, 7].map(k => { const d = new Date(Date.now() + k * 864e5); return `${diaSP(d)} = ${dias[new Date(d.toLocaleString('en-US', { timeZone: TZ })).getDay()]}${k === 0 ? ' (HOJE)' : k === 1 ? ' (amanhã)' : ''}`; }).join('; ');
+  const r = await gerarA(`Leia a conversa de WhatsApp abaixo e diga se ficou COMBINADA uma reunião (dia e horário) entre a pessoa do time e o lead. Agora são ${agoraSP().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} de ${diaSP()}.\nCalendário: ${cal}.\nREGRAS DE DATA: "amanhã"/"hoje"/dia da semana valem a partir do DIA EM QUE A FRASE FOI DITA (veja a data na frente de cada mensagem). Se o dia foi combinado numa mensagem e o horário em outra (ex.: "amanhã à tarde" e depois "16 horas"), junte os dois. Uma reunião nunca fica no passado: se o horário já passou hoje, o dia certo é o combinado (normalmente amanhã).\n\n${linhas}\n\nResponda só o JSON.`, { schema: SCHEMA_AGENDA_HUMANO });
+  log({ ev: 'agenda_humano_lida', conversa: conv.id, agendou: !!r?.agendou, data: r?.data, hora: r?.hora, motivo: String(r?.motivo || '').slice(0, 120) });
+  if (previa) { console.log(JSON.stringify(r)); return; }
+  if (!r?.agendou || !/^\d{4}-\d{2}-\d{2}$/.test(r.data || '') || !/^\d{1,2}:\d{2}$/.test(r.hora || '')) return;
+  const hora = r.hora.padStart(5, '0'), quando = new Date(`${r.data}T${hora}:00-03:00`); if (isNaN(quando) || quando < Date.now()) return;
+  const ultHumano = [...recentes].reverse().find(m => m.direcao === 'saida' && !ehMinha(m)), cl = await carregarClosers();
+  const autor = ultHumano?.enviado_por ? cl.todos.find(u => u.id === ultHumano.enviado_por)?.name : null; // mensagem pelo celular (sem usuário do CRM) = dono do número
+  const dono = autor || ((await GET(`whatsapp_numeros?select=nome&id=eq.${conv.numero_id}`).catch(() => []))[0]?.nome?.match(/david/i) ? cl.todos.find(u => /^david/i.test(u.name))?.name : null);
+  const ctx = await contextoLead(conv);
+  try {
+    const a = await agendarNoCRM(conv, ctx, { data: r.data, hora, texto: `${r.data} ${hora}` }, `Combinado pelo ${dono || 'time'} na conversa (texto/áudio). ${String(r.motivo || '').slice(0, 200)}`, dono ? { closerFixo: dono } : {});
+    estado.agendados[conv.id] = r.data + ' ' + hora; salvar();
+    log({ ev: 'agendado_pelo_humano', conversa: conv.id, closer: a.closer.name, quando: a.quando.toISOString() });
+    await alertar(`📅 Marquei no CRM a reunião que você combinou com ${conv.nome_contato || conv.telefone}: ${quandoTxt(a.quando)}, com ${a.closer.name}. Não mandei mensagem pra ele (você já tinha combinado).`);
+  } catch (e) { log({ ev: 'erro_agendado_pelo_humano', conversa: conv.id, erro: String(e).slice(0, 200) }); await alertar(`⚠️ Você combinou reunião com ${conv.nome_contato || conv.telefone} (${r.data} ${hora}), mas não consegui marcar: ${String(e).slice(0, 140)}. Marque manualmente.`); }
 }
 
 // ---------- agendamento no CRM ----------
@@ -2683,6 +2719,7 @@ async function tratar(conv, msgsPre) {
   // humano ativo nos últimos N minutos → não entra
   const humanoRecente = msgs.some(m => m.direcao === 'saida' && !ehMinha(m) && Date.now() - new Date(m.enviada_em) < CFG.humanoMin * 60_000);
   const grpConv = TESTE ? null : grupoDaConversa(conv);
+  if (humanoRecente && !TESTE) { try { await transcrever(msgs); await agendaCombinadaPeloHumano(conv, msgs); } catch (e) { log({ ev: 'erro_agenda_humano', conversa: conv.id, erro: String(e).slice(0, 150) }); } }
   if (humanoRecente && !TESTE) { if (grpConv?.grupo === 'oraculo' && !grpConv.contaminado) { estado.grupos[grpConv.id].contaminado = new Date().toISOString(); salvar(); log({ ev: 'contaminacao', conversa: conv.id, lead: grpConv.id }); } log({ ev: 'pulo_humano_ativo', conversa: conv.id, nome: conv.nome_contato }); return; } // humano escreveu num lead do grupo Oráculo: o teste registra a contaminação
   if (grpConv?.grupo === 'humano' && !SIMULAR) { const esperaH = (Date.now() - new Date(conv.aguardando_resposta_desde || ult.enviada_em)) / 3600_000; if (esperaH < CFG.resgateH) return; if (!grpConv.resgate) { estado.grupos[grpConv.id].resgate = new Date().toISOString(); salvar(); log({ ev: 'resgate_grupo_humano', conversa: conv.id, lead: grpConv.id }); } } // grupo da SDR humana: o Oráculo só socorre depois de N h sem resposta
   if (ROBO.test(ult.conteudo || '')) { estado.respondidas[conv.id] = ult.id; salvar(); log({ ev: 'pulo_robo', conversa: conv.id, nome: conv.nome_contato }); return; }
@@ -5319,6 +5356,7 @@ async function rodada() {
     console.log(`Conversas abertas de clientes (o Oráculo não responde): ${cli.length}`); for (const c of cli.slice(0, 30)) console.log('  -', c.nome_contato || c.telefone);
     process.exit(0);
   }
+  if (flag('--agenda-humano-previa')) { const id = process.argv[process.argv.indexOf('--agenda-humano-previa') + 1]; const [conv] = await GET(`whatsapp_conversas?select=id,telefone,nome_contato,contact_id,numero_id&id=eq.${id}`); const msgs = (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${id}&order=enviada_em.desc&limit=40`)).reverse(); const ate = process.argv.includes('--ate') ? process.argv[process.argv.indexOf('--ate') + 1] : null; await transcrever(msgs); await agendaCombinadaPeloHumano(conv, ate ? msgs.filter(m => m.id.startsWith(ate) || Date.parse(m.enviada_em) < Date.parse(msgs.find(x => x.id.startsWith(ate)).enviada_em)) : msgs, true); return; }
   if (flag('--agenda')) { // só leitura: regra em vigor, reuniões por vendedor, conflitos e próximos horários livres
     const oc = await agendaOcupada(true), cl = await carregarClosers(), ind = indisponiveis();
     console.log(`ordem: ${CFG.ordem.map(n => n.join(' + ')).join(' > ')} · bloqueio de ${CFG.bloqueioMin} min · fora do horário comercial: ${CFG.closersFora.join(', ')}`);
