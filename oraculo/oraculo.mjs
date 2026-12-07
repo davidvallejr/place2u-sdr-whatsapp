@@ -3546,6 +3546,41 @@ async function lembretes() {
   }
 }
 
+// ---------- lembretes do CRM: TODA reunião pendente (qualquer closer) recebe aviso 1 h antes e 10 min antes ----------
+// Texto fixo na voz do David (sem IA, sem pedir confirmação). Liga com LEMBRETES_CRM=sim; etapas em LEMBRETES_CRM_ETAPAS (padrão h1,m10).
+async function lembretesCRM() {
+  if (env.LEMBRETES_CRM !== 'sim' || MODO_MANUAL) return;
+  const agora = Date.now(); estado.lembretes_crm ||= {};
+  for (const [k, v] of Object.entries(estado.lembretes_crm)) if (agora - (v.t || 0) > 3 * 864e5) delete estado.lembretes_crm[k];
+  const etapasOk = (env.LEMBRETES_CRM_ETAPAS || 'h1,m10').split(',').map(x => x.trim());
+  const acts = await GET(`activities?select=id,title,date_time,responsible,contact_id,deal_id,notes&type=eq.meeting&status=eq.pending&date_time=gte.${new Date(agora).toISOString()}&date_time=lte.${new Date(agora + 75 * 60_000).toISOString()}&order=date_time`).catch(() => []);
+  for (const a of acts) {
+    const falta = Date.parse(a.date_time) - agora, feito = estado.lembretes_crm[a.id] ||= { t: agora, enviados: {} };
+    let etapa = null;
+    if (falta <= 14 * 60_000 && falta > 2 * 60_000 && !feito.enviados.m10) etapa = 'm10';
+    else if (falta <= 70 * 60_000 && falta > 40 * 60_000 && !feito.enviados.h1) etapa = 'h1';
+    if (!etapa || !etapasOk.includes(etapa) || !a.contact_id) continue;
+    try {
+      const [ct] = await GET(`contacts?select=id,name,phone,email&id=eq.${a.contact_id}`); const tel = normTel(ct?.phone || '');
+      if (!ct || !TEL_BR.test(tel) || ignorado(tel) || await numeroNosso(tel) || optOutado(tel) || ehCliente({ contact_id: ct.id, telefone: tel, email: ct.email })) { feito.enviados[etapa] = 'pulado'; salvar(); continue; }
+      const nome = primeiroNomeDe(ct.name || ''), nomeOk = /^[A-Za-zÀ-ú]{2,15}$/.test(nome) ? nome[0].toUpperCase() + nome.slice(1).toLowerCase() : '';
+      const hora = new Date(a.date_time).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).replace(':00', 'h').replace(':', 'h');
+      const resp = a.responsible || '', eu = souEu(resp), com = eu ? 'comigo' : 'com o ' + primeiroNomeDe(resp) + (/gabri/i.test(resp) ? '' : '');
+      const comTxt = /gabri/i.test(resp) ? 'com a Gabi' : com;
+      const link = (String(a.notes || '').match(/https:\/\/meet\.google\.com\/[a-z0-9-]+/i) || [])[0];
+      const oi = nomeOk ? `Oi, ${nomeOk}! ` : 'Oi! ';
+      const txt = etapa === 'h1'
+        ? `${oi}Passando pra lembrar: hoje às ${hora} tem a nossa reunião ${comTxt}, daqui a 1 horinha. Separa esse tempinho que vai valer a pena, tá bom? 🤝`
+        : `${nomeOk ? nomeOk + ', em' : 'Em'} 10 minutinhos começa a nossa reunião ${comTxt}.${link ? ' O link é esse: ' + link : eu ? ' Já já te mando o link aqui.' : ' Ele te chama com o link.'.replace('Ele', /gabri/i.test(resp) ? 'Ela' : 'Ele')} Bora! 💪`;
+      feito.enviados[etapa] = new Date().toISOString(); salvar(); // marca antes: nunca repete
+      const [conv] = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status&contact_id=eq.${ct.id}&order=ultima_mensagem_em.desc&limit=1`).catch(() => []);
+      if (conv) { conv.viaOutro = !!(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open'); await enviar({ ...conv, nome_contato: conv.nome_contato || ct.name }, [txt], 'confirmacao'); }
+      else { const n = await numeroEnvio(); const res = await crm({ numero_id: n.id, telefone: tel, contact_id: ct.id, texto: txt }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || null); }
+      log({ ev: 'lembrete_crm', etapa, atividade: a.id, nome: ct.name, closer: resp, quando: a.date_time, texto: txt });
+    } catch (e) { if (e.ritmo) { delete feito.enviados[etapa]; salvar(); continue; } log({ ev: 'erro_lembrete_crm', atividade: a.id, etapa, erro: String(e).slice(0, 150) }); }
+  }
+}
+
 // ---------- fila 40k+: faturou 40 mil ou mais, não agendou, não fechou, não respondeu ----------
 const FILA40K = path.join(HERE, 'fila-40k.csv');
 async function montarFila40k() {
@@ -5170,6 +5205,7 @@ async function rodada() {
   await drenarFilaMidia(); await drenarFilaMidia(); // até 2 mídias por rodada (imagem ou card primeiro; áudio em segundo plano)
   await boasVindas();
   await lembretes();
+  try { await lembretesCRM(); } catch (e) { log({ ev: 'erro_lembrete_crm', erro: String(e).slice(0, 150) }); }
   try { await resumosVendedores(); } catch (e) { log({ ev: 'erro_resumo_vendedor', erro: String(e).slice(0, 150) }); }
   try { await mentorRodada(); } catch (e) { log({ ev: 'erro_mentor', erro: String(e).slice(0, 150) }); }
   try { await buracosRodada(); } catch (e) { log({ ev: 'erro_buracos', erro: String(e).slice(0, 150) }); }
