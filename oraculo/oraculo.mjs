@@ -2245,7 +2245,7 @@ async function campanhaAgendaDavid(previa = 0, soCat = null) {
   if (!previa && (env.AGENDA_DAVID !== 'sim' || MODO_MANUAL || estado.risco?.nivel === 'total')) return;
   const sp = agoraSP(), hm = sp.getHours() * 60 + sp.getMinutes();
   const extra = agendaExtra();
-  if (!previa && !extra && (sp.getDay() === 0 || sp.getDay() === 6 || hm < 8 * 60 || hm >= (+env.AGENDA_DAVID_ATE_H || 18) * 60)) return;
+  if (!previa && !extra && (sp.getDay() === 0 || sp.getDay() === 6 || hm < (+env.AGENDA_DAVID_DE_H || 8) * 60 || hm >= (+env.AGENDA_DAVID_ATE_H || 18) * 60)) return;
   let fila; try { fila = JSON.parse(fs.readFileSync(AGENDA_DAVID_ARQ, 'utf8')); } catch { return; }
   const dav = (await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true').catch(() => [])).find(n => /david/i.test(n.nome || '')); if (!dav || (!previa && dav.estado !== 'open')) return;
   estado.agenda_david ||= {}; const hoje = diaSP(Date.now()), feitos = Object.values(estado.agenda_david).filter(x => x.dia === hoje && x.status === 'enviado').length;
