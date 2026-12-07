@@ -876,7 +876,9 @@ const reduzido = () => estado.risco?.reduzido_ate && Date.now() < estado.risco.r
 const conversaAtiva = convId => !!convId && Date.now() - (estado.conversa_ativa?.[convId] || 0) < CFG.ativaMin * 60_000;
 const janelaResposta = (d = agoraSP(), convId = null) => (d.getHours() >= CFG.hIni && d.getHours() < 23) || conversaAtiva(convId);
 const janelaEm = (d, c = CFG) => { const fds = d.getDay() === 0 || d.getDay() === 6, h = d.getHours(); return h >= c.hIni && h < (fds && c.hFimFds ? c.hFimFds : c.hFim); }; // d: horário de São Paulo
-function podeEnviarAgora(tipo = 'proativo', convId = null) { // resposta a lead: teto próprio e intervalo menor; proativo (boas-vindas, abordagem, lembrete, follow-up, mídia): teto do número
+const agendaExtra = () => !!env.AGENDA_DAVID_EXTRA_ATE && Date.now() < Date.parse(env.AGENDA_DAVID_EXTRA_ATE); // janela extra pedida pelo David (ex.: domingo à noite para encher a agenda de amanhã)
+function podeEnviarAgora(tipo = 'proativo', convId = null) {
+  if (tipo === 'agenda_extra') return agendaExtra() && Date.now() >= (estado.proximo_envio_em || 0); // resposta a lead: teto próprio e intervalo menor; proativo (boas-vindas, abordagem, lembrete, follow-up, mídia): teto do número
   if (MODO_MANUAL && !process.argv.includes('--uma')) return true;
   if (SIMULAR) return true; // simulação nunca envia: horário e ritmo não se aplicam (dá para testar a qualquer hora)
   if (!janelaEm(agoraSP()) && !((tipo === 'resposta' && janelaResposta(agoraSP(), convId)) || (tipo === 'midia' && conversaAtiva(convId)) || (tipo === 'confirmacao' && janelaResposta(agoraSP())))) return false; // fora da janela: nada sai, a fila espera a manhã; resposta ao lead que escreveu segue das 7h às 23h
@@ -2242,11 +2244,12 @@ const GANCHO_AGENDA = {
 async function campanhaAgendaDavid(previa = 0, soCat = null) {
   if (!previa && (env.AGENDA_DAVID !== 'sim' || MODO_MANUAL || estado.risco?.nivel === 'total')) return;
   const sp = agoraSP(), hm = sp.getHours() * 60 + sp.getMinutes();
-  if (!previa && (sp.getDay() === 0 || sp.getDay() === 6 || hm < 8 * 60 || hm >= (+env.AGENDA_DAVID_ATE_H || 18) * 60)) return;
+  const extra = agendaExtra();
+  if (!previa && !extra && (sp.getDay() === 0 || sp.getDay() === 6 || hm < 8 * 60 || hm >= (+env.AGENDA_DAVID_ATE_H || 18) * 60)) return;
   let fila; try { fila = JSON.parse(fs.readFileSync(AGENDA_DAVID_ARQ, 'utf8')); } catch { return; }
   const dav = (await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true').catch(() => [])).find(n => /david/i.test(n.nome || '')); if (!dav || (!previa && dav.estado !== 'open')) return;
   estado.agenda_david ||= {}; const hoje = diaSP(Date.now()), feitos = Object.values(estado.agenda_david).filter(x => x.dia === hoje && x.status === 'enviado').length;
-  if (!previa && (feitos >= (+env.AGENDA_DAVID_MAX_DIA || 30) || Date.now() < (estado.agenda_david_proximo || 0) || !podeEnviarAgora('proativo'))) return;
+  if (!previa && (feitos >= (+env.AGENDA_DAVID_MAX_DIA || 30) || Date.now() < (estado.agenda_david_proximo || 0) || !podeEnviarAgora(extra ? 'agenda_extra' : 'proativo'))) return;
   const marcar = (cid, st, extra = {}) => { const f = JSON.parse(fs.readFileSync(AGENDA_DAVID_ARQ, 'utf8')); const it = f.find(x => x.contact_id === cid); if (it) Object.assign(it, { estado: st, t: new Date().toISOString(), ...extra }); fs.writeFileSync(AGENDA_DAVID_ARQ, JSON.stringify(f, null, 1)); };
   let mostrados = 0;
   for (const item of fila.filter(x => !x.estado && (!soCat || x.cat === soCat))) {
@@ -2262,13 +2265,15 @@ async function campanhaAgendaDavid(previa = 0, soCat = null) {
     const nome = primeiroNomeDe(ct.name || ''), nomeOk = /^[A-Za-zÀ-ú]{2,15}$/.test(nome) ? nome[0].toUpperCase() + nome.slice(1).toLowerCase() : '';
     const dados = { nome: nomeOk || null, empresa: ctx.empresa || null, nicho: cf['Nicho em que atua'] || null, dor: cf['DOR'] || null, objetivo: cf['Objetivos'] || null, faturamento: cf['Faturamento mensal?'] || null, vende_em: cf['Já vende nos marketplaces? Se sim, quais?'] || null, motivo_no_crm: item.nota || null };
     let r; try { r = await gerarA(`Escreva a PRIMEIRA mensagem de WhatsApp do David, diretor da Place2u (assessoria e consultoria de marketplaces: Mercado Livre, Shopee, Amazon), para uma pessoa que já passou pela gente.\nSITUAÇÃO: ${GANCHO_AGENDA[item.cat]?.(q) || GANCHO_AGENDA.perdido()}\nDADOS DO CRM (use só o que existir; nunca invente): ${JSON.stringify(dados)}\nCOMO ESCREVER:\n${VOZ_DAVID_REAL}
-- Comece no jeito dele: "Fala${nomeOk ? ', ' + nomeOk : ''}, tudo bem? Aqui é o David, diretor da Place2u." (ou "Opa${nomeOk ? ', ' + nomeOk : ''}, tudo bem?…"). Pode quebrar em 2 ou 3 linhas curtas.\n- Faça a pessoa se sentir especial e escolhida: você abriu uns horários na sua agenda esta semana para conversar PESSOALMENTE com algumas pessoas e quis ouvir ela (é verdade: o David liberou a agenda dele).\n- Use a situação acima em meia frase, com tato.\n- Termine com UMA pergunta SPIN de situação/problema, fácil de responder, ligada ao que se sabe dela (ex.: como está a operação hoje, o que mais está travando as vendas). Nunca chame a pessoa (nem outras) de "lead", "contato" ou "cliente pendente": diga "algumas pessoas". Não ofereça horário ainda, não fale preço, não mande link, não prometa resultado, sem travessão, no máximo 1 emoji.\nResponda só o JSON.`, { schema: SCHEMA_AGENDA_DAVID }); } catch (e) { log({ ev: 'erro_agenda_david_texto', contato: ct.id, erro: String(e).slice(0, 150) }); return; }
+- Comece no jeito dele: "Fala${nomeOk ? ', ' + nomeOk : ''}, tudo bem? Aqui é o David, diretor da Place2u." (ou "Opa${nomeOk ? ', ' + nomeOk : ''}, tudo bem?…"). Pode quebrar em 2 ou 3 linhas curtas.\n- Faça a pessoa se sentir especial e escolhida: você abriu uns horários na sua agenda esta semana para conversar PESSOALMENTE com algumas pessoas e quis ouvir ela (é verdade: o David liberou a agenda dele).\n- Use a situação acima em meia frase, com tato.\n- GANCHO DA ABERTURA: as vendas de fim de ano (Black Friday que passou, Natal chegando, virada de ano), no jeito dele ("Natal é Natal 🌲", "como foram as vendas na Black Friday?", "já tá vendendo bem nesse Natal?").
+- Termine com UMA pergunta SPIN de situação/problema sobre isso, fácil de responder (ex.: "como foram as vendas na Black Friday?", "tá conseguindo aproveitar o Natal nos marketplaces ou ficou travado?"). Se ela ainda não vende online, pergunte se pensou em aproveitar esse fim de ano. Nunca chame a pessoa (nem outras) de "lead", "contato" ou "cliente pendente": diga "algumas pessoas". Não ofereça horário ainda, não fale preço, não mande link, não prometa resultado, sem travessão, no máximo 1 emoji.\nResponda só o JSON.`, { schema: SCHEMA_AGENDA_DAVID }); } catch (e) { log({ ev: 'erro_agenda_david_texto', contato: ct.id, erro: String(e).slice(0, 150) }); return; }
     const txt = polir(String(r?.mensagem || '').trim()); if (!txt) return;
     if (previa) { console.log(`— [${item.cat}] ${ct.name} · ${item.nota || ''}\n  » ${txt}\n`); if (++mostrados >= previa) return; continue; }
     estado.agenda_david[item.contact_id] = { dia: hoje, t: Date.now(), cat: item.cat, deal: item.deal_id || null, status: 'enviando' };
-    estado.agenda_david_proximo = Date.now() + ((+env.AGENDA_DAVID_GAP_MIN || 8) + Math.random() * (+env.AGENDA_DAVID_GAP_VAR || 6)) * 60_000; salvar();
+    estado.agenda_david_proximo = Date.now() + ((extra ? (+env.AGENDA_DAVID_EXTRA_GAP_MIN || 4) : (+env.AGENDA_DAVID_GAP_MIN || 8)) + Math.random() * (+env.AGENDA_DAVID_GAP_VAR || 6)) * 60_000; salvar();
     try {
-      if (conv) await enviar({ ...conv, nome_contato: conv.nome_contato || ct.name }, [txt], 'proativo');
+      if (conv) conv.viaOutro = !!(conv.numero_id && numerosEstado[conv.numero_id] && numerosEstado[conv.numero_id] !== 'open');
+      if (conv) await enviar({ ...conv, nome_contato: conv.nome_contato || ct.name }, [txt], extra ? 'agenda_extra' : 'proativo');
       else { const res = await crm({ numero_id: dav.id, telefone: tel, contact_id: ct.id, texto: txt }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || null); }
       estado.agenda_david[item.contact_id].status = 'enviado'; salvar(); marcar(item.contact_id, 'enviado', { texto: txt });
       participou({ contact_id: ct.id, telefone: tel }, 'agenda do David'); log({ ev: 'agenda_david_abertura', cat: item.cat, contato: ct.id, nome: ct.name });
