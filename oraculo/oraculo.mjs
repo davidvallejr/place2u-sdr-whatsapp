@@ -138,7 +138,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--enviar-pessoal', '--crm-post', '--crm-patch', '--agenda-david-previa', '--agenda-humano-previa', '--clientes', '--closer-previa', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--coleta-previa', '--enviar-pessoal', '--crm-post', '--crm-patch', '--agenda-david-previa', '--agenda-humano-previa', '--clientes', '--closer-previa', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 if (!estado.regua_pausas_v1 && !MODO_MANUAL) { estado.followups = {}; estado.regua_pausas_v1 = new Date().toISOString(); } // régua nova (pausas 1-2-3): a contagem da régua antiga não vale
 const salvar = () => { if (MODO_MANUAL) return; try { fs.writeFileSync(ESTADO + '.tmp', JSON.stringify(estado, null, 1)); fs.renameSync(ESTADO + '.tmp', ESTADO); } catch (e) { try { fs.rmSync(ESTADO + '.tmp', { force: true }); } catch { } console.error('[estado] não gravou (o arquivo anterior fica intacto):', String(e?.message || e).slice(0, 120)); } }; // grava atômico: disco cheio nunca deixa o estado vazio // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
@@ -2765,6 +2765,7 @@ const NOTA_NUTRIR = ctx => `\n## MODO NUTRIÇÃO (lead do especialista ${primeir
 async function tratar(conv, msgsPre) {
   if (await numeroNosso(conv.telefone)) { const mm = msgsPre || []; if (mm.length) { estado.respondidas[conv.id] = mm[mm.length - 1].id; salvar(); } if (Date.now() - ((estado.pulo_nosso ||= {})[conv.id] || 0) > 3600_000) { estado.pulo_nosso[conv.id] = Date.now(); log({ ev: 'pulo_numero_nosso', conversa: conv.id }); } return; } // conversa entre números da Place2u: nunca é lead
   if (ignorado(conv.telefone)) { const mm = msgsPre || []; if (mm.length) { estado.respondidas[conv.id] = mm[mm.length - 1].id; salvar(); } return; } // número do David: o SDR não fala
+  if (env.COLETA_FECHAMENTO === 'sim' && conv.contact_id && estado.coleta?.pend?.[conv.contact_id]) { try { if (await coletaResposta(conv, msgsPre)) return; } catch (e) { log({ ev: 'erro_coleta', conversa: conv.id, erro: String(e).slice(0, 150) }); } } // coleta de fechamento esperando resposta: ela trata
   if (estado.arquivados?.[conv.id]) { delete estado.arquivados[conv.id]; delete estado.followups?.[conv.id]; salvar(); log({ ev: 'lead_desarquivado', conversa: conv.id }); } // escreveu de novo: volta ao atendimento
   { const pessoa = pessoaDoTime(conv.telefone); if (pessoa || ehFoneCloser(conv.telefone)) return tratarTime(conv, msgsPre, pessoa); } // conversa com alguém do time: nunca como SDR; o mentor responde (SIM/NÃO da reunião segue no fluxo de aceite)
   const idade = (Date.now() - new Date(conv.aguardando_resposta_desde)) / 1000;
@@ -3594,6 +3595,157 @@ async function lembretesCRM() {
   }
 }
 
+// ---------- Coleta de fechamento (pedido do David, 08/12): dados cadastrais do WhatsApp → CRM; pergunta valor, prazo, forma, pago e início; avisa o Jurídico; tarefa para o vendedor ----------
+// 1) Mensagem recebida com CPF ou CNPJ válido + mais um dado (e-mail, CEP ou endereço) = dados cadastrais: a IA barata extrai e o sistema preenche contato, empresa e negócio (só campo vazio; divergência vira nota).
+// 2) Se há negócio aberto, pergunta no WhatsApp da pessoa: valor acordado, prazo, forma de pagamento, quanto já foi pago e data de início. Falta algo: pergunta mais 1 vez; sem resposta: lembra em 24 h e fecha com o que tem em 72 h.
+// 3) Fechou a coleta: preenche o negócio, nota completa, mensagem ao Jurídico (JURIDICO_DESTINO) com o link do CRM e tarefa ao vendedor. Contrato assinado (contracts_v2) → tarefa "dar ganho" ao vendedor.
+const COLETA = { valorPago: 'a4376b6e-6b4a-49f9-8ad2-042c28c573ff', dataInicio: '6e1e4446-4c43-447a-be4e-5b09db730cc2', prazo: 'fa7d18b9-9c6c-497a-9188-0ca5a5d242f7', forma: '3ea709f0-dd21-41f0-9c6c-769c0c278e29' };
+const PRAZO_OPCAO = { 1: '1 Mês (um)', 2: '2 Meses (dois)', 3: '3 Meses (trës)', 4: '4 Meses (quatro)', 5: '5 Meses (cinco)', 6: '6 Meses (seis)', 7: '7 Meses (sete)', 8: '8 Meses (oito)', 9: '9 Meses (nove)', 12: '12 meses (doze)' };
+const LINK_DEAL = id => `${env.CRM_APP_URL || 'https://crm.place2u.com.br'}/deal/${id}`;
+const brlC = v => (v == null || isNaN(+v)) ? '' : (+v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const dataBR = d => d ? d.split('-').reverse().join('/') : '';
+function cpfOk(s) { const d = String(s || '').replace(/\D/g, ''); if (d.length !== 11 || /^(\d)\1+$/.test(d)) return false; const dv = n => { let t = 0; for (let i = 0; i < n; i++) t += +d[i] * (n + 1 - i); const r = (t * 10) % 11; return r === 10 ? 0 : r; }; return dv(9) === +d[9] && dv(10) === +d[10]; }
+function cnpjOk(s) { const d = String(s || '').replace(/\D/g, ''); if (d.length !== 14 || /^(\d)\1+$/.test(d)) return false; const dv = n => { const p = n === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]; let t = 0; for (let i = 0; i < n; i++) t += +d[i] * p[i]; const r = t % 11; return r < 2 ? 0 : 11 - r; }; return dv(12) === +d[12] && dv(13) === +d[13]; }
+function pareceCadastro(t) { // documento válido + mais um dado de cadastro
+  t = String(t || ''); if (t.length < 30) return false;
+  const docs = (t.match(/\d[\d.\-\/ ]{9,20}\d/g) || []).map(x => x.replace(/\D/g, ''));
+  const doc = docs.some(d => cpfOk(d) || cnpjOk(d)); if (!doc) return false;
+  return /[\w.+-]+@[\w-]+\.[\w.]+/.test(t) || /\b\d{5}-?\d{3}\b/.test(t.replace(/\d{9,}/g, '')) || /\b(rua|r\.|av\.?|avenida|travessa|alameda|estrada|rodovia|endere[cç]o|end\.?:|bairro|raz[aã]o)\b/i.test(t);
+}
+const S_TXT = { type: ['string', 'null'] };
+const SCHEMA_CADASTRO = JSON.stringify({ type: 'object', additionalProperties: false, required: ['nome', 'cpf', 'email', 'estado_civil', 'telefone', 'rua', 'numero', 'complemento', 'bairro', 'cidade', 'uf', 'cep', 'razao_social', 'cnpj', 'empresa_email', 'empresa_rua', 'empresa_numero', 'empresa_complemento', 'empresa_bairro', 'empresa_cidade', 'empresa_uf', 'empresa_cep'],
+  properties: Object.fromEntries(['nome', 'cpf', 'email', 'estado_civil', 'telefone', 'rua', 'numero', 'complemento', 'bairro', 'cidade', 'uf', 'cep', 'razao_social', 'cnpj', 'empresa_email', 'empresa_rua', 'empresa_numero', 'empresa_complemento', 'empresa_bairro', 'empresa_cidade', 'empresa_uf', 'empresa_cep'].map(k => [k, S_TXT])) });
+const SCHEMA_FECHAMENTO = JSON.stringify({ type: 'object', additionalProperties: false, required: ['valor_acordado', 'prazo_meses', 'forma_pagamento', 'parcelas', 'valor_pago', 'data_inicio', 'observacao'], properties: {
+  valor_acordado: { type: ['number', 'null'], description: 'valor total do contrato em reais' }, prazo_meses: { type: ['integer', 'null'] },
+  forma_pagamento: { type: ['string', 'null'], enum: ['Pix', 'Boleto', 'Cartão de crédito', null] }, parcelas: { type: ['integer', 'null'] },
+  valor_pago: { type: ['number', 'null'], description: 'quanto já foi pago (entrada); 0 se disse que ainda não pagou' }, data_inicio: { type: ['string', 'null'], description: 'YYYY-MM-DD' }, observacao: S_TXT } });
+const ESTADO_CIVIL = t => { t = norm(t || ''); return /casad/.test(t) ? 'Casado(a)' : /solteir/.test(t) ? 'Solteiro(a)' : /divorc/.test(t) ? 'Divorciado(a)' : /vi[uú]v/.test(t) ? 'Viúvo(a)' : /uni[aã]o/.test(t) ? 'União estável' : null; };
+const vazio = v => v == null || String(v).trim() === '' || String(v).trim() === 'None';
+const FALTA_TXT = k => k === 'cadastro' ? 'teus dados pro contrato (nome completo, CPF, e-mail e endereço com CEP; se for no CNPJ, razão social e CNPJ)' : FALTA_NOME[k];
+const FALTA_NOME = { valor_acordado: 'o valor que ficou acordado', prazo_meses: 'o prazo do contrato (quantos meses)', forma_pagamento: 'a forma de pagamento (Pix, boleto ou cartão)', valor_pago: 'quanto já foi pago', data_inicio: 'a data que vocês combinaram de começar' };
+
+function preencherVazios(atual, novo) { const patch = {}, diverge = []; for (const [k, v] of Object.entries(novo)) { if (vazio(v)) continue; if (vazio(atual?.[k])) patch[k] = v; else if (norm(String(atual[k])).replace(/\W/g, '') !== norm(String(v)).replace(/\W/g, '')) diverge.push(`${k}: CRM "${atual[k]}" × enviado "${v}"`); } return { patch, diverge }; }
+
+async function processarCadastro(conv, texto, previa = false) {
+  const tel = normTel(conv.telefone || ''); if (!TEL_BR.test(tel) || ignorado(tel) || await numeroNosso(tel) || pessoaDoTime(tel)) return previa ? { pulado: 'telefone interno/time/inválido', tel: tel.slice(0, 6) } : null;
+  let x; try { x = await gerarA(`Extraia os DADOS CADASTRAIS que a pessoa mandou no WhatsApp (para contrato). Não invente: o que não estiver no texto é null. CPF e CNPJ só dígitos. CEP só dígitos. UF com 2 letras. "Razão" / "razão social" = razao_social. Se só houver UM endereço e houver CNPJ, preencha o endereço da empresa E o da pessoa com ele. "Responsável" é o nome da pessoa. Bairro vai em bairro (nunca em complemento); complemento é só apto, sala, bloco, casa, fundos.\n\nTEXTO:\n${texto.slice(0, 3000)}`, { schema: SCHEMA_CADASTRO }); } catch (e) { log({ ev: 'erro_coleta_extracao', conversa: conv.id, erro: String(e).slice(0, 150) }); return previa ? { pulado: 'extração falhou', erro: String(e).slice(0, 200) } : null; }
+  if (x.cpf && !cpfOk(x.cpf)) x.cpf = null; if (x.cnpj && !cnpjOk(x.cnpj)) x.cnpj = null; if (!x.cpf && !x.cnpj) return previa ? { pulado: 'sem CPF/CNPJ válido na extração' } : null;
+  const rua = (r, b) => [r, b].filter(Boolean).join(', ') || null, cep = c => (c || '').replace(/\D/g, '') || null;
+  const pessoa = { email: x.email, cpf: x.cpf, marital_status: ESTADO_CIVIL(x.estado_civil), address_street: rua(x.rua, x.bairro), address_number: x.numero, address_complement: x.complemento, address_city: x.cidade, address_state: (x.uf || '').toUpperCase().slice(0, 2) || null, address_zip: cep(x.cep) };
+  const tel2 = normTel(x.telefone || ''); if (tel2 && !variantesTel(tel2).some(v => variantesTel(tel).includes(v))) pessoa.phone_secondary = tel2.replace(/^55/, '');
+  const empresa = { name: x.razao_social, cnpj: x.cnpj, email: x.empresa_email || x.email, address_street: rua(x.empresa_rua, x.empresa_bairro), address_number: x.empresa_numero, address_complement: x.empresa_complemento, address_city: x.empresa_cidade, address_state: (x.empresa_uf || '').toUpperCase().slice(0, 2) || null, address_zip: cep(x.empresa_cep) };
+  const cid = conv.contact_id || (previa ? null : await garantirContato(conv, x.nome || conv.nome_contato));
+  const [ct] = cid ? await GET(`contacts?select=*&id=eq.${cid}`) : [null];
+  const [deal] = cid ? await GET(`deals?select=id,title,status,value,responsible,organization_id,stage_id&contact_id=eq.${cid}&status=in.(open,won)&order=updated_at.desc&limit=1`) : [null];
+  let org = null; if (empresa.cnpj) [org] = await GET(`organizations?select=*&cnpj=in.(${empresa.cnpj},${empresa.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '"$1.$2.$3/$4-$5"')})&limit=1`).catch(() => []);
+  if (!org && (ct?.organization_id || deal?.organization_id)) [org] = await GET(`organizations?select=*&id=eq.${ct?.organization_id || deal.organization_id}`);
+  const p1 = preencherVazios(ct, pessoa), p2 = org ? preencherVazios(org, empresa) : { patch: Object.fromEntries(Object.entries(empresa).filter(([, v]) => !vazio(v))), diverge: [] };
+  const resumo = { contato: ct?.name || conv.nome_contato, deal: deal ? `${deal.title} (${deal.status}, ${deal.responsible})` : 'sem negócio', contato_preenche: p1.patch, empresa: org ? `existente: ${org.name}` : (empresa.name || empresa.cnpj ? 'criar' : 'sem empresa'), empresa_preenche: p2.patch, divergencias: [...p1.diverge, ...p2.diverge] };
+  if (previa) return resumo;
+  if (ct && Object.keys(p1.patch).length) await PATCH(`contacts?id=eq.${ct.id}`, p1.patch);
+  if (!org && (empresa.name || empresa.cnpj)) { const r = await POST('organizations', { user_id: sessao.user_id, ...Object.fromEntries(Object.entries(empresa).filter(([, v]) => !vazio(v))), name: empresa.name || x.nome || conv.nome_contato || 'Empresa' }); org = Array.isArray(r) ? r[0] : r; }
+  else if (org && Object.keys(p2.patch).length) await PATCH(`organizations?id=eq.${org.id}`, p2.patch);
+  if (org?.id && ct && vazio(ct.organization_id)) await PATCH(`contacts?id=eq.${ct.id}`, { organization_id: org.id });
+  if (org?.id && deal && vazio(deal.organization_id)) await PATCH(`deals?id=eq.${deal.id}`, { organization_id: org.id });
+  const linhas = [x.nome && `Nome: ${x.nome}`, x.cpf && `CPF: ${x.cpf}`, x.estado_civil && `Estado civil: ${x.estado_civil}`, x.email && `E-mail: ${x.email}`, x.telefone && `Telefone: ${x.telefone}`, pessoa.address_street && `Endereço: ${[pessoa.address_street, x.numero, x.complemento, x.cidade, x.uf, x.cep].filter(Boolean).join(', ')}`, x.razao_social && `Razão social: ${x.razao_social}`, x.cnpj && `CNPJ: ${x.cnpj}`].filter(Boolean);
+  await registrarNoCRM({ ...conv, contact_id: cid }, `📋 Dados cadastrais recebidos no WhatsApp e copiados para o CRM (contato${org ? ' e empresa' : ''}):\n${linhas.join('\n')}${resumo.divergencias.length ? `\n\n⚠️ Não sobrescrevi (já havia outro valor no CRM):\n${resumo.divergencias.join('\n')}` : ''}`, { chave: `cadastro|${diaSP(Date.now())}`, deal: deal?.id });
+  log({ ev: 'coleta_cadastro', conversa: conv.id, contato: cid, deal: deal?.id || null, contato_campos: Object.keys(p1.patch), empresa: org?.id || null, divergencias: resumo.divergencias.length });
+  estado.coleta.dados[cid] = { t: Date.now(), linhas, deal: deal?.id || null, org: org?.id || null, nome: x.nome || ct?.name || conv.nome_contato };
+  salvar(); return resumo;
+}
+
+async function numeroColeta(conv) { // a conversa onde os dados chegaram, se for um número que o Oráculo pode usar; senão o do David; senão o principal
+  const ns = await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true').catch(() => []), open = id => ns.find(n => n.id === id && n.estado === 'open');
+  if (conv.numero_id && !ehNumeroCloser({ numero_id: conv.numero_id }) && open(conv.numero_id)) return conv.numero_id;
+  const dav = ns.find(n => /david/i.test(n.nome || '') && n.estado === 'open'); if (dav) return dav.id;
+  return (await numeroEnvio())?.id || null;
+}
+async function coletaEnviar(cid, txt) {
+  const p = estado.coleta.pend[cid]; const r = await crm({ numero_id: p.numero_id, telefone: p.tel, contact_id: cid, texto: semTravessao(txt) });
+  if (r?.bloqueado_cliente || r?.bloqueado_closer) { log({ ev: 'coleta_envio_bloqueado', contato: cid }); return false; }
+  if (r?.wa_id) estado.meus_wa[r.wa_id] = 1; if (r?.conversa_id) p.conv = r.conversa_id; marcarEnvio(r?.conversa_id || null, 'confirmacao'); p.t_ult = Date.now(); salvar(); return true;
+}
+async function coletaPerguntar(conv, cid, deal, nome, temCad = false) {
+  const nm = primeiroNomeDe(nome || ''), n1 = /^[A-Za-zÀ-ú]{2,15}$/.test(nm) ? nm[0].toUpperCase() + nm.slice(1).toLowerCase() : '';
+  estado.coleta.pend[cid] = { deal: deal.id, conv: conv.id, tel: normTel(conv.telefone), numero_id: await numeroColeta(conv), nome: n1, t: Date.now(), t_ult: Date.now(), n: 1, dados: {}, cad: temCad };
+  const txt = temCad ? `Opa${n1 ? ', ' + n1 : ''}! Recebi teus dados aqui, já deixei tudo cadastrado ✅\nPra eu já passar pro contrato, me confirma rapidinho:\n1. Valor que ficou acordado\n2. Prazo do contrato\n3. Forma de pagamento (Pix, boleto ou cartão)\n4. Quanto já foi pago\n5. Data que vocês combinaram de começar`
+    : `Opa${n1 ? ', ' + n1 : ''}! Pra eu já deixar tudo pronto pro teu contrato, me manda por aqui:\n1. Teus dados: nome completo, CPF, estado civil, e-mail e endereço com CEP (se for no CNPJ: razão social e CNPJ)\n2. Valor que ficou acordado\n3. Prazo do contrato\n4. Forma de pagamento (Pix, boleto ou cartão)\n5. Quanto já foi pago\n6. Data que vocês combinaram de começar`;
+  if (!await coletaEnviar(cid, txt)) { delete estado.coleta.pend[cid]; salvar(); return; }
+  log({ ev: 'coleta_perguntou', contato: cid, deal: deal.id });
+}
+async function coletaResposta(conv, msgsPre) { // true = tratou (o fluxo normal não responde esta mensagem)
+  const p = estado.coleta.pend[conv.contact_id]; if (!p) return false;
+  const msgs = msgsPre || (await GET(`whatsapp_mensagens?select=id,direcao,tipo,conteudo,enviada_em&conversa_id=eq.${conv.id}&order=enviada_em.desc&limit=20`)).reverse();
+  const novas = msgs.filter(m => m.direcao === 'entrada' && Date.parse(m.enviada_em) > p.t_ult - 5000); if (!novas.length) return false;
+  estado.respondidas[conv.id] = msgs[msgs.length - 1].id; salvar();
+  const texto = novas.map(m => (m.tipo === 'audio' ? estado.transcricoes?.[m.id] : m.conteudo) || '').join('\n').trim(); if (!texto) return true;
+  if (!p.cad && pareceCadastro(texto)) { const rc = await processarCadastro(conv, texto).catch(e => { log({ ev: 'erro_coleta', erro: String(e).slice(0, 150) }); return null; }); if (rc) p.cad = true; }
+  let r; try { r = await gerarA(`Hoje é ${diaSP(Date.now())} (horário de Brasília). Perguntamos à pessoa, que acabou de fechar com a Place2u: valor acordado, prazo do contrato, forma de pagamento, quanto já foi pago e a data de início. Extraia SÓ o que ela respondeu (o resto null). "10/01" sem ano = a próxima ocorrência dessa data. "3x de 1.200" = valor_acordado 3600, parcelas 3. "paguei a entrada de 1 mil" = valor_pago 1000. "ainda não paguei" = valor_pago 0. Já sabíamos: ${JSON.stringify(p.dados)}.\n\nRESPOSTA DELA:\n${texto.slice(0, 2000)}`, { schema: SCHEMA_FECHAMENTO }); } catch (e) { log({ ev: 'erro_coleta_resposta', erro: String(e).slice(0, 150) }); return true; }
+  for (const [k, v] of Object.entries(r || {})) if (v != null && v !== '' && k in FALTA_NOME || (k === 'parcelas' || k === 'observacao') && v) p.dados[k] = v;
+  const faltam = [...(p.cad ? [] : ['cadastro']), ...Object.keys(FALTA_NOME).filter(k => p.dados[k] == null)];
+  if (faltam.length && p.n < 2) { p.n++; await coletaEnviar(conv.contact_id, `Valeu${p.nome ? ', ' + p.nome : ''}! Anotado 🙏 Só me confirma ainda ${faltam.map(FALTA_TXT).join(', ').replace(/, ([^,]*)$/, ' e $1')}?`); log({ ev: 'coleta_falta', contato: conv.contact_id, faltam }); return true; }
+  await coletaFinalizar(conv.contact_id, true); return true;
+}
+async function coletaFinalizar(cid, agradecer) {
+  const p = estado.coleta.pend[cid]; if (!p) return; const d = p.dados;
+  const [deal] = await GET(`deals?select=id,title,status,value,responsible&id=eq.${p.deal}`); if (!deal) { delete estado.coleta.pend[cid]; salvar(); return; }
+  const atuais = Object.fromEntries((await GET(`custom_field_values?select=id,field_id,value&entity_id=eq.${deal.id}&field_id=in.(${Object.values(COLETA).join(',')})`)).map(c => [c.field_id, c]));
+  const quer = { [COLETA.prazo]: PRAZO_OPCAO[d.prazo_meses] || null, [COLETA.forma]: d.forma_pagamento || null, [COLETA.valorPago]: d.valor_pago != null ? brlC(d.valor_pago) : null, [COLETA.dataInicio]: d.data_inicio || null };
+  const ins = [], diverge = [];
+  for (const [f, v] of Object.entries(quer)) { if (vazio(v)) continue; const a = atuais[f]; if (!a) ins.push({ user_id: sessao.user_id, entity: 'deal', entity_id: deal.id, field_id: f, value: v }); else if (vazio(a.value)) await PATCH(`custom_field_values?id=eq.${a.id}`, { value: v }); else if (String(a.value) !== String(v)) diverge.push(`${f === COLETA.prazo ? 'Prazo' : f === COLETA.forma ? 'Forma' : f === COLETA.valorPago ? 'Valor pago' : 'Data de início'}: CRM "${a.value}" × cliente "${v}"`); }
+  if (ins.length) await POST('custom_field_values?on_conflict=entity_id,field_id', ins, 'resolution=ignore-duplicates,return=minimal');
+  if (d.valor_acordado && (vazio(deal.value) || +deal.value === 0)) await PATCH(`deals?id=eq.${deal.id}`, { value: d.valor_acordado }); else if (d.valor_acordado && +deal.value !== +d.valor_acordado) diverge.push(`Valor: CRM ${brlC(deal.value)} × cliente ${brlC(d.valor_acordado)}`);
+  const cad = estado.coleta.dados[cid]?.linhas || [];
+  const fech = [`Valor acordado: ${d.valor_acordado != null ? brlC(d.valor_acordado) : 'NULL'}${d.parcelas ? ` (${d.parcelas}x)` : ''}`, `Prazo: ${d.prazo_meses ? d.prazo_meses + ' meses' : 'NULL'}`, `Forma de pagamento: ${d.forma_pagamento || 'NULL'}`, `Já pago: ${d.valor_pago != null ? brlC(d.valor_pago) : 'NULL'}`, `Início: ${d.data_inicio ? dataBR(d.data_inicio) : 'NULL'}`, d.observacao && `Obs.: ${d.observacao}`].filter(Boolean);
+  const corpo = `${fech.join('\n')}${diverge.length ? `\n\n⚠️ Divergências (não sobrescrevi):\n${diverge.join('\n')}` : ''}\n\nCadastro:\n${cad.join('\n') || (p.cad ? '(ver contato no CRM)' : 'NULL (cliente ainda não mandou os dados)')}`;
+  const conv = { id: p.conv, telefone: p.tel, contact_id: cid };
+  await registrarNoCRM(conv, `🧾 Fechamento confirmado pelo cliente no WhatsApp:\n${corpo}`, { chave: `fechamento|${deal.id}`, deal: deal.id });
+  let juridico = false;
+  if (env.JURIDICO_DESTINO) { try { const r = await crm({ numero_id: p.numero_id, telefone: env.JURIDICO_DESTINO, texto: semTravessao(`🧾 *Novo contrato para gerar*\n*${deal.title}*\nVendedor: ${deal.responsible || '-'}\nCRM: ${LINK_DEAL(deal.id)}\n\n${corpo}`), __interno: true }); if (r?.wa_id) estado.meus_wa[r.wa_id] = 1; juridico = !r?.bloqueado_cliente; } catch (e) { log({ ev: 'erro_coleta_juridico', deal: deal.id, erro: String(e).slice(0, 150) }); } }
+  await POST('activities', { user_id: sessao.user_id, type: 'task', title: `Fechamento de ${deal.title}: dados coletados${juridico ? ', Jurídico avisado' : ', mandar ao Jurídico'}`, date_time: new Date().toISOString(), responsible: deal.responsible, status: 'pending', deal_id: deal.id, contact_id: cid, notes: `${juridico ? 'O Jurídico já recebeu no WhatsApp.' : 'O Jurídico ainda NÃO recebeu (sem destino configurado): encaminhe.'} Quando o contrato for assinado, o sistema te avisa para dar ganho.\n\n${corpo}\n\nCRM: ${LINK_DEAL(deal.id)}` }).catch(e => log({ ev: 'erro_coleta_tarefa', erro: String(e).slice(0, 150) }));
+  if (agradecer) await coletaEnviar(cid, `Perfeito${p.nome ? ', ' + p.nome : ''}! Anotei tudo e já passei pro time do contrato. Qualquer coisa é só me chamar por aqui 🤝`).catch(() => {});
+  estado.coleta.feitos[deal.id] = { t: Date.now(), cid, juridico, dados: d }; delete estado.coleta.pend[cid]; salvar();
+  log({ ev: 'coleta_finalizada', deal: deal.id, juridico, faltou: Object.keys(FALTA_NOME).filter(k => d[k] == null) });
+}
+async function coletaContratos() { // contrato assinado com negócio ainda aberto → tarefa para o vendedor dar ganho (uma vez por negócio)
+  const desde = new Date(estado.coleta.inicio).toISOString();
+  const cs = await GET(`contracts_v2?select=id,deal_id,contract_number,signed_at,total_value&status=eq.signed&signed_at=gte.${desde}&deleted_at=is.null`).catch(() => []);
+  for (const c of cs) { if (!c.deal_id || estado.coleta.assinados[c.deal_id]) continue;
+    const [deal] = await GET(`deals?select=id,title,status,responsible,contact_id&id=eq.${c.deal_id}`).catch(() => []); estado.coleta.assinados[c.deal_id] = Date.now(); salvar(); if (!deal || deal.status !== 'open') continue;
+    const d = estado.coleta.feitos[deal.id]?.dados;
+    await POST('activities', { user_id: sessao.user_id, type: 'task', title: `Contrato assinado: dar ganho em ${deal.title}`, date_time: new Date().toISOString(), responsible: deal.responsible, status: 'pending', deal_id: deal.id, contact_id: deal.contact_id, notes: `Contrato ${c.contract_number || ''} assinado em ${new Date(c.signed_at).toLocaleString('pt-BR', { timeZone: TZ })}. Pode marcar o negócio como ganho.${d?.data_inicio ? `\nInício combinado com o cliente: ${dataBR(d.data_inicio)}.` : ''}\n\nCRM: ${LINK_DEAL(deal.id)}` }).catch(e => log({ ev: 'erro_coleta_tarefa', erro: String(e).slice(0, 150) }));
+    log({ ev: 'coleta_contrato_assinado', deal: deal.id, contrato: c.contract_number }); }
+}
+const GATILHO_COLETA = /juridico\s+(vai|ira|ja vai)\s+(gerar|preparar|fazer)\s+(o\s+|seu\s+|teu\s+)?contrato/; // frase do vendedor no chat do cliente: "meu jurídico vai gerar o contrato"
+async function coletaGatilho(conv) {
+  const tel = normTel(conv.telefone || ''); if (!TEL_BR.test(tel) || ignorado(tel) || await numeroNosso(tel) || pessoaDoTime(tel)) return;
+  const cid = conv.contact_id || await garantirContato(conv, conv.nome_contato); if (!cid || estado.coleta.pend[cid]) return;
+  const [deal] = await GET(`deals?select=id,title,status,responsible&contact_id=eq.${cid}&status=in.(open,won)&order=updated_at.desc&limit=1`);
+  if (!deal) { log({ ev: 'coleta_sem_negocio', conversa: conv.id, contato: cid }); return; } if (estado.coleta.feitos[deal.id]) return;
+  if (ehCliente({ contact_id: cid, telefone: tel })) { log({ ev: 'coleta_cliente_ativo', contato: cid }); return; }
+  const ent = await GET(`whatsapp_mensagens?select=conteudo&conversa_id=eq.${conv.id}&direcao=eq.entrada&enviada_em=gte.${new Date(Date.now() - 30 * 864e5).toISOString()}&order=enviada_em.asc`).catch(() => []);
+  const cad = ent.map(m => m.conteudo || '').filter(pareceCadastro).join('\n'); let temCad = false;
+  if (cad) temCad = !!(await processarCadastro({ ...conv, contact_id: cid }, cad).catch(e => { log({ ev: 'erro_coleta', erro: String(e).slice(0, 150) }); return null; }));
+  const [ct] = await GET(`contacts?select=name&id=eq.${cid}`).catch(() => []);
+  await coletaPerguntar({ ...conv, contact_id: cid }, cid, deal, ct?.name || conv.nome_contato, temCad);
+}
+async function coletaRodada() {
+  if (env.COLETA_FECHAMENTO !== 'sim') return;
+  estado.coleta ||= {}; const C = estado.coleta; C.pend ||= {}; C.feitos ||= {}; C.dados ||= {}; C.msgs ||= {}; C.assinados ||= {}; C.inicio ||= Date.now(); C.ult ||= Date.now() - 10 * 60_000;
+  if (Date.now() - (C._t || 0) < 120_000) return; C._t = Date.now();
+  const ate = new Date().toISOString(), ms = await GETTodos(`whatsapp_mensagens?select=id,conversa_id,conteudo,enviada_em&direcao=eq.saida&conteudo=ilike.*contrato*&enviada_em=gt.${new Date(C.ult).toISOString()}&enviada_em=lte.${ate}&order=enviada_em.asc`).catch(() => null);
+  if (ms) { C.ult = Date.parse(ate);
+    for (const m of ms) { if (C.msgs[m.id] || !GATILHO_COLETA.test(norm(m.conteudo || ''))) continue; C.msgs[m.id] = Date.now();
+      const [conv] = await GET(`whatsapp_conversas?select=id,telefone,numero_id,nome_contato,contact_id&id=eq.${m.conversa_id}`).catch(() => []); if (!conv) continue;
+      log({ ev: 'coleta_gatilho', conversa: conv.id, nome: conv.nome_contato });
+      try { await coletaGatilho(conv); } catch (e) { log({ ev: 'erro_coleta', conversa: conv.id, erro: String(e).slice(0, 150) }); } } }
+  for (const [k, t] of Object.entries(C.msgs)) if (Date.now() - t > 7 * 864e5) delete C.msgs[k];
+  for (const [cid, p] of Object.entries(C.pend)) { // sem resposta: lembra em 24 h (no horário) e fecha com o que tem em 72 h
+    if (Date.now() - p.t > 72 * 3600_000) { await coletaFinalizar(cid, false).catch(e => log({ ev: 'erro_coleta', erro: String(e).slice(0, 150) })); continue; }
+    if (p.n < 2 && Date.now() - p.t_ult > 24 * 3600_000 && janelaEm(agoraSP())) { p.n++; const faltam = [...(p.cad ? [] : ['cadastro']), ...Object.keys(FALTA_NOME).filter(k => p.dados[k] == null)]; await coletaEnviar(cid, `Oi${p.nome ? ', ' + p.nome : ''}! Passando aqui pra fechar teu cadastro: me confirma ${faltam.map(FALTA_TXT).join(', ').replace(/, ([^,]*)$/, ' e $1')}? 🙏`).catch(() => {}); } }
+  await coletaContratos().catch(e => log({ ev: 'erro_coleta_contratos', erro: String(e).slice(0, 150) }));
+  salvar();
+}
 // ---------- fila 40k+: faturou 40 mil ou mais, não agendou, não fechou, não respondeu ----------
 const FILA40K = path.join(HERE, 'fila-40k.csv');
 async function montarFila40k() {
@@ -5220,6 +5372,7 @@ async function rodada() {
   await boasVindas();
   await lembretes();
   try { await lembretesCRM(); } catch (e) { log({ ev: 'erro_lembrete_crm', erro: String(e).slice(0, 150) }); }
+  try { await coletaRodada(); } catch (e) { log({ ev: 'erro_coleta', erro: String(e).slice(0, 150) }); }
   try { await resumosVendedores(); } catch (e) { log({ ev: 'erro_resumo_vendedor', erro: String(e).slice(0, 150) }); }
   try { await mentorRodada(); } catch (e) { log({ ev: 'erro_mentor', erro: String(e).slice(0, 150) }); }
   try { await buracosRodada(); } catch (e) { log({ ev: 'erro_buracos', erro: String(e).slice(0, 150) }); }
@@ -5296,6 +5449,13 @@ async function rodada() {
     if (!flag('--confirmar') || !waba || !tok) { for (const m of modelos) console.log(`\n— ${m.name} (${m.category}) · ${m.quando}\n${OF.preencherModelo(m, m.components.find(c => c.type === 'BODY').example?.body_text?.[0] || [])}`); console.log(`\n${modelos.length} modelos válidos. Para enviar à Meta: META_WABA_ID e META_TOKEN no .env e rode com --confirmar.`); return; }
     for (const m of modelos) { const { quando, uso, ...corpo } = m; const r = await fetch(`https://graph.facebook.com/v21.0/${waba}/message_templates`, { method: 'POST', headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) }); const j = await r.json().catch(() => ({})); console.log(r.ok ? `✓ ${m.name} enviado (status ${j.status || '?'})` : `✗ ${m.name}: ${j.error?.message || r.status}`); }
     return; }
+  if (flag('--coleta-previa')) { // mostra o que a coleta faria (sem gravar nem enviar): --coleta-previa <dias>
+    await atualizarClientes(true).catch(() => {}); const dias = +process.argv[process.argv.indexOf('--coleta-previa') + 1] || 7;
+    const ms = await GETTodos(`whatsapp_mensagens?select=id,conversa_id,conteudo,enviada_em&direcao=eq.entrada&enviada_em=gte.${new Date(Date.now() - dias * 864e5).toISOString()}&order=enviada_em.asc`);
+    const convs = [...new Set(ms.filter(m => pareceCadastro(m.conteudo)).map(m => m.conversa_id))]; console.log(ms.length, 'mensagens;', convs.length, 'conversas com dados cadastrais');
+    for (const id of convs) { const [conv] = await GET(`whatsapp_conversas?select=id,telefone,numero_id,nome_contato,contact_id&id=eq.${id}`); const txt = ms.filter(m => m.conversa_id === id && pareceCadastro(m.conteudo)).map(m => m.conteudo).join('\n');
+      const r = await processarCadastro(conv, txt, true).catch(e => ({ erro: String(e).slice(0, 150) })); console.log('\n—', conv.nome_contato, JSON.stringify(r, null, 1).replace(/\b(\d{3})\d{5,8}(\d{2})\b/g, '$1•••$2')); }
+    process.exit(0); }
   if (flag('--enviar-pessoal')) { // pedido do David: mensagens escritas à mão saindo pelo número pessoal dele (arquivo JSON [{contact_id, telefone, texto}]); mantém todos os bloqueios, 60-120 s entre envios
     await atualizarClientes(true).catch(() => {}); const lista = JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf('--enviar-pessoal') + 1], 'utf8'));
     const dav = (await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true')).find(n => /david/i.test(n.nome || '')); if (!dav || dav.estado !== 'open') { console.log('ERRO número do David fora do ar'); process.exit(1); }
