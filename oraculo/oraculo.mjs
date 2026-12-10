@@ -138,7 +138,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--conflito-teste', '--dono', '--natal-cafe-previa', '--coleta-previa', '--enviar-pessoal', '--crm-post', '--crm-patch', '--agenda-david-previa', '--agenda-humano-previa', '--clientes', '--closer-previa', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--cide-previa', '--conflito-teste', '--dono', '--natal-cafe-previa', '--coleta-previa', '--enviar-pessoal', '--crm-post', '--crm-patch', '--agenda-david-previa', '--agenda-humano-previa', '--clientes', '--closer-previa', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 if (!estado.regua_pausas_v1 && !MODO_MANUAL) { estado.followups = {}; estado.regua_pausas_v1 = new Date().toISOString(); } // régua nova (pausas 1-2-3): a contagem da régua antiga não vale
 const salvar = () => { if (MODO_MANUAL) return; try { fs.writeFileSync(ESTADO + '.tmp', JSON.stringify(estado, null, 1)); fs.renameSync(ESTADO + '.tmp', ESTADO); } catch (e) { try { fs.rmSync(ESTADO + '.tmp', { force: true }); } catch { } console.error('[estado] não gravou (o arquivo anterior fica intacto):', String(e?.message || e).slice(0, 120)); } }; // grava atômico: disco cheio nunca deixa o estado vazio // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
@@ -2301,6 +2301,40 @@ async function campanhaPerdidosDavid(previa = 0) {
     return;
   }
 }
+// ---------- Toque "Ficou sabendo disso?" (CIDE-Digital, pedido do David, 10/12) ----------
+// O David mandou o print da notícia e as pessoas responderam. Para quem recebeu o café de Natal ou o Natal da carteira e não respondeu em CIDE_TOQUE_H horas:
+// imagem + "Ficou sabendo disso?" pelo número dono da conversa. Uma vez por pessoa, 08–20h seg–sáb, teto CIDE_MAX_DIA, divide o ritmo com o café.
+// Na resposta, NOTA_CIDE dá ao Oráculo só os fatos verificados (sem exagero) e a reflexão sobre margem, que puxa pro café.
+const CIDE_IMG = path.join(CONH, 'imagens', 'noticias', 'cide-digital-2026-12-10.jpeg');
+function telsCide() { const out = new Set(); for (const [t, x] of Object.entries(estado.natal_cafe || {})) if (x.status === 'enviado') out.add(t); try { for (const t of JSON.parse(fs.readFileSync(path.join(HERE, 'pedidos', 'natal-carteira-david.json'), 'utf8'))) out.add(normTel(t)); } catch { } return [...out]; }
+function recebeuCide(tel) { return variantesTel(normTel(tel || '')).some(v => estado.cide?.[v]?.status === 'enviado'); }
+const NOTA_CIDE = `\n## VOCÊ MANDOU A NOTÍCIA DA CIDE-DIGITAL ("Ficou sabendo disso?" + print do Mobile Time de 10/12/2026: "CIDE-Digital é aprovada na Câmara dos Deputados; texto segue para o Senado")
+FATOS (use SÓ estes, sem aumentar): a Câmara aprovou em 9/12/2026, por 361 a 122, o PL 6155/2026, que cria uma contribuição de 5% sobre a receita das grandes plataformas digitais (grupos com faturamento global a partir de 750 milhões de euros ou R$ 100 milhões no Brasil), e os marketplaces ficaram no texto. Nos marketplaces a cobrança recai sobre a comissão da plataforma, não sobre o valor da venda. Ainda precisa passar no Senado. O Mercado Livre estima custo de R$ 1,5 bi e pediu a exclusão do e-commerce; analistas avaliam que parte pode ser repassada às comissões dos vendedores, mas as plataformas também podem absorver.
+NUNCA diga que a comissão VAI subir, nem quanto; diga que pode e que a tendência é pressionar a margem de quem vende. Nada de alarmismo, "última chance" ou prazo inventado.
+REFLEXÃO (é isso que faz sentido pra pessoa): quem já vende com margem apertada é quem sente primeiro qualquer custo novo; o momento de revisar precificação, margem por canal e dependência de um canal só é antes, não depois. Pergunta que puxa: "tu sabe hoje quanto sobra de verdade em cada venda, depois de comissão, frete e Ads?". Depois conduza pro café com o David pra olhar isso junto (pergunte dia e horário; só agende quando ela disser).`;
+async function toqueCide(previa = 0) {
+  const sp = agoraSP(), h = sp.getHours();
+  if (!fs.existsSync(CIDE_IMG)) return;
+  if (!previa && (env.CIDE_TOQUE !== 'sim' || MODO_MANUAL || SIMULAR || TESTE || estado.risco?.nivel || sp.getDay() === 0 || h < 8 || h >= 20)) return;
+  estado.cide ||= {}; estado.natal_ult ||= {}; const hoje = diaSP(Date.now());
+  if (!previa && Object.values(estado.cide).filter(x => x.dia === hoje && x.status === 'enviado').length >= (+env.CIDE_MAX_DIA || 40)) return;
+  const gap = (+env.NATAL_CAFE_GAP_MIN || 10) * 60_000, espera = (+env.CIDE_TOQUE_H || 20) * 3600_000; let mostrados = 0, olhados = 0;
+  for (const tel of telsCide()) {
+    if (recebeuCide(tel) || estado.cide[tel]) continue;
+    if (++olhados > 30 && !previa) return;
+    if (!TEL_BR.test(tel) || ignorado(tel) || optOutado(tel) || ehCliente({ telefone: tel })) { if (!previa) { estado.cide[tel] = { dia: hoje, status: 'pulado' }; salvar(); } continue; }
+    const dono = await numeroDono(tel).catch(() => null); if (!dono || !/david/i.test(dono.nome)) continue; // só nas conversas dos números do David
+    const ms = await GET(`whatsapp_mensagens?select=direcao,enviada_em&conversa_id=eq.${dono.conversa_id}&order=enviada_em.desc&limit=30`).catch(() => []); if (!ms.length) continue;
+    if (ms[0].direcao !== 'saida' || Date.now() - Date.parse(ms[0].enviada_em) < espera || Date.now() - Date.parse(ms[0].enviada_em) > 5 * 864e5) continue; // vem logo depois de uma abertura recente nossa (20 h a 5 dias) // ainda pode responder, ou a última fala é dela
+    if (ms.some(m => m.direcao === 'entrada' && Date.now() - Date.parse(m.enviada_em) < 7 * 864e5)) continue; // conversou nos últimos 7 dias: não é hora de provocar
+    if (previa) { console.log(`— ${tel.slice(0, 6)}••• via ${dono.nome} (${dono.estado}) · última msg nossa ${ms[0].enviada_em.slice(0, 16)}`); if (++mostrados >= previa) return; continue; }
+    if (dono.estado !== 'open' || Date.now() - (estado.natal_ult[dono.numero_id] || 0) < gap) continue;
+    estado.cide[tel] = { dia: hoje, t: Date.now(), status: 'enviando', conversa: dono.conversa_id }; estado.natal_ult[dono.numero_id] = Date.now(); salvar();
+    try { await enviarMidia(dono.conversa_id, CIDE_IMG, 'Ficou sabendo disso?'); estado.cide[tel].status = 'enviado'; salvar(); log({ ev: 'cide_toque', tel: tel.slice(0, 6), numero: dono.nome }); }
+    catch (e) { estado.cide[tel].status = e.adiado ? undefined : 'erro'; if (e.adiado) delete estado.cide[tel]; salvar(); log({ ev: 'erro_cide_toque', erro: String(e).slice(0, 150) }); }
+    return; // um por rodada
+  }
+}
 // ---------- Natal café (pedido do David, 10/12): perdidos da planilha "Campanha Natal" pelos 2 números do David ----------
 // Tom da planilha: "Lembrei de ti... Conseguiu resolver? Pergunto de verdade" + convite pra um café (online, 20 min) + presente de Natal.
 // Fila em pedidos/natal-cafe.json (Top 50 → CRM Closer → Reativação → Pipedrive). Pula cliente ativo, número nosso, opt-out, quem tem negócio
@@ -2932,7 +2966,7 @@ async function tratar(conv, msgsPre) {
   if (catLead === 'nutrir') { try { if (JSON.parse(fs.readFileSync(REMARCAR_ARQ, 'utf8')).some(x => x.contact_id === conv.contact_id && x.estado === 'enviado')) catLead = 'sdr'; } catch { } } // recebeu o pedido de remarcação: pode reagendar
   if (catLead === 'cliente' || catLead === 'fechamento') { const ultL = msgs[msgs.length - 1]; if (ultL) { estado.respondidas[conv.id] = ultL.id; salvar(); } log({ ev: 'nao_fala_' + catLead, conversa: conv.id, nome: conv.nome_contato, etapa: ctx.negocio?.etapa, closer: ctx.negocio?.closer }); return; } // já fechou ou está fechando: quem fala é o closer
   if (sem.ativo && semIdx.pronto) { try { const txtL = msgs.filter(m => m.direcao === 'entrada').slice(-3).map(m => m.conteudo || estado.transcricoes[m.id] || '').join(' ').trim(); if (txtL) embTurno[conv.id] = await sem.vetor(txtL); } catch { } } // sentido das últimas falas do lead
-  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '') + (catLead === 'nutrir' ? NOTA_NUTRIR(ctx) : '') + (catLead === 'giovanna' ? NOTA_GIO(conv.contact_id) : '') + (catLead !== 'giovanna' && estado.perdidos_david?.[conv.contact_id] && !estado.agenda_david?.[conv.contact_id] ? NOTA_PERDIDO() : '') + (estado.agenda_david?.[conv.contact_id] ? NOTA_AGENDA_DAVID(estado.agenda_david[conv.contact_id]) : '') + (audioDav ? NOTA_AUDIO_DAVID(audioDav) : '') + notaNatalCafe(conv) + (bxConv ? blocoBlackXmas() + (estado.bx_disparo?.[conv.contact_id] ? NOTA_BX_DISPARO : '') : ''); // Black Christmas só na Giovanna e no número pessoal do David // as contas já conhecidas entram pelo montarPrompt
+  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '') + (catLead === 'nutrir' ? NOTA_NUTRIR(ctx) : '') + (catLead === 'giovanna' ? NOTA_GIO(conv.contact_id) : '') + (catLead !== 'giovanna' && estado.perdidos_david?.[conv.contact_id] && !estado.agenda_david?.[conv.contact_id] ? NOTA_PERDIDO() : '') + (estado.agenda_david?.[conv.contact_id] ? NOTA_AGENDA_DAVID(estado.agenda_david[conv.contact_id]) : '') + (audioDav ? NOTA_AUDIO_DAVID(audioDav) : '') + (recebeuCide(conv.telefone) ? NOTA_CIDE : '') + notaNatalCafe(conv) + (bxConv ? blocoBlackXmas() + (estado.bx_disparo?.[conv.contact_id] ? NOTA_BX_DISPARO : '') : ''); // Black Christmas só na Giovanna e no número pessoal do David // as contas já conhecidas entram pelo montarPrompt
   const daFila = leadDaFila(conv.telefone);
   if (daFila && !SIMULAR) await planilha({ tipo: 'resposta', telefone: conv.telefone, id_crm: daFila['ID CRM'], nome: daFila.Nome, empresa: daFila.Empresa, mensagem: (ult.conteudo || estado.transcricoes[ult.id] || '[' + ult.tipo + ']').slice(0, 500), quem: 'lead', status: 'recebido' });
   const textoConv = msgs.map(m => m.conteudo || '').join(' ') + ' ' + (ctx.campos?.['Link da loja'] || '');
@@ -5508,6 +5542,7 @@ async function rodada() {
   try { await campanhaGiovanna(); } catch (e) { log({ ev: 'erro_giovanna', erro: String(e).slice(0, 150) }); }
   try { await campanhaPerdidosDavid(); } catch (e) { log({ ev: 'erro_perdido_david', erro: String(e).slice(0, 150) }); }
   try { await campanhaNatalCafe(); } catch (e) { log({ ev: 'erro_natal_cafe', erro: String(e).slice(0, 150) }); }
+  try { await toqueCide(); } catch (e) { log({ ev: 'erro_cide_toque', erro: String(e).slice(0, 150) }); }
   try { await campanhaCloser(); } catch (e) { log({ ev: 'erro_closer', erro: String(e).slice(0, 150) }); }
   try { await alertasExternos(); } catch (e) { log({ ev: 'erro_alerta_externo', erro: String(e).slice(0, 150) }); }
   try { await bxSemResposta(); } catch (e) { log({ ev: 'erro_bx_arte', erro: String(e).slice(0, 150) }); }
@@ -5583,6 +5618,7 @@ async function rodada() {
     for (const id of convs) { const [conv] = await GET(`whatsapp_conversas?select=id,telefone,numero_id,nome_contato,contact_id&id=eq.${id}`); const txt = ms.filter(m => m.conversa_id === id && pareceCadastro(m.conteudo)).map(m => m.conteudo).join('\n');
       const r = await processarCadastro(conv, txt, true).catch(e => ({ erro: String(e).slice(0, 150) })); console.log('\n—', conv.nome_contato, JSON.stringify(r, null, 1).replace(/\b(\d{3})\d{5,8}(\d{2})\b/g, '$1•••$2')); }
     process.exit(0); }
+  if (flag('--cide-previa')) { await toqueCide(+process.argv[process.argv.indexOf('--cide-previa') + 1] || 10); process.exit(0); }
   if (flag('--conflito-teste')) { const q = new Date(arg('--conflito-teste', '') + ':00-03:00'); const conv = { id: 'teste', nome_contato: 'Maria Teste' }; console.log('todos ocupados?', await slotSemCloser(conv, q, false)); console.log(await mensagemConflito(conv, { nome: 'Maria' }, q)); delete estado.conflitos_ofertados?.teste; process.exit(0); }
   if (flag('--dono')) { for (const t of process.argv.slice(process.argv.indexOf('--dono') + 1)) { const d = await numeroDono(t).catch(e => String(e)); console.log(t.slice(0, 6) + '•••', '→', d?.nome || d, d?.estado || ''); } process.exit(0); } // diagnóstico: qual número é o dono da pessoa
   if (flag('--natal-cafe-previa')) { await campanhaNatalCafe(+process.argv[process.argv.indexOf('--natal-cafe-previa') + 1] || 5); process.exit(0); }
