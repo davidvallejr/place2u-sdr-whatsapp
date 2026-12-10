@@ -138,7 +138,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--cide-previa', '--conflito-teste', '--dono', '--natal-cafe-previa', '--coleta-previa', '--enviar-pessoal', '--crm-post', '--crm-patch', '--agenda-david-previa', '--agenda-humano-previa', '--clientes', '--closer-previa', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--transcrever-conv', '--cide-previa', '--conflito-teste', '--dono', '--natal-cafe-previa', '--coleta-previa', '--enviar-pessoal', '--crm-post', '--crm-patch', '--agenda-david-previa', '--agenda-humano-previa', '--clientes', '--closer-previa', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 if (!estado.regua_pausas_v1 && !MODO_MANUAL) { estado.followups = {}; estado.regua_pausas_v1 = new Date().toISOString(); } // régua nova (pausas 1-2-3): a contagem da régua antiga não vale
 const salvar = () => { if (MODO_MANUAL) return; try { fs.writeFileSync(ESTADO + '.tmp', JSON.stringify(estado, null, 1)); fs.renameSync(ESTADO + '.tmp', ESTADO); } catch (e) { try { fs.rmSync(ESTADO + '.tmp', { force: true }); } catch { } console.error('[estado] não gravou (o arquivo anterior fica intacto):', String(e?.message || e).slice(0, 120)); } }; // grava atômico: disco cheio nunca deixa o estado vazio // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
@@ -481,7 +481,7 @@ async function transcrever(msgs) {
   } catch (e) { log({ ev: 'erro_transcricao', erro: String(e), stderr: (r.stderr || '').slice(-300) }); }
 }
 
-const contaErro = (e, numero) => { if (!/→ 4\d\d/.test(String(e))) { estado.erros_envio.push({ t: Date.now(), numero: numero || null }); salvar(); } }; // só 5xx/rede contam como risco; erro do número frio nunca pausa as respostas do número ativo
+const contaErro = (e, numero) => { if (e?.adiado || e?.ritmo) return; if (!/→ 4\d\d/.test(String(e))) { estado.erros_envio.push({ t: Date.now(), numero: numero || null }); salvar(); } }; // só 5xx/rede contam como risco; erro do número frio nunca pausa as respostas do número ativo
 const ehMinha = m => m.direcao === 'saida' && (!!estado.meus_wa[m.wa_id] || (CFG.loginExclusivo && m.enviado_por === sessao?.user_id));
 // ---------- planilha BF (REGISTRO DE AÇÕES + datas dos toques) ----------
 const PEND_PLANILHA = path.join(HERE, 'planilha-pendente.jsonl'); // fila local enquanto o webhook não existe
@@ -969,24 +969,24 @@ async function numeroDono(tel) {
   }
   donoCache.set(t, { t: Date.now(), d }); return d;
 }
-async function aplicarDono(body) { // devolve o body ajustado ou lança erro (.adiado / .bloqueado)
+async function aplicarDono(body, { resposta = false } = {}) { // devolve o body ajustado ou lança erro (.adiado / .bloqueado)
   if (env.UM_NUMERO_POR_PESSOA === 'nao') return body;
   let tel = body.telefone, numAtual = body.numero_id;
   if (body.conversa_id) { const [cv] = await GET(`whatsapp_conversas?select=telefone,numero_id&id=eq.${body.conversa_id}`).catch(() => []); if (cv) { tel ||= cv.telefone; numAtual = cv.numero_id; } }
   if (!tel || telDoTime(tel) || telInterno(tel)) return body;
   const dono = await numeroDono(tel).catch(() => null); if (!dono || dono.numero_id === numAtual) return body;
-  if (/closer|gabi/i.test(dono.nome)) { const e = new Error(`pessoa já conversa com o número ${dono.nome}`); e.bloqueado = true; e.adiado = true; throw e; }
-  if (dono.estado !== 'open') { const e = new Error(`número dono (${dono.nome}) fora do ar: envio espera`); e.adiado = true; throw e; }
+  if (/closer|gabi/i.test(dono.nome)) { const e = new Error(`pessoa já conversa com o número ${dono.nome}`); e.bloqueado = true; e.adiado = true; e.ritmo = true; throw e; }
+  if (dono.estado !== 'open') { if (resposta) { log({ ev: 'resposta_por_outro_numero_dono_fora', dono: dono.nome }); return body; } const e = new Error(`número dono (${dono.nome}) fora do ar: envio espera`); e.adiado = true; e.ritmo = true; throw e; } // quem escreveu nunca fica sem resposta: com o dono fora do ar a resposta sai pelo número ativo (e ele vira o dono)
   log({ ev: 'envio_desviado_numero_dono', de: numAtual || null, para: dono.nome });
   const { numero_id, conversa_id, telefone, ...resto } = body; return { ...resto, conversa_id: dono.conversa_id };
 }
 function crm(body) {
   if (ehNumeroCloser(body) && !body.__closer && !body.__interno) { log({ ev: 'envio_bloqueado_numero_closer', conversa: body.conversa_id || null }); return Promise.resolve({ bloqueado_closer: true }); } // número do closer: só o fluxo do closer fala por ele
-  const pularDono = !!(body.__closer || body.__interno);
-  { const { __closer, __interno, ...limpo } = body; body = limpo; }
+  const pularDono = !!(body.__closer || body.__interno), ehResposta = !!body.__resposta;
+  { const { __closer, __interno, __resposta, ...limpo } = body; body = limpo; }
   if (ehCliente(body)) { log({ ev: 'envio_bloqueado_cliente', conversa: body.conversa_id || null, contato: body.contact_id || null }); return Promise.resolve({ bloqueado_cliente: true }); } // cliente ativo: nada sai
   const p = filaCRM.then(async () => {
-    if (!pularDono) body = await aplicarDono(body).catch(e => { log({ ev: e.bloqueado ? 'envio_bloqueado_outro_numero' : 'envio_adiado_numero_dono', erro: String(e.message || e).slice(0, 150) }); throw e; });
+    if (!pularDono) body = await aplicarDono(body, { resposta: ehResposta }).catch(e => { log({ ev: e.bloqueado ? 'envio_bloqueado_outro_numero' : 'envio_adiado_numero_dono', erro: String(e.message || e).slice(0, 150) }); throw e; });
     const espera = (estado.proximo_envio_em || 0) - Date.now();
     if (espera > 600_000) { const e = new Error("ritmo: fila de envio longa"); e.ritmo = true; throw e; }
     if (espera > 0 && !AUTOTESTE) await new Promise(r => setTimeout(r, espera + Math.random() * 3000)); // o autoteste não espera o intervalo entre mensagens
@@ -1083,14 +1083,14 @@ async function enviar(conv, textos, tipo = 'resposta') {
     const n = await numeroParaNova(); if (!n || n.id === conv.numero_id) { const e = new Error('número fora do ar'); e.ritmo = true; throw e; }
     estado.aviso_numero ||= {}; const chaveAviso = `${conv.telefone}|${n.id}`, avisar = !estado.aviso_numero[chaveAviso]; // 1ª mensagem por um número novo: avisa que é outro número da Place2u
     const comAviso = t => avisar ? `${nomeValido(conv?.nome_contato) ? primeiroNomeDe(conv.nome_contato) + ', ' : ''}aqui é o ${CFG.remetente.split(',')[0]}, da Place2u. Tô te chamando por outro número nosso pra facilitar o atendimento.\n\n${t}` : t;
-    for (const t0 of textos.slice(0, 1)) { const t = comAviso(t0); let res; try { res = await crm({ numero_id: n.id, telefone: conv.telefone, contact_id: conv.contact_id || null, texto: t }); if (avisar) { estado.aviso_numero[chaveAviso] = Date.now(); salvar(); } } catch (e) { contaErro(e, n.nome); throw e; } if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || conv.id, tipo); }
+    for (const t0 of textos.slice(0, 1)) { const t = comAviso(t0); let res; try { res = await crm({ numero_id: n.id, telefone: conv.telefone, contact_id: conv.contact_id || null, texto: t, ...(['resposta', 'confirmacao'].includes(tipo) ? { __resposta: true } : {}) }); if (avisar) { estado.aviso_numero[chaveAviso] = Date.now(); salvar(); } } catch (e) { contaErro(e, n.nome); throw e; } if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; marcarEnvio(res?.conversa_id || conv.id, tipo); }
     log({ ev: 'resposta_via_outro_numero', conversa: conv.id, numero: n.nome }); return;
   }
   let n = 0;
   for (const t of textos.slice(0, 2)) {
     if (n++ > 0) await new Promise(r => setTimeout(r, 60_000 + Math.random() * 30_000)); // 2ª mensagem (só confirmação) após 60–90 s
     if (!AUTOTESTE && !SIMULAR && CFG.digitaCps > 0) await new Promise(r => setTimeout(r, Math.min(CFG.digitaMaxS, 4 + String(t).length / CFG.digitaCps * (0.8 + Math.random() * 0.4)) * 1000)); // tempo de digitar como uma pessoa (DIGITA_CPS letras/s, teto DIGITA_MAX_S)
-    let res; try { res = await crm({ conversa_id: conv.id, texto: t }); } catch (e) { if (!conv.numero_id || numerosEstado[conv.numero_id] === 'open') contaErro(e); throw e; }
+    let res; try { res = await crm({ conversa_id: conv.id, texto: t, ...(['resposta', 'confirmacao'].includes(tipo) ? { __resposta: true } : {}) }); } catch (e) { if (!conv.numero_id || numerosEstado[conv.numero_id] === 'open') contaErro(e); throw e; }
     if (res?.wa_id) estado.meus_wa[res.wa_id] = 1;
     marcarEnvio(conv.id, tipo);
   }
@@ -5627,6 +5627,7 @@ async function rodada() {
     for (const id of convs) { const [conv] = await GET(`whatsapp_conversas?select=id,telefone,numero_id,nome_contato,contact_id&id=eq.${id}`); const txt = ms.filter(m => m.conversa_id === id && pareceCadastro(m.conteudo)).map(m => m.conteudo).join('\n');
       const r = await processarCadastro(conv, txt, true).catch(e => ({ erro: String(e).slice(0, 150) })); console.log('\n—', conv.nome_contato, JSON.stringify(r, null, 1).replace(/\b(\d{3})\d{5,8}(\d{2})\b/g, '$1•••$2')); }
     process.exit(0); }
+  if (flag('--transcrever-conv')) { const id = arg('--transcrever-conv', ''); const msgs = (await GET(`whatsapp_mensagens?select=id,wa_id,direcao,tipo,conteudo,enviado_por,enviada_em&conversa_id=eq.${id}&order=enviada_em.desc&limit=30`)).reverse(); await transcrever(msgs); for (const m of msgs.filter(x => ['audio', 'video'].includes(x.tipo))) console.log(m.enviada_em.slice(11, 16), m.direcao === 'entrada' ? 'LEAD' : 'NÓS', '→', estado.transcricoes[m.id] || '(sem transcrição)'); process.exit(0); } // diagnóstico: transcreve e mostra os áudios de uma conversa
   if (flag('--cide-previa')) { await toqueCide(+process.argv[process.argv.indexOf('--cide-previa') + 1] || 10); process.exit(0); }
   if (flag('--conflito-teste')) { const q = new Date(arg('--conflito-teste', '') + ':00-03:00'); const conv = { id: 'teste', nome_contato: 'Maria Teste' }; console.log('todos ocupados?', await slotSemCloser(conv, q, false)); { const oc = await agendaOcupada(true), cl = await carregarClosers(), r = regraAgenda(); console.log('livres no horário:', cl.todos.filter(x => x.active).map(x => x.name).filter(n => !ocupado(n, q, oc, r)).join(', ')); } console.log(await mensagemConflito(conv, { nome: 'Maria' }, q)); delete estado.conflitos_ofertados?.teste; process.exit(0); }
   if (flag('--dono')) { for (const t of process.argv.slice(process.argv.indexOf('--dono') + 1)) { const d = await numeroDono(t).catch(e => String(e)); console.log(t.slice(0, 6) + '•••', '→', d?.nome || d, d?.estado || ''); } process.exit(0); } // diagnóstico: qual número é o dono da pessoa
