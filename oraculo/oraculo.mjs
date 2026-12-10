@@ -138,7 +138,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--dono', '--natal-cafe-previa', '--coleta-previa', '--enviar-pessoal', '--crm-post', '--crm-patch', '--agenda-david-previa', '--agenda-humano-previa', '--clientes', '--closer-previa', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--conflito-teste', '--dono', '--natal-cafe-previa', '--coleta-previa', '--enviar-pessoal', '--crm-post', '--crm-patch', '--agenda-david-previa', '--agenda-humano-previa', '--clientes', '--closer-previa', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 if (!estado.regua_pausas_v1 && !MODO_MANUAL) { estado.followups = {}; estado.regua_pausas_v1 = new Date().toISOString(); } // régua nova (pausas 1-2-3): a contagem da régua antiga não vale
 const salvar = () => { if (MODO_MANUAL) return; try { fs.writeFileSync(ESTADO + '.tmp', JSON.stringify(estado, null, 1)); fs.renameSync(ESTADO + '.tmp', ESTADO); } catch (e) { try { fs.rmSync(ESTADO + '.tmp', { force: true }); } catch { } console.error('[estado] não gravou (o arquivo anterior fica intacto):', String(e?.message || e).slice(0, 120)); } }; // grava atômico: disco cheio nunca deixa o estado vazio // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
@@ -1630,6 +1630,25 @@ async function antigaDoCRM(conv) { // reunião futura pendente deste lead no CRM
     return { quando: new Date(a.date_time).toISOString(), closer: a.responsible, closerEmail: u?.email || null, atividade: a.id, google: a.google_event_id || null, nome: '', enviados: {}, doCRM: true };
   } catch { return null; }
 }
+// Conflito de agenda (pedido do David, 10/12): se no horário pedido todos os especialistas já têm reunião, explica isso e oferece os 3 próximos horários livres
+// (a partir do horário que a pessoa pediu, no mesmo dia quando houver); agenda quando ela escolher um.
+async function mensagemConflito(conv, ctx, q) {
+  const cand = await proximosSlotsLivres(10, q, false).catch(() => []), alt = [];
+  for (const c of cand) { if (alt.length >= 3) break; if (Math.abs(+new Date(c.quando) - +new Date(q)) < 30 * 60_000) continue; if (!(await slotSemCloser(conv, new Date(c.quando), false))) alt.push(c); } // só horários que a regra de quem atende aceita
+  const pn = primeiroNomeDe(ctx?.nome || conv.nome_contato || ''), p = /^[A-Za-zÀ-ú]{2,15}$/.test(pn) ? pn[0].toUpperCase() + pn.slice(1).toLowerCase() + ', ' : '';
+  const qTxt = new Date(q).toLocaleString('pt-BR', { timeZone: TZ, weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  (estado.conflitos_ofertados ||= {})[conv.id] = { t: Date.now(), pedido: new Date(q).toISOString(), alt: alt.map(a => new Date(a.quando).toISOString()) }; salvar();
+  log({ ev: 'agenda_conflito_alternativas', conversa: conv.id, pedido: new Date(q).toISOString(), alternativas: alt.map(a => a.texto) });
+  if (!alt.length) return `${p}nesse horário (${qTxt}) todos os nossos especialistas já estão com agenda marcada. Me fala outro dia e horário que fica bom pra ti que eu encaixo?`;
+  const lista = alt.length === 1 ? alt[0].texto : alt.slice(0, -1).map(a => a.texto).join(', ') + ' ou ' + alt[alt.length - 1].texto;
+  return `${p}nesse horário (${qTxt}) todos os nossos especialistas já estão com agenda marcada. Olhei a agenda aqui e consigo pra ti ${lista}. Qual fica melhor?`;
+}
+async function slotSemCloser(conv, q, remarcacao) { // true se ninguém pode atender (mesma regra do agendarNoCRM: não quente não vai pro QUENTES_PARA)
+  if (env.AGENDA_CONFLITO_ALTERNATIVAS === 'nao') return false;
+  const donoQ = env.QUENTES_PARA ? normNome(env.QUENTES_PARA) : null, quente = !!donoQ && estado.temp?.[conv.id]?.c === 'quente';
+  try { await closersDisponiveis(q, { excluir: donoQ && !quente && !remarcacao ? [env.QUENTES_PARA.trim()] : [], dono: quente ? env.QUENTES_PARA : null }); return false; }
+  catch (e) { return !!e.conflito; }
+}
 async function agendarNoCRM(conv, ctx, ag, resumo, opts = {}) {
   let quando = new Date(`${ag.data}T${ag.hora}:00-03:00`);
   if (isNaN(quando)) throw new Error('data/hora inválida: ' + JSON.stringify(ag));
@@ -2963,6 +2982,7 @@ async function tratar(conv, msgsPre) {
   if (r.agendamento?.data && estado.agendados[conv.id] !== r.agendamento.data + ' ' + r.agendamento.hora) { // reunião fora do expediente: só com faturamento acima de 7 mil e OK do closer; a resposta ao lead é a do gate
     const q = ajustarGrade(new Date(`${r.agendamento.data}T${r.agendamento.hora}:00-03:00`));
     if (!isNaN(q) && precisaAprovacao(q)) { const g = await gateAprovacao(conv, ctx, r, q); if (g) { r.mensagens = [g.mensagem]; r.agendamento = null; r.acao = 'responder'; } }
+    if (r.agendamento && !isNaN(q) && !precisaAprovacao(q) && await slotSemCloser(conv, q, !!closerDaRemarcacao)) { r.mensagens = [await mensagemConflito(conv, ctx, q)]; r.agendamento = null; r.acao = 'responder'; } // horário cheio: avisa e oferece 3 horários
   }
   if (r.mentoria_grupo && !MODO_MANUAL) { const k = 'mentoria|' + conv.id + '|' + r.mentoria_grupo; if (!estado.avisos_mentoria?.[k]) { (estado.avisos_mentoria ||= {})[k] = Date.now(); salvar(); log({ ev: 'mentoria_grupo', conversa: conv.id, nome: conv.nome_contato, situacao: r.mentoria_grupo }); anotar(conv, `🎓 Mentoria em Grupo (R$ 997): ${r.mentoria_grupo === 'quer' ? 'o lead QUER entrar' : 'ofertada ao lead'}.`, { chave: k }); if (r.mentoria_grupo === 'quer') alertar(`🎓 *${conv.nome_contato || conv.telefone}* quer a Mentoria em Grupo (R$ 997): mande o link de pagamento. Conversa: ${CFG.url}/inbox`, [CFG.alerta]).catch(() => {}); } }
   { const txtC = (ult.conteudo || '').trim(), ultSaida = [...msgs].reverse().find(m => m.direcao === 'saida')?.conteudo || '';
@@ -3024,8 +3044,8 @@ async function tratar(conv, msgsPre) {
       anotar(conv, `🗓️ Reunião marcada: ${quando}, com ${a.closer.name}. A atividade está na agenda do closer.`, { chave: 'reuniao|' + estado.agendados[conv.id] });
     }
     catch (e) { if (e.prioridade) { try { const pn = primeiroNomeDe(ctx.nome || conv.nome_contato); await enviar(conv, [`${pn ? pn + ', ' : ''}esse horário está sendo liberado com o especialista, já te confirmo em instantes.`], 'resposta'); } catch {} }
-      if (e.conflito) { if (agendadoAntes) estado.agendados[conv.id] = agendadoAntes; else delete estado.agendados[conv.id]; salvar(); } // sem vaga: a reunião antiga continua valendo
-      log({ ev: 'erro_agendar_crm', conversa: conv.id, erro: String(e) }); info = '⚠️ não consegui criar a atividade no CRM: ' + String(e).slice(0, 120); anotar(conv, `⚠️ Lead combinou reunião (${r.agendamento.texto}), mas a atividade não foi criada no CRM: ${String(e).slice(0, 120)}. Criar manualmente.`, { chave: 'reuniao_falha|' + estado.agendados[conv.id] }); }
+      if (e.conflito) { if (agendadoAntes) estado.agendados[conv.id] = agendadoAntes; else delete estado.agendados[conv.id]; salvar(); if (env.AGENDA_CONFLITO_ALTERNATIVAS !== 'nao') try { await enviar(conv, [await mensagemConflito(conv, ctx, new Date(`${r.agendamento.data}T${r.agendamento.hora}:00-03:00`))], 'resposta'); } catch (e2) { log({ ev: 'erro_conflito_msg', erro: String(e2).slice(0, 120) }); } } // sem vaga: a reunião antiga continua valendo; a pessoa recebe 3 horários livres
+      log({ ev: 'erro_agendar_crm', conversa: conv.id, erro: String(e) }); info = '⚠️ não consegui criar a atividade no CRM: ' + String(e).slice(0, 120); if (!e.conflito) anotar(conv, `⚠️ Lead combinou reunião (${r.agendamento.texto}), mas a atividade não foi criada no CRM: ${String(e).slice(0, 120)}. Criar manualmente.`, { chave: 'reuniao_falha|' + estado.agendados[conv.id] }); }
     fs.appendFileSync(path.join(HERE, 'agendamentos.md'), `- ${new Date().toISOString().slice(0, 16)} · ${conv.nome_contato} (${conv.telefone}) · ${r.agendamento.texto} (${r.agendamento.data} ${r.agendamento.hora})${info} · ${r.classificacao}\n`);
     await alertar(alertaAgendamento(conv, ctx, r, info));
     if (daFila) await planilha({ tipo: 'reuniao', telefone: conv.telefone, id_crm: daFila['ID CRM'], mensagem: r.agendamento.texto + ' · ' + info, obs: 'reunião ' + r.agendamento.data + ' ' + r.agendamento.hora, quem: CFG.assinatura, status: 'reunião' });
@@ -5544,6 +5564,7 @@ async function rodada() {
     for (const id of convs) { const [conv] = await GET(`whatsapp_conversas?select=id,telefone,numero_id,nome_contato,contact_id&id=eq.${id}`); const txt = ms.filter(m => m.conversa_id === id && pareceCadastro(m.conteudo)).map(m => m.conteudo).join('\n');
       const r = await processarCadastro(conv, txt, true).catch(e => ({ erro: String(e).slice(0, 150) })); console.log('\n—', conv.nome_contato, JSON.stringify(r, null, 1).replace(/\b(\d{3})\d{5,8}(\d{2})\b/g, '$1•••$2')); }
     process.exit(0); }
+  if (flag('--conflito-teste')) { const q = new Date(arg('--conflito-teste', '') + ':00-03:00'); const conv = { id: 'teste', nome_contato: 'Maria Teste' }; console.log('todos ocupados?', await slotSemCloser(conv, q, false)); console.log(await mensagemConflito(conv, { nome: 'Maria' }, q)); delete estado.conflitos_ofertados?.teste; process.exit(0); }
   if (flag('--dono')) { for (const t of process.argv.slice(process.argv.indexOf('--dono') + 1)) { const d = await numeroDono(t).catch(e => String(e)); console.log(t.slice(0, 6) + '•••', '→', d?.nome || d, d?.estado || ''); } process.exit(0); } // diagnóstico: qual número é o dono da pessoa
   if (flag('--natal-cafe-previa')) { await campanhaNatalCafe(+process.argv[process.argv.indexOf('--natal-cafe-previa') + 1] || 5); process.exit(0); }
   if (flag('--enviar-pessoal')) { // pedido do David: mensagens escritas à mão saindo pelo número pessoal dele (arquivo JSON [{contact_id, telefone, texto}]); mantém todos os bloqueios, 60-120 s entre envios
