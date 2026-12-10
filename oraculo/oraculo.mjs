@@ -138,7 +138,7 @@ for (const [k, v] of Object.entries(estado.crm_reg)) if (Date.now() - v.t > 30 *
 estado.boasvindas ||= {};
 estado.reunioes ||= {};      // conversa_id -> {quando, closer, atividade, nome, nicho, enviados:{}}    // lead_inbox.id -> {t, conversa_id|pulado}
 estado.boasvindas_desde ||= new Date().toISOString(); // só leads que chegaram depois de ligar a frente   // timestamps de falhas do whatsapp-send       // wa_id -> 1 : mensagens enviadas pelo Oráculo (distingue do humano que usa o mesmo login)      // telefone -> {t, conversa_id, nome} abordagens ativas feitas     // conversa_id -> {n, t} follow-ups já enviados     // conversa_id -> 'data hora' já criado no CRM (evita atividade duplicada)
-const MODO_MANUAL = ['--coleta-previa', '--enviar-pessoal', '--crm-post', '--crm-patch', '--agenda-david-previa', '--agenda-humano-previa', '--clientes', '--closer-previa', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
+const MODO_MANUAL = ['--natal-cafe-previa', '--coleta-previa', '--enviar-pessoal', '--crm-post', '--crm-patch', '--agenda-david-previa', '--agenda-humano-previa', '--clientes', '--closer-previa', '--plano-carteira', '--transferir-carteira', '--falas', '--bx-previa', '--bx-disparo-previa', '--saude', '--cases-oficiais', '--modelos-meta', '--crm-get', '--status-conversas', '--cadencia', '--impacto-previa', '--planilha-ofertas', '--jogadas', '--redesenhar-carrosseis', '--carrosseis', '--carrossel', '--resumo-vendedor', '--mentor', '--discord-confirmacoes', '--feedback-previa', '--imagens-frameworks', '--ensino-previa', '--ensino-amostra', '--numeros', '--qualificar', '--agendar', '--reatribuir', '--enviar-midia', '--audio-teste', '--aprender', '--boasvindas-teste', '--disparar', '--disparo-inscritos-simular', '--simular', '--teste', '--uma', '--lembretes-teste', '--cancelar', '--agenda', '--indisponivel', '--autoteste-agenda', '--autoteste-conhecimento', '--autoteste-funil', '--funil-lista', '--funil-simular', '--funil-retomar'].some(f => process.argv.includes(f));
 if (!estado.regua_pausas_v1 && !MODO_MANUAL) { estado.followups = {}; estado.regua_pausas_v1 = new Date().toISOString(); } // régua nova (pausas 1-2-3): a contagem da régua antiga não vale
 const salvar = () => { if (MODO_MANUAL) return; try { fs.writeFileSync(ESTADO + '.tmp', JSON.stringify(estado, null, 1)); fs.renameSync(ESTADO + '.tmp', ESTADO); } catch (e) { try { fs.rmSync(ESTADO + '.tmp', { force: true }); } catch { } console.error('[estado] não gravou (o arquivo anterior fica intacto):', String(e?.message || e).slice(0, 120)); } }; // grava atômico: disco cheio nunca deixa o estado vazio // ponytail: modos manuais nunca gravam (evita sobrescrever o estado do serviço em andamento)
 
@@ -2233,6 +2233,62 @@ async function campanhaPerdidosDavid(previa = 0) {
     return;
   }
 }
+// ---------- Natal café (pedido do David, 10/12): perdidos da planilha "Campanha Natal" pelos 2 números do David ----------
+// Tom da planilha: "Lembrei de ti... Conseguiu resolver? Pergunto de verdade" + convite pra um café (online, 20 min) + presente de Natal.
+// Fila em pedidos/natal-cafe.json (Top 50 → CRM Closer → Reativação → Pipedrive). Pula cliente ativo, número nosso, opt-out, quem tem negócio
+// aberto/ganho, conversa nos últimos 7 dias e quem já está na fila de Natal da carteira do David. Cada número 1 a cada NATAL_CAFE_GAP_MIN (+0-60 s),
+// seg–sáb NATAL_CAFE_DE_H–NATAL_CAFE_ATE_H, teto NATAL_CAFE_MAX_DIA. Depois o Oráculo conversa com NOTA_NATAL_CAFE (café = reunião com o David).
+const NATAL_ARQ = path.join(HERE, 'pedidos', 'natal-cafe.json');
+let natalCache = { t: 0, l: [] };
+function filaNatal() { if (Date.now() - natalCache.t > 5 * 60_000) { try { natalCache = { t: Date.now(), l: JSON.parse(fs.readFileSync(NATAL_ARQ, 'utf8')) }; } catch { natalCache = { t: Date.now(), l: [] }; } } return natalCache.l; }
+async function numerosDavid() { const ns = await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true').catch(() => []); return ns.filter(n => /david/i.test(n.nome || '')); }
+const nomeBonito = n => { const p = primeiroNomeDe(n); return /^[A-Za-zÀ-ú]{2,15}$/.test(p) ? p[0].toUpperCase() + p.slice(1).toLowerCase() : ''; };
+function aberturaNatal(x) {
+  const n = nomeBonito(x.nome), prob = (x.problema || '').trim() || 'vender mais nos marketplaces';
+  return `${n ? `Oi ${n}, tudo bem?` : 'Oi, tudo bem?'} Aqui é o David, da Place2u.\nLembrei de ti porque a gente conversou sobre ${prob}. Conseguiu resolver? Pergunto de verdade.\nNatal chegando, tô separando uns cafés rápidos (online, uns 20 minutos) pra ouvir como tá a operação de quem conversou com a gente esse ano. Topa um comigo? Separei também um presente de Natal pra te contar ☕🎄`;
+}
+function itemNatal(tel) { const vs = new Set(variantesTel(normTel(tel || ''))); for (const v of vs) { const e = estado.natal_cafe?.[v]; if (e?.status === 'enviado') return filaNatal()[e.i] || null; } return null; }
+const brlN = v => v == null ? '?' : 'R$ ' + Number(v).toLocaleString('pt-BR');
+const NOTA_NATAL_CAFE = x => `\n## CONVERSA "CAFÉ DE NATAL" (você, David, chamou essa pessoa: ela não fechou com a gente este ano)
+Você abriu com: "Lembrei de ti porque a gente conversou sobre ${x.problema || 'vender mais nos marketplaces'}. Conseguiu resolver? Pergunto de verdade." e convidou pra um café online de 20 minutos, dizendo que separou um presente de Natal.
+O que sabemos dela (não leia isso pra ela, use com tato): ${x.titulo}${x.empresa ? ' · ' + x.empresa : ''}. Parou na etapa ${x.etapa || '?'}. ${x.historico || ''}
+OBJETIVO: marcar o café (é uma conversa com você, David, pra entender a operação e mostrar o caminho). Primeiro escuta de verdade a resposta do "conseguiu resolver?": se resolveu, comemora e pergunta como; se não, entende o que travou (uma pergunta por mensagem, SPIN curto). Quando ela topar o café, pergunte qual dia e horário ficam bons; só agende quando ela disser dia e hora.
+JEITO (o mesmo das mensagens da campanha): sincero, sem pressa, "pergunto de verdade", "não te prometo número, te prometo método e acompanhamento até dar certo". Use os 3 pilares como conversa quando ajudar: Produto (o que o consumidor deseja: demanda, concorrência, margem, abastecimento, diferenciação), Oferta (por que compraria de ti: preço, imagens, prova social, entrega) e Distribuição (como chega nele: SEO, Ads, campanhas, dados). Ideias que podem virar pergunta: faturamento alto pode esconder margem baixa; o produto mais vendido pode ser o menos lucrativo; Ads numa oferta ruim só acelera o desperdício; a ordem é produto, depois oferta, depois distribuição.
+O PRESENTE DE NATAL (só conte se ela perguntar ou depois que ela abrir a situação; valores exatos, nada além disso): ${x.produto || 'Consultoria Place2u (3 meses)'} de ${brlN(x.preco_cheio)} por ${brlN(x.preco_natal)}, entrando com ${brlN(x.entrada)} e o resto em ${brlN(x.semanal)} por semana no Pix${x.semanas ? ` (${x.semanas} semanas)` : ''}. Dezembro é o mês que mais vende nos marketplaces, então os pedidos do mês ajudam a pagar a parcela. Vale até 31/12. Não invente outro desconto nem outra condição.
+${x.case ? `CASE QUE PODE CONTAR (só este, sem inventar detalhe): ${x.case}${x.case_link ? ` · vídeo: ${x.case_link}` : ''}.` : 'Não cite case.'}
+Se ela quiser fechar ou pedir o link de pagamento: diga que você mesmo manda o link e marque acao "humano". Se disser que não é o momento: agradeça, deseje um bom Natal e não insista.`;
+function notaNatalCafe(conv) { const x = itemNatal(conv.telefone); return x ? NOTA_NATAL_CAFE(x) : ''; }
+async function campanhaNatalCafe(previa = 0) {
+  const sp = agoraSP(), h = sp.getHours();
+  if (!previa && (env.NATAL_CAFE !== 'sim' || MODO_MANUAL || SIMULAR || TESTE || estado.risco?.nivel || sp.getDay() === 0 || h < (+env.NATAL_CAFE_DE_H || 8) || h >= (+env.NATAL_CAFE_ATE_H || 20) || Date.now() > Date.parse((env.NATAL_CAFE_ATE || '2026-12-31') + 'T23:59:59-03:00'))) return;
+  estado.natal_cafe ||= {}; estado.natal_ult ||= {}; const hoje = diaSP(Date.now());
+  if (!previa && Object.values(estado.natal_cafe).filter(x => x.dia === hoje && x.status === 'enviado').length >= (+env.NATAL_CAFE_MAX_DIA || 80)) return;
+  const gap = (+env.NATAL_CAFE_GAP_MIN || 5) * 60_000;
+  const nums = (await numerosDavid()).filter(n => n.estado === 'open' && (previa || Date.now() - (estado.natal_ult[n.id] || 0) > gap + (estado.natal_jit?.[n.id] || 0)));
+  if (!nums.length && !previa) return;
+  const num = nums.sort((a, b) => (estado.natal_ult[a.id] || 0) - (estado.natal_ult[b.id] || 0))[0];
+  let jaNaCarteira = new Set(); try { jaNaCarteira = new Set(JSON.parse(fs.readFileSync(path.join(HERE, 'pedidos', 'natal-carteira-david.json'), 'utf8')).flatMap(t => variantesTel(normTel(t)))); } catch { }
+  const fila = filaNatal(); let mostrados = 0, olhados = 0;
+  for (const [i, x] of fila.entries()) {
+    const tel = normTel(x.telefone || ''); if (!tel || estado.natal_cafe[tel]) continue;
+    if (++olhados > 25 && !previa) return; // no máximo 25 checagens por rodada
+    const pular = motivo => { if (previa) console.log(`  (pula ${x.titulo}: ${motivo})`); else { estado.natal_cafe[tel] = { dia: hoje, t: Date.now(), i, status: 'pulado', motivo }; salvar(); } };
+    if (!TEL_BR.test(tel) || ignorado(tel) || await numeroNosso(tel) || optOutado(tel) || variantesTel(tel).some(v => jaNaCarteira.has(v))) { pular('bloqueio/telefone'); continue; }
+    const cts = (await GET(`contacts?select=id,name,email,phone&phone=ilike.*${tel.slice(-4)}*&limit=300`).catch(() => [])).filter(c => variantesTel(normTel(c.phone || '')).some(v => variantesTel(tel).includes(v)));
+    if (cts.some(c => ehCliente({ contact_id: c.id, telefone: tel, email: c.email })) || ehCliente({ telefone: tel, email: x.email })) { pular('cliente ativo'); continue; }
+    if (cts.length) { const ds = await GET(`deals?select=id,status&contact_id=in.(${cts.map(c => c.id).join(',')})&status=in.(open,won)&limit=1`).catch(() => []); if (ds.length) { pular('tem negócio aberto ou ganho'); continue; } }
+    const convs = await GET(`whatsapp_conversas?select=id,ultima_mensagem_em&or=(${variantesTel(tel).map(v => `telefone.eq.${v}`).join(',')})&order=ultima_mensagem_em.desc&limit=3`).catch(() => []);
+    if (convs.some(c => c.ultima_mensagem_em && Date.now() - Date.parse(c.ultima_mensagem_em) < 7 * 864e5)) { pular('conversa nos últimos 7 dias'); continue; }
+    const txt = semTravessao(aberturaNatal(x)), ct = cts[0] || null;
+    if (previa) { console.log(`— [${x.base}] ${x.titulo} (${tel.slice(0, 6)}•••) via ${num?.nome || '?'}${ct ? '' : ' · sem contato no CRM'}\n${txt}\n`); if (++mostrados >= previa) return; continue; }
+    estado.natal_cafe[tel] = { dia: hoje, t: Date.now(), i, status: 'enviando', numero: num.id, contact_id: ct?.id || null }; estado.natal_ult[num.id] = Date.now(); (estado.natal_jit ||= {})[num.id] = Math.random() * 60_000; salvar();
+    try { const res = await crm({ numero_id: num.id, telefone: tel, contact_id: ct?.id || null, texto: txt }); if (res?.wa_id) estado.meus_wa[res.wa_id] = 1; estado.natal_cafe[tel].status = 'enviado'; salvar();
+      if (ct) { POST('interactions', { user_id: sessao.user_id, contact_id: ct.id, type: 'note', content: escHtml(`☕ Café de Natal (Oráculo, número ${num.nome}): "${txt}"`) }).catch(() => {}); participou({ contact_id: ct.id, telefone: tel }, 'café de Natal (David)'); }
+      log({ ev: 'natal_cafe_abertura', tel: tel.slice(0, 6), base: x.base, numero: num.nome }); }
+    catch (e) { estado.natal_cafe[tel].status = 'erro'; salvar(); log({ ev: 'erro_natal_cafe', erro: String(e).slice(0, 150) }); }
+    return; // um por rodada
+  }
+}
 // ---------- Agenda do David (pedido do David, 06/12): no-show, cancelados, quase-fechamentos da Amanda, interessados sem agenda e perdidos ----------
 // Fila em pedidos/agenda-david.json (ordem de prioridade). Abertura personalizada como David, diretor: ele abriu horários na agenda dele e quer ouvir a pessoa.
 // Depois o SDR conduz (SPIN curto) e oferece os horários (o David tem prioridade na agenda). 1 a cada AGENDA_DAVID_GAP_MIN (+ aleatório), teto AGENDA_DAVID_MAX_DIA, seg–sex.
@@ -2807,7 +2863,7 @@ async function tratar(conv, msgsPre) {
   if (catLead === 'nutrir') { try { if (JSON.parse(fs.readFileSync(REMARCAR_ARQ, 'utf8')).some(x => x.contact_id === conv.contact_id && x.estado === 'enviado')) catLead = 'sdr'; } catch { } } // recebeu o pedido de remarcação: pode reagendar
   if (catLead === 'cliente' || catLead === 'fechamento') { const ultL = msgs[msgs.length - 1]; if (ultL) { estado.respondidas[conv.id] = ultL.id; salvar(); } log({ ev: 'nao_fala_' + catLead, conversa: conv.id, nome: conv.nome_contato, etapa: ctx.negocio?.etapa, closer: ctx.negocio?.closer }); return; } // já fechou ou está fechando: quem fala é o closer
   if (sem.ativo && semIdx.pronto) { try { const txtL = msgs.filter(m => m.direcao === 'entrada').slice(-3).map(m => m.conteudo || estado.transcricoes[m.id] || '').join(' ').trim(); if (txtL) embTurno[conv.id] = await sem.vetor(txtL); } catch { } } // sentido das últimas falas do lead
-  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '') + (catLead === 'nutrir' ? NOTA_NUTRIR(ctx) : '') + (catLead === 'giovanna' ? NOTA_GIO(conv.contact_id) : '') + (catLead !== 'giovanna' && estado.perdidos_david?.[conv.contact_id] && !estado.agenda_david?.[conv.contact_id] ? NOTA_PERDIDO() : '') + (estado.agenda_david?.[conv.contact_id] ? NOTA_AGENDA_DAVID(estado.agenda_david[conv.contact_id]) : '') + (bxConv ? blocoBlackXmas() + (estado.bx_disparo?.[conv.contact_id] ? NOTA_BX_DISPARO : '') : ''); // Black Christmas só na Giovanna e no número pessoal do David // as contas já conhecidas entram pelo montarPrompt
+  const { organization_id, negocio_id, campos_raw, ...ctxPrompt } = ctx; const fd = funilDaConversa(conv.id); const contas0 = CICLOS.calcular(estado.numeros?.[conv.id]); const blocoContas = t => t ? '\n\n' + t + '\n' : ''; const prompt = montarPrompt(conv, ctxPrompt, msgs) + (fd ? notaRespostaFunil(fd[1]) : '') + (catLead === 'nutrir' ? NOTA_NUTRIR(ctx) : '') + (catLead === 'giovanna' ? NOTA_GIO(conv.contact_id) : '') + (catLead !== 'giovanna' && estado.perdidos_david?.[conv.contact_id] && !estado.agenda_david?.[conv.contact_id] ? NOTA_PERDIDO() : '') + (estado.agenda_david?.[conv.contact_id] ? NOTA_AGENDA_DAVID(estado.agenda_david[conv.contact_id]) : '') + notaNatalCafe(conv) + (bxConv ? blocoBlackXmas() + (estado.bx_disparo?.[conv.contact_id] ? NOTA_BX_DISPARO : '') : ''); // Black Christmas só na Giovanna e no número pessoal do David // as contas já conhecidas entram pelo montarPrompt
   const daFila = leadDaFila(conv.telefone);
   if (daFila && !SIMULAR) await planilha({ tipo: 'resposta', telefone: conv.telefone, id_crm: daFila['ID CRM'], nome: daFila.Nome, empresa: daFila.Empresa, mensagem: (ult.conteudo || estado.transcricoes[ult.id] || '[' + ult.tipo + ']').slice(0, 500), quem: 'lead', status: 'recebido' });
   const textoConv = msgs.map(m => m.conteudo || '').join(' ') + ' ' + (ctx.campos?.['Link da loja'] || '');
@@ -3090,7 +3146,7 @@ function anotarFailover(papel, n) { // registra e avisa quando o número em uso 
 async function numeroParaNova() { // conversa NOVA: alterna entre os números abertos (principal e reservas) para dividir o volume e proteger o principal
   const ns = await GET('whatsapp_numeros?select=id,nome,telefone,ativo,estado&ativo=eq.true');
   const abertos = [CFG.numeroNome, ...CFG.numeroReserva].map(o => ns.find(n => norm(n.nome) === norm(o) && n.estado === 'open')).filter(Boolean);
-  if (CFG.numerosTimeAuto) for (const n of ns) if (n.estado === 'open' && !/oficial|giovan|closer|gabi/i.test(n.nome || '') && !abertos.some(a => a.id === n.id) && !/conexao 1/i.test(norm(n.nome))) abertos.push(n); // números do time (SDRs) que conectaram: dividem as conversas novas (a Conexão 1 é a do frio)
+  if (CFG.numerosTimeAuto) for (const n of ns) if (n.estado === 'open' && !/oficial|giovan|closer|gabi|david/i.test(n.nome || '') && !abertos.some(a => a.id === n.id) && !/conexao 1/i.test(norm(n.nome))) abertos.push(n); // números do time (SDRs) que conectaram: dividem as conversas novas (a Conexão 1 é a do frio)
   if (!abertos.length) return numeroEnvio();
   estado.rr_numero = ((estado.rr_numero || 0) + 1) % abertos.length; return abertos[estado.rr_numero];
 }
@@ -5381,6 +5437,7 @@ async function rodada() {
   try { await remarcarPerdidas(); } catch (e) { log({ ev: 'erro_remarcacao', erro: String(e).slice(0, 150) }); }
   try { await campanhaGiovanna(); } catch (e) { log({ ev: 'erro_giovanna', erro: String(e).slice(0, 150) }); }
   try { await campanhaPerdidosDavid(); } catch (e) { log({ ev: 'erro_perdido_david', erro: String(e).slice(0, 150) }); }
+  try { await campanhaNatalCafe(); } catch (e) { log({ ev: 'erro_natal_cafe', erro: String(e).slice(0, 150) }); }
   try { await campanhaCloser(); } catch (e) { log({ ev: 'erro_closer', erro: String(e).slice(0, 150) }); }
   try { await alertasExternos(); } catch (e) { log({ ev: 'erro_alerta_externo', erro: String(e).slice(0, 150) }); }
   try { await bxSemResposta(); } catch (e) { log({ ev: 'erro_bx_arte', erro: String(e).slice(0, 150) }); }
@@ -5456,6 +5513,7 @@ async function rodada() {
     for (const id of convs) { const [conv] = await GET(`whatsapp_conversas?select=id,telefone,numero_id,nome_contato,contact_id&id=eq.${id}`); const txt = ms.filter(m => m.conversa_id === id && pareceCadastro(m.conteudo)).map(m => m.conteudo).join('\n');
       const r = await processarCadastro(conv, txt, true).catch(e => ({ erro: String(e).slice(0, 150) })); console.log('\n—', conv.nome_contato, JSON.stringify(r, null, 1).replace(/\b(\d{3})\d{5,8}(\d{2})\b/g, '$1•••$2')); }
     process.exit(0); }
+  if (flag('--natal-cafe-previa')) { await campanhaNatalCafe(+process.argv[process.argv.indexOf('--natal-cafe-previa') + 1] || 5); process.exit(0); }
   if (flag('--enviar-pessoal')) { // pedido do David: mensagens escritas à mão saindo pelo número pessoal dele (arquivo JSON [{contact_id, telefone, texto}]); mantém todos os bloqueios, 60-120 s entre envios
     await atualizarClientes(true).catch(() => {}); const lista = JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf('--enviar-pessoal') + 1], 'utf8'));
     const dav = (await GET('whatsapp_numeros?select=id,nome,estado&ativo=eq.true')).find(n => /david/i.test(n.nome || '')); if (!dav || dav.estado !== 'open') { console.log('ERRO número do David fora do ar'); process.exit(1); }
