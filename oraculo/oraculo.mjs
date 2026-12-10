@@ -364,6 +364,14 @@ const chaveAviso = (atividade, tipo, nome, quando) => `${atividade}|${tipo}|${no
 const marcarAviso = (livro, chave) => { if (livro[chave]) return false; livro[chave] = Date.now(); return true; }; // falso = já avisado
 
 // ---------- agenda: leitura do CRM ----------
+// ---------- Agenda do sistema de consultoria (Place Prime, consultoria.playtodigital.com.br) — pedido do David, 10/12 ----------
+// Um timer do root (agenda-salas.timer) exporta a cada minuto: agenda-salas.json (código da sala de cada reunião, casado pelo id do Google)
+// e agenda-ocupados.json (reuniões marcadas + agendas externas por especialista). O Oráculo não agenda em cima desses bloqueios e manda o link da sala.
+const PRIME_URL = (env.PLACE_PRIME_URL || 'https://consultoria.playtodigital.com.br').replace(/\/$/, '');
+function lerJsonLocal(arq, padrao) { try { return JSON.parse(fs.readFileSync(path.join(HERE, arq), 'utf8')); } catch { return padrao; } }
+function linkSalaPrime(googleEventId) { if (!googleEventId) return null; const e = lerJsonLocal('agenda-salas.json', []).find(x => x.gid === googleEventId && x.sala && x.status !== 'cancelado'); return e ? `${PRIME_URL}/sala/${e.sala}` : null; }
+const tokensNome = n => normNome(n).split(/\s+/).filter(w => w.length > 2 && !['dos', 'das', 'de', 'do', 'da'].includes(w));
+function mesmaPessoa(a, b) { const x = tokensNome(a), y = tokensNome(b); if (!x.length || !y.length || x[0] !== y[0]) return false; const [menor, maior] = x.length <= y.length ? [x, y] : [y, x]; return menor.every(w => maior.includes(w)); }
 let agendaCache = { t: 0, ocupados: {}, ultima: {} }; // ocupados: vendedor -> [horário real em ms de cada reunião pendente]; ultima: vendedor -> quando recebeu a mais recente
 async function agendaOcupada(force) {
   if (!force && Date.now() - agendaCache.t < 60_000) return agendaCache.ocupados;
@@ -372,6 +380,7 @@ async function agendaOcupada(force) {
   const canon = n => cl?.todos?.find(x => normNome(x.name) === normNome(n))?.name || n;
   for (const a of acts) { if (!a.responsible) continue; const n = canon(a.responsible); (oc[n] ||= []).push(Date.parse(a.date_time)); ultima[n] = Math.max(ultima[n] || 0, Date.parse(a.created_at) || 0); }
   if (CFG.agendaGoogle && !AUTOTESTE && cl?.todos) { const g = await agendaGoogle(cl); for (const [n, evs] of Object.entries(g)) { const doCrm = [...(oc[n] || [])]; for (const e of evs) { if (doCrm.some(x => Math.abs(x - e.ini) <= 5 * 60_000)) continue; (oc[n] ||= []).push(...pontosDeBloqueio(e.ini, e.fim, CFG.bloqueioMin)); } } } // o evento que o próprio CRM criou para a reunião não conta duas vezes
+  if (env.AGENDA_PRIME !== 'nao' && cl?.todos) { const pr = lerJsonLocal('agenda-ocupados.json', {}); for (const [pessoa, blocos] of Object.entries(pr)) { const c = cl.todos.find(x => mesmaPessoa(x.name, pessoa)); if (!c) continue; const doCrm = [...(oc[c.name] || [])]; for (const bl of blocos) { const ini = Date.parse(bl.ini), fim = Date.parse(bl.fim); if (!(fim > Date.now()) || doCrm.some(x => Math.abs(x - ini) <= 5 * 60_000)) continue; (oc[c.name] ||= []).push(...pontosDeBloqueio(ini, fim, CFG.bloqueioMin)); } } } // bloqueios da agenda do sistema de consultoria
   agendaCache = { t: Date.now(), ocupados: oc, ultima }; return oc;
 }
 // Google Agenda de cada closer (função google-calendar-events do CRM, só leitura): compromissos pessoais também ocupam o horário.
@@ -1797,7 +1806,7 @@ async function processarAprovacoes() {
         catch (e) { log({ ev: 'erro_agendar_aprovado', conversa: cid, erro: String(e).slice(0, 200) }); if (e.conflito) { ap.status = 'fila'; ap.closer = null; salvar(); } continue; }
         estado.agendados[cid] = ap.ag.data + ' ' + ap.ag.hora; ap.status = 'aprovada'; salvar();
         const primeiro = (ap.ctx.nome || ap.conv.nome_contato || '').split(' ')[0];
-        const confirmacao = await confirmarReuniao(ap.conv, a.atividade?.id, `Confirmado${primeiro ? ', ' + primeiro : ''}: ${quandoTxt(a.quando)}, ${comQuem(a.closer.name)}. ${quemChamaLink(a.closer.name)} Se surgir qualquer imprevisto, me avisa por aqui que a gente reorganiza.`, ap.ctx.negocio_id);
+        const confirmacao = await confirmarReuniao(ap.conv, a.atividade?.id, `${primeiro ? primeiro + ', r' : 'R'}eservei teu horário: ${quandoTxt(a.quando)}, ${comQuem(a.closer.name)}. ${quemChamaLink(a.closer.name)} Se surgir qualquer imprevisto, me avisa por aqui que a gente reorganiza.`, ap.ctx.negocio_id);
         if (confirmacao === 'enviada') await marcarConfirmada(ap.ctx.negocio_id);
         log({ ev: 'aprovacao_ok', conversa: cid, closer, quando: ap.quando, confirmacao });
         await alertar(`✅ ${closer} deu o OK: reunião fora do expediente com ${ap.conv.nome_contato || ap.conv.telefone} marcada para ${quandoTxt(a.quando)}. Confirmação ao lead: ${confirmacao}.`).catch(() => {});
@@ -3091,7 +3100,7 @@ async function tratar(conv, msgsPre) {
       // a reunião existe daqui em diante: os lembretes (estado.reunioes) não dependem da confirmação; o status 'Confirmada' sai só quando a confirmação sai
       const primeiro = (ctx.nome || conv.nome_contato || '').split(' ')[0];
       const quando = new Date(a.quando).toLocaleString('pt-BR', { timeZone: TZ, weekday: 'long', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-      const confirmacao = await confirmarReuniao(conv, a.atividade?.id, `Confirmado${primeiro ? ', ' + primeiro : ''}: ${quando}, ${comQuem(a.closer.name)}. ${quemChamaLink(a.closer.name)} Se surgir qualquer imprevisto, me avisa por aqui que a gente reorganiza.`, ctx.negocio_id);
+      const confirmacao = await confirmarReuniao(conv, a.atividade?.id, `${primeiro ? primeiro + ', r' : 'R'}eservei teu horário: ${quando}, ${comQuem(a.closer.name)}. ${quemChamaLink(a.closer.name)} Se surgir qualquer imprevisto, me avisa por aqui que a gente reorganiza.`, ctx.negocio_id);
       info += ' · confirmação ao lead: ' + confirmacao; if (confirmacao === 'enviada') await marcarConfirmada(ctx.negocio_id);
       enfileirarCardAgenda(conv, { nome: ctx.nome || conv.nome_contato, quando: a.quando, closer: a.closer.name, canal: ctx.campos?.['Marketplace escolhido'] || '', antiga: a.antigaQuando }); // depois do texto de confirmação
       anotar(conv, `🗓️ Reunião marcada: ${quando}, com ${a.closer.name}. A atividade está na agenda do closer.`, { chave: 'reuniao|' + estado.agendados[conv.id] });
@@ -3727,7 +3736,7 @@ async function lembretesCRM() {
   const agora = Date.now(); estado.lembretes_crm ||= {};
   for (const [k, v] of Object.entries(estado.lembretes_crm)) if (agora - (v.t || 0) > 3 * 864e5) delete estado.lembretes_crm[k];
   const etapasOk = (env.LEMBRETES_CRM_ETAPAS || 'h1,m10').split(',').map(x => x.trim());
-  const acts = await GET(`activities?select=id,title,date_time,responsible,contact_id,deal_id,notes&type=eq.meeting&status=eq.pending&date_time=gte.${new Date(agora).toISOString()}&date_time=lte.${new Date(agora + 75 * 60_000).toISOString()}&order=date_time`).catch(() => []);
+  const acts = await GET(`activities?select=id,title,date_time,responsible,contact_id,deal_id,notes,google_event_id&type=eq.meeting&status=eq.pending&date_time=gte.${new Date(agora).toISOString()}&date_time=lte.${new Date(agora + 75 * 60_000).toISOString()}&order=date_time`).catch(() => []);
   for (const a of acts) {
     const falta = Date.parse(a.date_time) - agora, feito = estado.lembretes_crm[a.id] ||= { t: agora, enviados: {} };
     let etapa = null;
@@ -3741,10 +3750,10 @@ async function lembretesCRM() {
       const hora = new Date(a.date_time).toLocaleTimeString('pt-BR', { timeZone: TZ, hour: '2-digit', minute: '2-digit' }).replace(':00', 'h').replace(':', 'h');
       const resp = a.responsible || '', eu = souEu(resp), com = eu ? 'comigo' : 'com o ' + primeiroNomeDe(resp) + (/gabri/i.test(resp) ? '' : '');
       const comTxt = /gabri/i.test(resp) ? 'com a Gabi' : com;
-      const link = (String(a.notes || '').match(/https:\/\/meet\.google\.com\/[a-z0-9-]+/i) || [])[0];
+      const link = linkSalaPrime(a.google_event_id) || (String(a.notes || '').match(/https:\/\/meet\.google\.com\/[a-z0-9-]+/i) || [])[0]; // sala do sistema de consultoria (agenda) ou Meet das notas
       const oi = nomeOk ? `Oi, ${nomeOk}! ` : 'Oi! ';
       const txt = etapa === 'h1'
-        ? `${oi}Passando pra lembrar: hoje às ${hora} tem a nossa reunião ${comTxt}, daqui a 1 horinha. Separa esse tempinho que vai valer a pena, tá bom? 🤝`
+        ? `${oi}Passando pra lembrar: hoje às ${hora} tem a nossa reunião ${comTxt}, daqui a 1 horinha. Separa esse tempinho que vai valer a pena, tá bom? 🤝${link ? `\nO link da nossa sala já fica aqui: ${link} (é só abrir na hora e colocar teu nome)` : ''}`
         : `${nomeOk ? nomeOk + ', em' : 'Em'} 10 minutinhos começa a nossa reunião ${comTxt}.${link ? ' O link é esse: ' + link : eu ? ' Já já te mando o link aqui.' : ' Ele te chama com o link.'.replace('Ele', /gabri/i.test(resp) ? 'Ela' : 'Ele')} Bora! 💪`;
       feito.enviados[etapa] = new Date().toISOString(); salvar(); // marca antes: nunca repete
       const [conv] = await GET(`whatsapp_conversas?select=id,numero_id,telefone,nome_contato,contact_id,status&contact_id=eq.${ct.id}&order=ultima_mensagem_em.desc&limit=1`).catch(() => []);
@@ -5619,7 +5628,7 @@ async function rodada() {
       const r = await processarCadastro(conv, txt, true).catch(e => ({ erro: String(e).slice(0, 150) })); console.log('\n—', conv.nome_contato, JSON.stringify(r, null, 1).replace(/\b(\d{3})\d{5,8}(\d{2})\b/g, '$1•••$2')); }
     process.exit(0); }
   if (flag('--cide-previa')) { await toqueCide(+process.argv[process.argv.indexOf('--cide-previa') + 1] || 10); process.exit(0); }
-  if (flag('--conflito-teste')) { const q = new Date(arg('--conflito-teste', '') + ':00-03:00'); const conv = { id: 'teste', nome_contato: 'Maria Teste' }; console.log('todos ocupados?', await slotSemCloser(conv, q, false)); console.log(await mensagemConflito(conv, { nome: 'Maria' }, q)); delete estado.conflitos_ofertados?.teste; process.exit(0); }
+  if (flag('--conflito-teste')) { const q = new Date(arg('--conflito-teste', '') + ':00-03:00'); const conv = { id: 'teste', nome_contato: 'Maria Teste' }; console.log('todos ocupados?', await slotSemCloser(conv, q, false)); { const oc = await agendaOcupada(true), cl = await carregarClosers(), r = regraAgenda(); console.log('livres no horário:', cl.todos.filter(x => x.active).map(x => x.name).filter(n => !ocupado(n, q, oc, r)).join(', ')); } console.log(await mensagemConflito(conv, { nome: 'Maria' }, q)); delete estado.conflitos_ofertados?.teste; process.exit(0); }
   if (flag('--dono')) { for (const t of process.argv.slice(process.argv.indexOf('--dono') + 1)) { const d = await numeroDono(t).catch(e => String(e)); console.log(t.slice(0, 6) + '•••', '→', d?.nome || d, d?.estado || ''); } process.exit(0); } // diagnóstico: qual número é o dono da pessoa
   if (flag('--natal-cafe-previa')) { await campanhaNatalCafe(+process.argv[process.argv.indexOf('--natal-cafe-previa') + 1] || 5); process.exit(0); }
   if (flag('--enviar-pessoal')) { // pedido do David: mensagens escritas à mão saindo pelo número pessoal dele (arquivo JSON [{contact_id, telefone, texto}]); mantém todos os bloqueios, 60-120 s entre envios
